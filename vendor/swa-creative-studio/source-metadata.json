@@ -1,0 +1,170 @@
+{
+  "plugin": {
+    "plugin_id": "Plugin_1cef00a6d6248191a3936a14f91f7484",
+    "name": "swa-creative-studio",
+    "description": "Creative direction, artwork, image editing, commercial preparation and visual quality review.",
+    "version": "1.0.0-rc.4",
+    "current_release_id": "pluginrel_6b0a957c8a888191bbd4b3cd1ce77f70",
+    "scope": "WORKSPACE",
+    "discoverability": "PRIVATE",
+    "workspace_id": "c841c94d-89aa-48f2-ade7-33b2101e7984"
+  },
+  "files": [
+    {
+      "path": ".codex-plugin/plugin.json",
+      "size_bytes": 790,
+      "sha256": "7aead9b6dc0b2b865b0f7e4996f97a0c71c1d27691d41ab681fe1442e05c026c"
+    },
+    {
+      "path": "evaluation/README.md",
+      "size_bytes": 3175,
+      "sha256": "3bb7f4528fa149c82a3014305a69846e39004cdac9c516aee9fbb08e57b90f81"
+    },
+    {
+      "path": "evaluation/acceptance_manager.py",
+      "size_bytes": 9356,
+      "sha256": "a6e0b9b472046b5352299ac4cf54dda8001122c537a7ee7c0a3caeb88f9192c8"
+    },
+    {
+      "path": "evaluation/budget_guard.py",
+      "size_bytes": 766,
+      "sha256": "3389c1f03dc0f199da4067f278f84bad6c763d0d7550771d5f2780dc5f81a54a"
+    },
+    {
+      "path": "evaluation/fixtures.json",
+      "size_bytes": 7030,
+      "sha256": "19d5b91d1d226616947d7455e5f344363e3b83bb6b4a69eeaf086842b23e9be9"
+    },
+    {
+      "path": "evaluation/live_preflight.py",
+      "size_bytes": 785,
+      "sha256": "e4353e6af7f96589307890bdb9997bc4ea42d0930f27fef3a4859cf7a98b9c4b"
+    },
+    {
+      "path": "evaluation/package_candidate.py",
+      "size_bytes": 3933,
+      "sha256": "7a2ed7e845674928fb58a659634f51c76a32b2643674897b2b8f67f3e52fe2ab"
+    },
+    {
+      "path": "evaluation/requirements.txt",
+      "size_bytes": 29,
+      "sha256": "573a84bf2d31e8f20359f0aa3dd0793dbcef14131d9065df2709eb78cdec05e6"
+    },
+    {
+      "path": "evaluation/reservation.py",
+      "size_bytes": 850,
+      "sha256": "f2ef4f81b60406aaffa7711c7ed29831405c3faaa71832a17b9c55f1975e2be3"
+    },
+    {
+      "path": "evaluation/run_print_benchmark.py",
+      "size_bytes": 3183,
+      "sha256": "71255caf8b27985a0b82e5b4b6b038482e74d989b8c5240307afc68bd8f283be"
+    },
+    {
+      "path": "evaluation/runner.py",
+      "size_bytes": 1374,
+      "sha256": "b1673848ec2da033d9f61f0dd0f6162af020b79a031525d404f43e462de6c4c7"
+    },
+    {
+      "path": "evaluation/test_acceptance_manager.py",
+      "size_bytes": 4183,
+      "sha256": "8c960b16746d547878b0e7a5d9605ceeaa16e999d6b037b5246df17ca62bdb4f"
+    },
+    {
+      "path": "evaluation/test_budget_guard.py",
+      "size_bytes": 537,
+      "sha256": "5da1f6c57cf24907f5d7c020d1380fd45e36e6853ad728bdaa8f2f6905973f9e"
+    },
+    {
+      "path": "evaluation/test_production.py",
+      "size_bytes": 13654,
+      "sha256": "703c5f4197988db2e4f592fb7080957eb31014378c56dec6c2d0c3ae585ffed0"
+    },
+    {
+      "path": "evaluation/test_reservation.py",
+      "size_bytes": 898,
+      "sha256": "8b2835957192cf04e4c37f6737b96c9757124a5603c9214cd030ac432ffd6f91"
+    },
+    {
+      "path": "evaluation/test_runner.py",
+      "size_bytes": 1209,
+      "sha256": "cb01ed823dc69d532800c85770e5ad4b9f3f73f56d8d79172e34db05218e1bd2"
+    },
+    {
+      "path": "plugin.json",
+      "size_bytes": 807,
+      "sha256": "2b36e487e6a64f57c1311fa39136908393db9a31487469f29141fd66619ddeb9"
+    },
+    {
+      "path": "skills/creative-director/SKILL.md",
+      "size_bytes": 2577,
+      "sha256": "8c07104f1501ed5e247bab5e0307c667c0be0d5f9935111dc761556aacd8ac96"
+    },
+    {
+      "path": "skills/creative-director/agents/openai.yaml",
+      "size_bytes": 118,
+      "sha256": "ed1dde5e999ab44e07117e4e6fe3b978577913ac51fb0e209815f4d11476c784"
+    },
+    {
+      "path": "skills/creative-director/references/commercial-suite.md",
+      "size_bytes": 2237,
+      "sha256": "305603957dfbfe12f5749a3276c00b46ef87d3ab6fcdcd8ab84d1177d174cbc3"
+    },
+    {
+      "path": "skills/creative-director/references/evaluation.md",
+      "size_bytes": 1398,
+      "sha256": "3ae774ddb818e3d2a8376fd8d2bfe2463f679ddb0202e02b1bd84703f24d7fd9"
+    },
+    {
+      "path": "skills/creative-director/references/generation-masters.md",
+      "size_bytes": 2856,
+      "sha256": "7fb17b4d44bbc5c4790f95130d59361d64fe8f1d17d220adefc299856f271f9f"
+    },
+    {
+      "path": "skills/creative-director/references/inspectors.md",
+      "size_bytes": 2773,
+      "sha256": "23b6c3d68e13f3a819d1278781609a066021699745a5a80a0081183be89591b4"
+    },
+    {
+      "path": "skills/creative-director/references/layout.md",
+      "size_bytes": 2590,
+      "sha256": "1e6cd53fb9163cc2e44689ab6f94e18ccb302df4bfdd65f4801a040c1809f77d"
+    },
+    {
+      "path": "skills/creative-director/references/operations.md",
+      "size_bytes": 5922,
+      "sha256": "5289fa2a6341f2fbaaa99d6c64677d09695ebddd837e52ab38a15d8d2c1784cb"
+    },
+    {
+      "path": "skills/creative-director/references/production.md",
+      "size_bytes": 1343,
+      "sha256": "7653f035ebb28884651b1b7c73235c8e133fda35047c6928fe96c9852fa5d634"
+    },
+    {
+      "path": "skills/creative-director/references/test-manifest.json",
+      "size_bytes": 1428,
+      "sha256": "35394270a52507dd93170da6b6b1afebba0a88747b1b2f09d601ea520f51adba"
+    },
+    {
+      "path": "skills/creative-director/scripts/job_assets.py",
+      "size_bytes": 4250,
+      "sha256": "6e87fc92c73026cccf1fbefba2e5a3f7cd6e31be9ab56a14dddf4f94eeca35ec"
+    },
+    {
+      "path": "skills/creative-director/scripts/print_size.py",
+      "size_bytes": 565,
+      "sha256": "f02354513bd86e9ca813aab5fbf3d1826d636fd7485362e354d513d907177163"
+    },
+    {
+      "path": "skills/creative-director/scripts/studio_image.py",
+      "size_bytes": 13343,
+      "sha256": "a000e105ba36cf77ba03c5de1199c1bfb78f6fd4da579d28f7458c13398f5484"
+    },
+    {
+      "path": "skills/creative-director/scripts/studio_layout.py",
+      "size_bytes": 4644,
+      "sha256": "4faa1c0d6fb9bef32a1b4392974d190f4314c60b112656bde15fbffd847e28a6"
+    }
+  ],
+  "archive_sha256": "9c28567edfd83c075915f4139ace1890f1f20981e00f1b7d6d66655b4a59ef22"
+}

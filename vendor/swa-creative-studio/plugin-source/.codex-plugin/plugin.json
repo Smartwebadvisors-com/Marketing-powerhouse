@@ -1,0 +1,25 @@
+{
+  "interface": {
+    "capabilities": [
+      "skills"
+    ],
+    "category": "Productivity",
+    "displayName": "SWA Creative Studio",
+    "shortDescription": "Creative production and QA",
+    "developerName": "Smart Web Advisors",
+    "defaultPrompt": [
+      "Create a fine art wilderness landscape",
+      "Review this artwork for print readiness",
+      "Plan a selective photo edit"
+    ],
+    "longDescription": "Creative direction, artwork, image editing, commercial preparation and visual quality review."
+  },
+  "name": "swa-creative-studio",
+  "version": "1.0.0-rc.4",
+  "description": "Creative direction, artwork, image editing, commercial preparation and visual quality review.",
+  "author": {
+    "name": "Smart Web Advisors"
+  },
+  "keywords": [],
+  "skills": "./skills"
+}

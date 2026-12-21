@@ -74,6 +74,35 @@ Self-audit outputs are plans or self-assessments, not independent certification.
 The plugin’s Python utilities remain in the marketplace repository and are not
 executed by this web app.
 
+
+## Creative Studio integration
+
+The app includes SWA Creative Studio v1.0.0-rc.4 as an immutable source snapshot in
+`vendor/swa-creative-studio/`. The integrated module adds client-scoped creative jobs,
+imported or fleet-generated clean plates, deterministic exact text/logo layout, masked-edit
+verification, restoration/shadow operations, print preflight/proof export, rights audit
+evidence, PASS review, master approval, and campaign attachment. Paid generation providers
+are not enabled; image generation uses the existing owned z-image fleet adapter.
+
+Install the isolated Python runtime before running the production worker:
+
+```sh
+./scripts/setup-creative-python.sh /home/lanebot/larry_fleet/venvs/creative-studio
+```
+
+Configure the server using `config/creative-studio.env.example` as the template. Important
+values are `CREATIVE_PYTHON`, `CREATIVE_STUDIO_ROOT`, `CREATIVE_STUDIO_ENABLED=1`,
+`CREATIVE_GENERATION_ENABLED=1` for owned z-image lanes, and `STUDIO_AUTH_REQUIRED=1`.
+The original 45-run acceptance benchmark remains NOT RUN. Four fixture-required scenarios
+need original frozen fixture files matching the source hashes before they can be executed.
+
+Validate the vendored source with:
+
+```sh
+cd vendor/swa-creative-studio/plugin-source
+/path/to/creative-python -m unittest discover -s evaluation -p 'test_*.py'
+```
+
 ## Updating the imported plugin
 
 `src/plugin-bundle.json` contains versioned source text, per-document SHA-256

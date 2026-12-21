@@ -1,0 +1,11 @@
+# Unified commercial studio
+## Artwork and collections
+Establish a collection ID, medium, palette, lighting, aspect ratios, recurring motifs and exclusions. Record a style reference and per-piece brief. Vary subject and composition deliberately; inspect each piece against the shared brief. Do not imply exclusivity or copyright registration. Record source permissions and human contributions; flag unresolved rights before commercial release.
+## Merchandise
+For each SKU record supplier, product, decoration method, printable area, file format, color requirements, minimum line width and safe area. Separate artwork master, production derivative and mockup. Inspect actual alpha channel for transparent designs, text spelling, edge halos and legibility at intended size. For embroidery require vendor digitization proof; do not equate raster art with stitch files. Do not invent vendor requirements or label an unverified proof production-ready.
+## Technical production
+Use references/operations.md for scoped edits, restoration, print preflight, proofs, and asset evidence. Use references/layout.md for branded graphics and exact placement. Establish the intended use in the client job and document permissions and QA before commercial release.
+## Marketing Powerhouse handoff
+Accept a brief containing client, brand, approved asset identifiers, audience, channel, objective, exact copy, CTA, dimensions, rights and restrictions. Flag missing essential inputs; infer routine visual preferences. Return a manifest with brief ID, asset filenames or actual identifiers, dimensions, format, revision, QA status, unresolved requirements and usage notes. Do not claim automatic cross-plugin transfer or storage.
+## Release and autonomous execution
+Complete requested production, inspection and up to two corrective attempts within available tools. Preserve first-pass evidence. Stop on material ambiguity, missing rights or credentials, unauthorized spending or irreversible changes. Do not request routine approval. For development assignments preserve rollback, validate packages and verify deployment when tools permit; do not claim work continues after the session. Use existing evaluation protocol; report NOT RUN for missing evidence.

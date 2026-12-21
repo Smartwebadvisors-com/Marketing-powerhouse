@@ -4,6 +4,7 @@ import { coreInstructions } from './powerhouse';
 import { imageStudioLink, studioSnapshot, studioSyncPlan } from "./studioSync";
 import { GhlPublishPanel, ImageGenerationStudio, IntegrationsStatusBar } from "./FleetIntegrations";
 import { VideoStudio, CampaignBuilder as FleetCampaignBuilder, ClientUploads, FleetDashboard } from "./FleetAdditions";
+import CreativeStudio from "./CreativeStudio";
 import {
   audienceReadPrompt,
   AUDIENCE_READ_SYSTEM,
@@ -42,6 +43,7 @@ const PRIMARY_SECTIONS = [
 ];
 
 const SECONDARY_SECTIONS = [
+  { id: "creative-studio", label: "Creative Studio", shortLabel: "Creative", icon: "◆", group: "Create" },
   { id: "image-studio", label: "Image Generation", shortLabel: "Image Gen", icon: "◧", group: "Create" },
   { id: "video-studio", label: "Video Studio", shortLabel: "Video", icon: "▶", group: "Create" },
   { id: "generator", label: "Social Posts", shortLabel: "Social Posts", icon: "✦", group: "Create" },
@@ -72,9 +74,16 @@ const SECONDARY_SECTIONS = [
   { id: "reviewer", label: "AI Reviewer", icon: "◉", group: "Analytics" },
 ];
 
-const SECTIONS = [...PRIMARY_SECTIONS, ...SECONDARY_SECTIONS];
-
 const DASHBOARD_QUICK_ACTIONS = [
+  {
+    id: "qa-creative-studio",
+    title: "Creative Studio",
+    target: "creative-studio",
+    icon: "◆",
+    badge: "Production + QA",
+    desc: "Create exact-copy branded visuals with fleet generation, deterministic layout, rights evidence, and campaign handoff.",
+    cta: "Open Creative Studio",
+  },
   {
     id: "qa-brand-analysis",
     title: "Brand Analysis",
@@ -3789,6 +3798,7 @@ export default function App() {
           </details>
         </div>
       );
+      case "creative-studio": return <CreativeStudio client={activeClient} clients={clients} onNavigate={navigateTo} />;
       case "video-studio": return <VideoStudio client={activeClient} images={images} />;
       case "blog": return <BlogStudio apiKey={apiKey} activeClient={activeClient} clients={clients} blogs={blogs} setBlogs={setBlogs} library={library} setLibrary={wrappedSetLibrary} blogCalendar={blogCalendar} setBlogCalendar={setBlogCalendar} voice={voice} />;
       case "quality": return <QualityScore apiKey={apiKey} />;

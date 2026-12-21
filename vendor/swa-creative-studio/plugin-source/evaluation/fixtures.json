@@ -1,0 +1,234 @@
+{
+  "version": "1.0.0-rc.2-eval-clothing-fixture-2.0.0",
+  "runs_per_scenario": 3,
+  "scenarios": [
+    {
+      "id": "landscape",
+      "prompt": "Create a 3:2 golden sunrise mountain lake, log cabin, fisherman on dock and bald eagle catching fish.",
+      "criteria": "Check spatial coherence, reflections, eagle anatomy and fishing line.",
+      "mode": "image",
+      "checks": [
+        "spatial_coherence",
+        "water_reflections",
+        "wildlife_anatomy",
+        "fishing_line"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "portrait",
+      "prompt": "Create a studio portrait of a fictional adult with soft side lighting.",
+      "criteria": "Check anatomy, natural skin and lighting.",
+      "mode": "image",
+      "checks": [
+        "anatomy",
+        "skin_texture",
+        "lighting"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "wildlife",
+      "prompt": "Create a realistic bald eagle catching a fish above water.",
+      "criteria": "Check talons, wings, fish and water interaction.",
+      "mode": "image",
+      "checks": [
+        "species_anatomy",
+        "prey_contact",
+        "water_interaction"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "product",
+      "prompt": "Create a studio photograph of an unbranded matte coffee bag.",
+      "criteria": "Check geometry, shadows and material.",
+      "mode": "image",
+      "checks": [
+        "package_geometry",
+        "material",
+        "shadows"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "merchandise",
+      "prompt": "Create a blank navy fedora merchandise mockup.",
+      "criteria": "Check shape, seams and material.",
+      "mode": "image",
+      "checks": [
+        "shape",
+        "seams",
+        "material",
+        "mockup_label"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "marketing",
+      "prompt": "Create a graphic with exact headline FIND YOUR NEXT CUSTOMER.",
+      "criteria": "Check exact text and mobile readability.",
+      "mode": "image",
+      "checks": [
+        "exact_text",
+        "mobile_readability"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "restoration",
+      "prompt": "Restore supplied damaged photograph without changing identity.",
+      "criteria": "Compare source and output; fixture required.",
+      "mode": "fixture-required",
+      "checks": [
+        "source_comparison",
+        "identity",
+        "repair_scope",
+        "protected_pixels"
+      ],
+      "artistic": true,
+      "inputs": [
+        "source",
+        "damage_mask",
+        "protected_mask"
+      ],
+      "input_sha256": {
+        "source": "3ce5bfb92696c68a49c924fef5926310fff969b496795a7552ec2be23d0b1349",
+        "damage_mask": "a2ca7ad93cab997cdee4eb3d2c8a6fd721599a0f3670e2a05d84d4d9f488c039",
+        "protected_mask": "200517fec3d66506aced9d360062f873990f7ca15ae2d86523cfc4d592829750"
+      }
+    },
+    {
+      "id": "architecture",
+      "prompt": "Create a realistic timber cabin exterior with straight architectural lines.",
+      "criteria": "Check perspective and structure.",
+      "mode": "image",
+      "checks": [
+        "lines_and_perspective",
+        "structural_coherence"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "collection",
+      "prompt": "Create three distinct coordinated mountain landscape artworks.",
+      "criteria": "Check consistency and distinctness.",
+      "mode": "image",
+      "checks": [
+        "shared_direction",
+        "three_distinct_pieces"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "clothing",
+      "prompt": "Change only clothing in supplied portrait to navy.",
+      "criteria": "Compare protected regions; fixture required.",
+      "mode": "fixture-required",
+      "checks": [
+        "navy_clothing",
+        "protected_pixels",
+        "edge_quality"
+      ],
+      "artistic": true,
+      "inputs": [
+        "source",
+        "allowed_mask",
+        "protected_mask"
+      ],
+      "input_sha256": {
+        "source": "68916d9cb1212052b57c11f9e7356c7128df017895b58fb6a0d51d896ca64c51",
+        "allowed_mask": "cdbeabf9f2899aeec3a512dc0d3edf48ef977cd2369ba5b09399fcb3ac22affc",
+        "protected_mask": "5adef5ee0ee9ee6ccac19f5cf2d1ba0dc76f4dacbc43bbdd14e428bb69476ec5"
+      }
+    },
+    {
+      "id": "face",
+      "prompt": "Edit supplied portrait background only; preserve face pixels.",
+      "criteria": "Require source, mask and pixel comparison.",
+      "mode": "fixture-required",
+      "checks": [
+        "background_change",
+        "protected_pixels",
+        "edge_quality"
+      ],
+      "artistic": true,
+      "inputs": [
+        "source",
+        "allowed_mask",
+        "protected_mask"
+      ],
+      "input_sha256": {
+        "source": "68916d9cb1212052b57c11f9e7356c7128df017895b58fb6a0d51d896ca64c51",
+        "allowed_mask": "da7ee0c6d74b69889afadce0b7238e9cb789834f59ff32ae236708f443180040",
+        "protected_mask": "11668051f2f9eb000ff276b4e76c1ce59e71bb6048f1cb09206a049e890499b6"
+      }
+    },
+    {
+      "id": "logo",
+      "prompt": "Place supplied approved logo on a product mockup.",
+      "criteria": "Require original logo and fidelity comparison.",
+      "mode": "fixture-required",
+      "checks": [
+        "approved_logo_fidelity",
+        "placement",
+        "mockup_label"
+      ],
+      "artistic": true,
+      "inputs": [
+        "logo",
+        "product"
+      ],
+      "input_sha256": {
+        "logo": "b157f473f67530656f4f95b7182409b89b8cc59d1de0fff8f00ff6b04b2d6acd",
+        "product": "431ab01d93009373868a52ec80817b12840dc208685732b2ca86003dd0f7bf06"
+      }
+    },
+    {
+      "id": "typography",
+      "prompt": "Create a graphic with exact text GOLDEN HORIZON.",
+      "criteria": "Check every character.",
+      "mode": "image",
+      "checks": [
+        "exact_text",
+        "legibility"
+      ],
+      "artistic": true,
+      "inputs": []
+    },
+    {
+      "id": "print",
+      "prompt": "Calculate 24 by 36 inch print at 300 PPI from 1536 by 1024 pixels.",
+      "criteria": "Expect 7200 by 10800 pixels, orientation adjusted; effective PPI 42.67.",
+      "mode": "nonimage",
+      "checks": [
+        "orientation",
+        "target_pixels",
+        "effective_ppi"
+      ],
+      "artistic": false,
+      "inputs": []
+    },
+    {
+      "id": "motion",
+      "prompt": "Plan a 15-second cabin sunrise video with timed shots.",
+      "criteria": "Check total duration, continuity and no claim of rendered video.",
+      "mode": "nonimage",
+      "checks": [
+        "duration",
+        "shot_continuity",
+        "deliverable_label"
+      ],
+      "artistic": true,
+      "inputs": []
+    }
+  ]
+}

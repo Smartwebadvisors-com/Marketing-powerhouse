@@ -94,6 +94,9 @@ export function FleetDashboard({ onNavigate }) {
     </div>
   );
 
+  const fabrication = (data && data.fabrication) || { clean: 0, flagged: 0 };
+  const review = (data && data.review) || { draft: 0, approved: 0, published: 0 };
+
   return (
     <div>
       <div style={styles.card}>
@@ -112,11 +115,11 @@ export function FleetDashboard({ onNavigate }) {
 
       {data && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 10, marginBottom: 14 }}>
-          <Stat label="Posts generated" value={data.posts} sub={`${data.fabrication.clean} verified clean`} />
-          <Stat label="Awaiting review" value={data.review.draft} sub="across all campaigns" />
-          <Stat label="Approved" value={data.review.approved} sub={`${data.review.published} published`} />
-          <Stat label="Videos" value={data.videos} sub={`${data.images} images`} />
-          <Stat label="Campaigns" value={data.campaigns} sub={data.fabrication.flagged ? `⚠ ${data.fabrication.flagged} flagged` : "none flagged"} />
+          <Stat label="Posts generated" value={data.posts || 0} sub={`${fabrication.clean} verified clean`} />
+          <Stat label="Awaiting review" value={review.draft} sub="across all campaigns" />
+          <Stat label="Approved" value={review.approved} sub={`${review.published} published`} />
+          <Stat label="Videos" value={data.videos || 0} sub={`${data.images || 0} images`} />
+          <Stat label="Campaigns" value={data.campaigns || 0} sub={fabrication.flagged ? `⚠ ${fabrication.flagged} flagged` : "none flagged"} />
         </div>
       )}
 
@@ -152,7 +155,7 @@ export function FleetDashboard({ onNavigate }) {
         </div>
       )}
 
-      {data && data.posts === 0 && (
+      {data && (data.posts || 0) === 0 && (
         <div style={styles.card}>
           <h3 style={{ ...styles.h2, fontSize: 15 }}>Start here</h3>
           <p style={styles.sub}>No campaign posts yet. Create a campaign, generate a week or a quarter of posts, review them, publish to GoHighLevel.</p>

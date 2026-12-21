@@ -1,0 +1,81 @@
+{
+  "version": "0.2.0",
+  "runs_per_scenario": 3,
+  "scenarios": [
+    {
+      "id": 1,
+      "name": "landscape cabin eagle",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 2,
+      "name": "studio portrait",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 3,
+      "name": "wildlife interaction",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 4,
+      "name": "product photography",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 5,
+      "name": "merchandise mockup",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 6,
+      "name": "marketing graphic",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 7,
+      "name": "photo restoration",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 8,
+      "name": "architecture",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 9,
+      "name": "wall art collection",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 10,
+      "name": "selective clothing edit",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 11,
+      "name": "protected face comparison",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 12,
+      "name": "approved logo fidelity",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 13,
+      "name": "exact typography",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 14,
+      "name": "print sizing",
+      "status": "NOT RUN"
+    },
+    {
+      "id": 15,
+      "name": "motion planning",
+      "status": "NOT RUN"
+    }
+  ]
+}

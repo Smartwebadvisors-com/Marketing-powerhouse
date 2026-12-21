@@ -1649,6 +1649,8 @@ module.exports = {
   buildImg2ImgWorkflow,
   getImageFleetStatus,
   readImageHistory,
+  findStoredImageFile,
+  runOnWorker,
   parsePngMeta,
   parseJpegMeta,
   parseWebpMeta,

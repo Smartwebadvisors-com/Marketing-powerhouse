@@ -217,7 +217,7 @@ function wantsHtml(req) {
 }
 
 function authRequired() {
-  return process.env.STUDIO_AUTH_REQUIRED === "1";
+  return process.env.STUDIO_AUTH_REQUIRED !== "0";
 }
 
 function mountStudio(app) {
