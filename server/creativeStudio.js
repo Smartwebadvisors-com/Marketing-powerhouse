@@ -620,9 +620,13 @@ async function generateFleetPlate(job, body) {
     negativeExtra: "readable empty space for post-production typography, no embedded text, no logos, no watermark",
   });
   const fleet = await getImageFleetStatus({ forceRefresh: true });
-  const candidates = Array.isArray(fleet._rankedHealthy) ? fleet._rankedHealthy.slice(0, 2) : [];
+  const healthy = Array.isArray(fleet._rankedHealthy) ? fleet._rankedHealthy : [];
+  const candidates = healthy.filter((worker) => !Number(worker.running || 0) && !Number(worker.pending || 0)).slice(0, 2);
   if (!candidates.length) {
-    const err = new Error("No healthy owned z-image workers are available");
+    const busy = healthy.filter((worker) => Number(worker.running || 0) || Number(worker.pending || 0)).length;
+    const err = new Error(busy
+      ? "Owned z-image workers are busy; retry when the fleet queue clears"
+      : "No healthy owned z-image workers are available");
     err.status = 503;
     throw err;
   }
