@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import App from './App';
+import { GhlPublishPanel, ImageGenerationStudio } from './FleetIntegrations';
 
 function jsonResponse(body) {
   return Promise.resolve({
@@ -18,7 +19,7 @@ beforeEach(() => {
 
 test('renders the marketing studio', () => {
   render(<App />);
-  expect(screen.getByText(/marketing powerhouse/i)).toBeInTheDocument();
+  expect(screen.getAllByText(/marketing powerhouse/i).length).toBeGreaterThan(0);
   expect(screen.getByText(/no clients yet/i)).toBeInTheDocument();
   expect(screen.queryByText(/learn react/i)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /set api key/i })).toBeInTheDocument();
@@ -166,4 +167,163 @@ test('opens the plugin workspace from the studio navigation', () => {
   fireEvent.click(screen.getByText('Powerhouse Workflows'));
   expect(screen.getByRole('heading', { name: 'Powerhouse Workflows' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
+});
+
+test('shows dashboard quick actions and navigates core workflows', () => {
+  render(<App />);
+  expect(screen.getByTestId('qa-brand-analysis')).toBeInTheDocument();
+  expect(screen.getByTestId('qa-image-generation')).toBeInTheDocument();
+  expect(screen.getByTestId('qa-social-post-creator')).toBeInTheDocument();
+  expect(screen.getByTestId('qa-article-blog-writer')).toBeInTheDocument();
+  expect(screen.getByTestId('qa-campaign-calendar')).toBeInTheDocument();
+  expect(screen.getByTestId('qa-results-logs')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /open brand analysis/i }));
+  expect(screen.getByRole('heading', { name: 'Brand Analysis' })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /home \/ dashboard/i }));
+  fireEvent.click(screen.getByRole('button', { name: /open image generation/i }));
+  expect(screen.getByRole('heading', { name: /^image generation$/i })).toBeInTheDocument();
+  expect(screen.getByTestId('image-generation-studio')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /home \/ dashboard/i }));
+  fireEvent.click(screen.getByRole('button', { name: /create social posts/i }));
+  expect(screen.getByRole('heading', { name: /social post creator/i })).toBeInTheDocument();
+  expect(screen.getByTestId('ghl-publish-panel')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /home \/ dashboard/i }));
+  fireEvent.click(screen.getByRole('button', { name: /view results & logs/i }));
+  expect(screen.getByRole('heading', { name: 'Results & Logs' })).toBeInTheDocument();
+});
+
+test('GhlPublishPanel shows Smart Web Advisors status, requires explicit selection for multi-page platforms, and warns on expired/unconnected platforms', () => {
+  const swaStatus = {
+    status: 'connected',
+    connected: true,
+    canPublish: true,
+    socialScopesAuthorized: true,
+    locationId: 'u6gEGJJZSrZ8FZKs6E62',
+    locationName: 'Smart Web Advisors',
+    platforms: ['google', 'facebook', 'instagram', 'pinterest'],
+    expiredPlatforms: ['linkedin'],
+    token: { sha256_12: 'd3cd66851e8d', source: 'GHL_LOCATION_PIT' },
+    details: 'GHL Connected — Smart Web Advisors · 7 active of 10 linked social accounts.',
+    accounts: [
+      { id: 'g1', name: 'smart web advisors', platform: 'google', type: 'location', active: true, isExpired: false },
+      { id: 'fb1', name: 'Blind Bean Roasters', platform: 'facebook', type: 'page', active: true, isExpired: false },
+      { id: 'fb2', name: 'P2PMall', platform: 'facebook', type: 'page', active: true, isExpired: false },
+      { id: 'fb3', name: 'Smart Web Advisors', platform: 'facebook', type: 'page', active: true, isExpired: false },
+      { id: 'ig1', name: 'blindbeanroasters', platform: 'instagram', type: 'profile', active: true, isExpired: false },
+      { id: 'ig2', name: 'smartwebadvisors', platform: 'instagram', type: 'profile', active: true, isExpired: false },
+      { id: 'li1', name: 'Smart Web Advisors', platform: 'linkedin', type: 'page', active: false, isExpired: true },
+      { id: 'pin1', name: 'Smart Web Advisors', platform: 'pinterest', type: 'profile', active: true, isExpired: false },
+    ],
+  };
+
+  // Multi-account Facebook: must NOT silently pick Blind Bean Roasters; requires explicit selection
+  const { rerender } = render(
+    <GhlPublishPanel ghlStatus={swaStatus} postText="Test copy" platform="Facebook" clientName="" />
+  );
+  expect(screen.getByTestId('ghl-status-badge')).toHaveTextContent('GHL Connected — Smart Web Advisors');
+  expect(screen.getByTestId('ghl-explicit-selection-notice')).toBeInTheDocument();
+  expect(screen.getByTestId('ghl-account-fb1').querySelector('input')).not.toBeChecked();
+  expect(screen.getByTestId('ghl-account-fb3').querySelector('input')).not.toBeChecked();
+  expect(screen.getByRole('button', { name: /publish via ghl/i })).toBeDisabled();
+
+  // Clicking explicit recommended button selects only Smart Web Advisors Facebook page
+  fireEvent.click(screen.getByTestId('ghl-select-recommended'));
+  expect(screen.getByTestId('ghl-account-fb3').querySelector('input')).toBeChecked();
+  expect(screen.getByTestId('ghl-account-fb1').querySelector('input')).not.toBeChecked();
+  expect(screen.getByRole('button', { name: /publish via ghl/i })).not.toBeDisabled();
+
+  // Expired LinkedIn platform: warns accurately and checkbox is disabled
+  rerender(<GhlPublishPanel ghlStatus={swaStatus} postText="Test copy" platform="LinkedIn" clientName="" />);
+  expect(screen.getByTestId('ghl-platform-warning')).toHaveTextContent(/expired/i);
+  expect(screen.getByTestId('ghl-account-li1').querySelector('input')).toBeDisabled();
+
+  // Unconnected TikTok platform: warns accurately
+  rerender(<GhlPublishPanel ghlStatus={swaStatus} postText="Test copy" platform="TikTok" clientName="" />);
+  expect(screen.getByTestId('ghl-platform-warning')).toHaveTextContent(/not connected/i);
+
+  // Single-account Pinterest matching Smart Web Advisors: auto-selected safely
+  rerender(<GhlPublishPanel ghlStatus={swaStatus} postText="Test copy" platform="Pinterest" clientName="" />);
+  expect(screen.getByTestId('ghl-account-pin1').querySelector('input')).toBeChecked();
+});
+
+test('ImageGenerationStudio shows Upload & Enhance controls, previews uploaded image, and renders enhanced output', async () => {
+  const onCreated = jest.fn();
+  const mockStatus = {
+    status: 'connected',
+    connected: true,
+    healthyCount: 4,
+    totalCount: 9,
+    enhancement: {
+      connected: true,
+      status: 'connected',
+      healthyLaneCount: 4,
+      upscaleAvailable: true,
+      img2imgAvailable: true,
+      upscaleModel: 'RealESRGAN_x4plus.pth',
+    },
+  };
+
+  global.fetch = jest.fn((url) => {
+    if (String(url).includes('/api/image/templates')) {
+      return jsonResponse({ templates: [] });
+    }
+    if (String(url).includes('/api/image/enhance')) {
+      return jsonResponse({
+        jobId: 'enh_test_1',
+        operation: 'upscale',
+        status: 'completed',
+        image: {
+          id: 'img_enh_1',
+          imageUrl: '/api/image/file/img_enh_1',
+          sourceImageId: 'src_enh_1',
+          sourceImageUrl: '/api/image/file/src_enh_1',
+          operation: 'upscale',
+          operationLabel: 'Enhanced / Upscaled (4x)',
+          lane: 'cmp170hx-zq8',
+          model: 'RealESRGAN_x4plus.pth',
+          sourceWidth: 128,
+          sourceHeight: 128,
+          width: 512,
+          height: 512,
+          latencyMs: 2200,
+          sizeBytes: 65536,
+          sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+          subject: 'Enhanced / Upscaled: sample.png',
+        },
+      });
+    }
+    return jsonResponse({});
+  });
+
+  render(
+    <ImageGenerationStudio
+      client={{ id: 'c1', businessName: 'Smart Web Advisors', industry: 'Advisory' }}
+      imageStatus={mockStatus}
+      images={[]}
+      onImageCreated={onCreated}
+    />
+  );
+
+  expect(screen.getByTestId('image-enhance-panel')).toBeInTheDocument();
+  expect(screen.getByTestId('enhance-status-pill')).toHaveTextContent(/Upscale \+ AI Refresh/i);
+  expect(screen.getByTestId('enhance-upscale-btn')).toBeDisabled();
+  expect(screen.getByTestId('enhance-refresh-btn')).toBeDisabled();
+
+  const fileInput = screen.getByTestId('enhance-file-input');
+  const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'sample.png', { type: 'image/png' });
+  fireEvent.change(fileInput, { target: { files: [file] } });
+
+  expect(await screen.findByTestId('enhance-source-preview')).toBeInTheDocument();
+  expect(screen.getByTestId('enhance-upscale-btn')).not.toBeDisabled();
+  expect(screen.getByTestId('enhance-refresh-btn')).not.toBeDisabled();
+
+  fireEvent.click(screen.getByTestId('enhance-upscale-btn'));
+  expect(await screen.findByTestId('enhance-result')).toBeInTheDocument();
+  expect(screen.getByTestId('enhance-result')).toHaveTextContent(/cmp170hx-zq8/);
+  expect(screen.getByTestId('enhance-download-link')).toHaveAttribute('href', '/api/image/file/img_enh_1');
+  expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'img_enh_1', operation: 'upscale' }));
 });

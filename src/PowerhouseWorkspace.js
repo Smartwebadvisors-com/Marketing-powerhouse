@@ -1,9 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { clientContext, plugin, workflows, workflowTitle, workflowDocuments, workflowInstructions } from './powerhouse';
+import { FleetSearchPanel } from './FleetIntegrations';
 import './PowerhouseWorkspace.css';
 
-export default function PowerhouseWorkspace({ client, brief, generate, onSave }) {
-  const [workflow, setWorkflow] = useState('strategy');
+export default function PowerhouseWorkspace({
+  client,
+  brief,
+  generate,
+  onSave,
+  initialWorkflow = 'strategy',
+  title = 'Powerhouse Workflows',
+  subtitle,
+  banner,
+  quickWorkflows,
+  quickLinks,
+  onNavigate,
+  requestPlaceholder,
+  enableSearch = false,
+  searchStatus,
+}) {
+  const [workflow, setWorkflow] = useState(initialWorkflow);
   const [request, setRequest] = useState('');
   const [sources, setSources] = useState('');
   const [result, setResult] = useState(null);
@@ -15,7 +31,12 @@ export default function PowerhouseWorkspace({ client, brief, generate, onSave })
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const selected = workflows.find(item => item.id === workflow);
+  useEffect(() => {
+    if (initialWorkflow && workflows.some(item => item.id === initialWorkflow)) {
+      setWorkflow(initialWorkflow);
+    }
+  }, [initialWorkflow]);
+  const selected = workflows.find(item => item.id === workflow) || workflows[0];
 
   async function run(event) {
     event.preventDefault();
@@ -40,13 +61,71 @@ export default function PowerhouseWorkspace({ client, brief, generate, onSave })
   }
 
   return <section className="powerhouse-workspace">
-    <header>
-      <h1>Powerhouse Workflows</h1>
-      <p>The Marketing Powerhouse plugin, inside your studio. Plugin v{plugin.version} · {workflows.length} workflows.</p>
+    <header className="ph-header">
+      <div>
+        <h1>{title}</h1>
+        <p>{subtitle || `The Marketing Powerhouse plugin, inside your studio. Plugin v${plugin.version} · ${workflows.length} workflows.`}</p>
+      </div>
+      {Array.isArray(quickLinks) && quickLinks.length > 0 && (
+        <div className="ph-quick-links">
+          {quickLinks.map(link => (
+            link.href ? (
+              <a key={link.label} href={link.href} target="_blank" rel="noreferrer" className="ph-link-btn">
+                {link.label}
+              </a>
+            ) : (
+              <button
+                key={link.label}
+                type="button"
+                className="ph-ghost-btn"
+                onClick={() => onNavigate && onNavigate(link.target)}
+              >
+                {link.label}
+              </button>
+            )
+          ))}
+        </div>
+      )}
     </header>
+    {banner && <div className="ph-banner">{banner}</div>}
     <div className="ph-panel">
-      <p><strong>Active brand:</strong> {client?.businessName || 'Choose a client from Clients to begin.'}</p>
-      <p className="ph-note">Create strategies, content, research plans, and reviews from your client profile and supplied evidence. Live research, image generation, CRM actions, and publishing require separate integrations.</p>
+      <div className="ph-brand-row">
+        <p style={{ margin: 0 }}><strong>Active brand:</strong> {client?.businessName || 'Choose a client from Clients to begin.'}</p>
+        {!client && onNavigate && (
+          <button type="button" className="ph-ghost-btn" onClick={() => onNavigate('clients')}>
+            Select / Add Client
+          </button>
+        )}
+      </div>
+      <p className="ph-note">
+        {enableSearch
+          ? 'Create strategies, content, and brand intelligence using your client profile, live Fleet Web Search results, and supplied excerpts.'
+          : 'Create strategies, content, research plans, and reviews from your client profile and supplied evidence.'}
+      </p>
+      {enableSearch && (
+        <FleetSearchPanel
+          client={client}
+          searchStatus={searchStatus}
+          onInsertEvidence={(citation) =>
+            setSources((prev) => (prev.trim() ? `${prev.trim()}\n\n${citation}` : citation))
+          }
+        />
+      )}
+      {Array.isArray(quickWorkflows) && quickWorkflows.length > 0 && (
+        <div className="ph-pill-row" role="group" aria-label="Focused workflows">
+          {quickWorkflows.filter(id => workflows.some(item => item.id === id)).map(id => (
+            <button
+              key={id}
+              type="button"
+              className={`ph-pill-btn${workflow === id ? ' active' : ''}`}
+              disabled={busy}
+              onClick={() => setWorkflow(id)}
+            >
+              {workflowTitle(id)}
+            </button>
+          ))}
+        </div>
+      )}
       <form onSubmit={run}>
         <label htmlFor="ph-workflow">Workflow</label>
         <select id="ph-workflow" value={workflow} disabled={busy} onChange={event => setWorkflow(event.target.value)}>
@@ -54,7 +133,7 @@ export default function PowerhouseWorkspace({ client, brief, generate, onSave })
         </select>
         <p className="ph-note">{selected.description}</p>
         <label htmlFor="ph-request">What do you want to create?</label>
-        <textarea id="ph-request" required value={request} disabled={busy} onChange={event => setRequest(event.target.value)} placeholder="Build a 30-day lead-generation plan using our approved offer and target audience." />
+        <textarea id="ph-request" required value={request} disabled={busy} onChange={event => setRequest(event.target.value)} placeholder={requestPlaceholder || 'Build a 30-day lead-generation plan using our approved offer and target audience.'} />
         <label htmlFor="ph-sources">Source excerpts and evidence (optional)</label>
         <textarea id="ph-sources" value={sources} disabled={busy} onChange={event => setSources(event.target.value)} placeholder="Paste website text, dated research with source URLs, campaign results, or approved brand facts. Links alone are not fetched." />
         <p className="ph-note">The selected client profile, request, and excerpts will be sent to your configured AI provider.</p>

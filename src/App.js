@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import PowerhouseWorkspace from './PowerhouseWorkspace';
 import { coreInstructions } from './powerhouse';
 import { imageStudioLink, studioSnapshot, studioSyncPlan } from "./studioSync";
+import { GhlPublishPanel, ImageGenerationStudio, IntegrationsStatusBar } from "./FleetIntegrations";
+import { VideoStudio, CampaignBuilder as FleetCampaignBuilder, ClientUploads, FleetDashboard } from "./FleetAdditions";
 import {
   audienceReadPrompt,
   AUDIENCE_READ_SYSTEM,
@@ -33,32 +35,102 @@ const COLORS = {
   good: "#3BE0A6",
 };
 
-const SECTIONS = [
-  { id: "clients", label: "Clients", icon: "◔", group: "Overview" },
-  { id: "dashboard", label: "Dashboard", icon: "▦", group: "Overview" },
-  { id: "powerhouse", label: "Powerhouse Workflows", icon: "✦", group: "Plan" },
-  { id: "brief", label: "Content Brief", icon: "✎", group: "Plan" },
-  { id: "generator", label: "Generator", icon: "✦", group: "Create" },
+const BUILD_LANE_MARKER = "marketing_powerhouse_image_enhance_20261210";
+
+const PRIMARY_SECTIONS = [
+  { id: "dashboard", label: "Home / Dashboard", shortLabel: "Home", icon: "▦", group: "Core" },
+];
+
+const SECONDARY_SECTIONS = [
+  { id: "image-studio", label: "Image Generation", shortLabel: "Image Gen", icon: "◧", group: "Create" },
+  { id: "video-studio", label: "Video Studio", shortLabel: "Video", icon: "▶", group: "Create" },
+  { id: "generator", label: "Social Posts", shortLabel: "Social Posts", icon: "✦", group: "Create" },
+  { id: "blog", label: "Articles / Blog Writer", shortLabel: "Articles", icon: "📝", group: "Create" },
+  { id: "brief", label: "Content Brief", icon: "✎", group: "Create" },
   { id: "bulk", label: "Bulk Generate", icon: "⎘", group: "Create" },
-  { id: "campaign", label: "Campaign Builder", icon: "◈", group: "Create" },
-  { id: "blog", label: "Blog Studio", icon: "📝", group: "Create" },
-  { id: "quality", label: "Quality Score", icon: "★", group: "Analyze" },
-  { id: "predictor", label: "Performance Predictor", icon: "↗", group: "Analyze" },
-  { id: "abtester", label: "A/B Tester", icon: "⇄", group: "Analyze" },
-  { id: "reviewer", label: "AI Reviewer", icon: "◉", group: "Analyze" },
   { id: "repurpose", label: "Repurpose", icon: "♻", group: "Create" },
-  { id: "trending", label: "Trending Topics", icon: "🔥", group: "Research" },
-  { id: "competitor", label: "Competitor Analysis", icon: "⊙", group: "Research" },
-  { id: "audit", label: "Content Audit", icon: "✓", group: "Research" },
-  { id: "hashtag", label: "Hashtag Analyzer", icon: "#", group: "Research" },
-  { id: "approval", label: "Approval Workflow", icon: "▶", group: "Manage" },
-  { id: "calendar", label: "Calendar", icon: "▤", group: "Manage" },
-  { id: "scheduling", label: "Scheduling", icon: "◷", group: "Manage" },
-  { id: "tracker", label: "Performance Tracker", icon: "◎", group: "Manage" },
-  { id: "digest", label: "Weekly Digest", icon: "✉", group: "Manage" },
-  { id: "library", label: "Saved Library", icon: "❑", group: "Assets" },
-  { id: "templates", label: "Templates", icon: "▢", group: "Assets" },
-  { id: "voice", label: "Voice Trainer", icon: "♫", group: "Assets" },
+  { id: "powerhouse", label: "Powerhouse Workflows", icon: "✦", group: "Create" },
+  { id: "campaign", label: "Campaign Plan", shortLabel: "Campaigns", icon: "◈", group: "Campaigns" },
+  { id: "brand-analysis", label: "Brand Analysis", shortLabel: "Brand Analysis", icon: "◎", group: "Campaigns" },
+  { id: "library", label: "Saved Library", icon: "❑", group: "Media" },
+  { id: "templates", label: "Templates", icon: "▢", group: "Media" },
+  { id: "results", label: "Results & Logs", shortLabel: "Results & Logs", icon: "❑", group: "Media" },
+  { id: "calendar", label: "Content Calendar", icon: "▤", group: "Calendar" },
+  { id: "scheduling", label: "Scheduling", icon: "◷", group: "Calendar" },
+  { id: "approval", label: "Approval Workflow", icon: "▶", group: "Calendar" },
+  { id: "clients", label: "Clients", shortLabel: "Clients", icon: "◔", group: "Clients" },
+  { id: "voice", label: "Voice Trainer", icon: "♫", group: "Clients" },
+  { id: "digest", label: "Weekly Digest", icon: "✉", group: "Clients" },
+  { id: "tracker", label: "Performance Tracker", icon: "◎", group: "Analytics" },
+  { id: "audit", label: "SEO / Content Audit", icon: "✓", group: "Analytics" },
+  { id: "competitor", label: "Competitor Analysis", icon: "⊙", group: "Analytics" },
+  { id: "trending", label: "Trending Topics", icon: "🔥", group: "Analytics" },
+  { id: "hashtag", label: "Hashtag Analyzer", icon: "#", group: "Analytics" },
+  { id: "quality", label: "Quality Score", icon: "★", group: "Analytics" },
+  { id: "predictor", label: "Performance Predictor", icon: "↗", group: "Analytics" },
+  { id: "abtester", label: "A/B Tester", icon: "⇄", group: "Analytics" },
+  { id: "reviewer", label: "AI Reviewer", icon: "◉", group: "Analytics" },
+];
+
+const SECTIONS = [...PRIMARY_SECTIONS, ...SECONDARY_SECTIONS];
+
+const DASHBOARD_QUICK_ACTIONS = [
+  {
+    id: "qa-brand-analysis",
+    title: "Brand Analysis",
+    target: "brand-analysis",
+    icon: "◎",
+    badge: "Source & Brand",
+    desc: "Analyze pasted site excerpts, brand voice, audience insights, and positioning.",
+    cta: "Open Brand Analysis",
+  },
+  {
+    id: "qa-image-generation",
+    title: "Image Generation",
+    target: "image-studio",
+    icon: "◧",
+    badge: "Creative Prompts",
+    desc: "Direct branded visual concepts and AI image prompts (links to Image Studio when configured).",
+    cta: "Open Image Generation",
+  },
+  {
+    id: "qa-social-post-creator",
+    title: "Social Post Creator",
+    target: "generator",
+    icon: "✦",
+    badge: "Draft + CSV Export",
+    desc: "Draft multi-variant social posts and export CSV packages (direct publishing not connected).",
+    cta: "Create Social Posts",
+  },
+  {
+    id: "qa-article-blog-writer",
+    title: "Article / Blog Writer",
+    target: "blog",
+    icon: "📝",
+    badge: "Blog Studio",
+    desc: "Write SEO articles, briefs, blog-to-social drafts, and editorial calendars.",
+    cta: "Open Blog Writer",
+  },
+  {
+    id: "qa-campaign-calendar",
+    title: "Campaign Plan / Content Calendar",
+    target: "campaign",
+    secondaryTarget: "calendar",
+    secondaryLabel: "Open Calendar",
+    icon: "◈",
+    badge: "Plan & Schedule",
+    desc: "Build multi-week campaign arcs and organize upcoming posts on your calendar.",
+    cta: "Plan Campaign",
+  },
+  {
+    id: "qa-results-logs",
+    title: "Results & Logs",
+    target: "results",
+    icon: "❑",
+    badge: "Outputs & History",
+    desc: "Review saved posts, workflow outputs, blog drafts, calendar entries, and performance logs.",
+    cta: "View Results & Logs",
+  },
 ];
 
 const PLATFORMS = ["Instagram", "Facebook", "LinkedIn", "TikTok", "YouTube Shorts", "X/Twitter", "Threads", "Pinterest"];
@@ -278,6 +350,8 @@ const styles = {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
+    flexWrap: "wrap",
+    gap: 12,
     marginBottom: 26,
     paddingBottom: 18,
     borderBottom: `1px solid ${COLORS.border}`,
@@ -335,7 +409,7 @@ const styles = {
     resize: "vertical",
   },
   label: { display: "block", fontSize: 12, color: COLORS.muted, marginBottom: 6, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 },
-  row: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 },
+  row: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 14 },
   pill: {
     display: "inline-block",
     padding: "4px 10px",
@@ -358,7 +432,7 @@ const styles = {
     maxHeight: 600,
     overflowY: "auto",
   },
-  statGrid: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14, marginBottom: 22 },
+  statGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 14, marginBottom: 22 },
   stat: { background: COLORS.card, border: `1px solid ${COLORS.border}`, padding: 18, borderRadius: 12 },
   statValue: { fontSize: 28, fontWeight: 700, color: COLORS.teal, marginTop: 4 },
   statLabel: { fontSize: 11, color: COLORS.muted, textTransform: "uppercase", letterSpacing: 1 },
@@ -451,62 +525,155 @@ function DocUploader({ onText, label = "Upload Brand Doc" }) {
 
 function SectionHeader({ title, subtitle, actions }) {
   return (
-    <div style={styles.header}>
-      <div>
+    <div style={styles.header} className="mp-section-header">
+      <div style={{ minWidth: 0 }}>
         <h1 style={styles.h1}>{title}</h1>
         <div style={styles.subtitle}>{subtitle}</div>
       </div>
-      <div style={{ display: "flex", gap: 10 }}>{actions}</div>
+      {actions ? <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>{actions}</div> : null}
     </div>
   );
 }
 
 // ============ SECTIONS ============
 
-function Dashboard({ library, setActive }) {
+function Dashboard({ library, tracking, blogs, calendar, clients, activeClient, setActive, onAddClient, integrations, integrationsLoading, onRefreshIntegrations }) {
   const totalPosts = library.length;
-  const platforms = new Set(library.map((l) => l.platform)).size;
+  const activeClients = (clients || []).filter((c) => !c.archived);
   return (
     <div>
-      <SectionHeader title="Agency Dashboard" subtitle="Marketing Powerhouse · Social Studio overview" />
+      <SectionHeader
+        title="Home / Dashboard"
+        subtitle="Marketing Powerhouse · Jump directly into your core marketing workflows"
+        actions={
+          <Button ghost onClick={() => setActive("clients")}>
+            {activeClient ? `Client: ${activeClient.businessName}` : "Manage Clients"}
+          </Button>
+        }
+      />
+
+      <IntegrationsStatusBar
+        integrations={integrations}
+        loading={integrationsLoading}
+        onRefresh={onRefreshIntegrations}
+        onNavigate={setActive}
+      />
+
+      <section aria-label="Marketing Powerhouse Quick Actions" style={{ ...styles.card, borderColor: "rgba(0,212,176,0.35)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+          <div>
+            <div style={{ fontSize: 11, color: COLORS.teal, textTransform: "uppercase", letterSpacing: 1.6, fontWeight: 700 }}>
+              Quick Actions
+            </div>
+            <h2 style={{ margin: "4px 0 0", fontSize: 20 }}>Marketing Powerhouse</h2>
+          </div>
+          <div style={{ fontSize: 12.5, color: COLORS.muted }}>
+            Pick a core job below — advanced research &amp; agency tools stay in More Tools.
+          </div>
+        </div>
+        <div className="mp-quick-grid">
+          {DASHBOARD_QUICK_ACTIONS.map((action) => {
+            let badge = action.badge;
+            let desc = action.desc;
+            if (action.id === "qa-social-post-creator" && integrations?.ghl?.connected) {
+              const formatPlat = (p) =>
+                p === "google"
+                  ? "Google Business"
+                  : p === "facebook"
+                  ? "Facebook"
+                  : p === "instagram"
+                  ? "Instagram"
+                  : p === "linkedin"
+                  ? "LinkedIn"
+                  : p === "pinterest"
+                  ? "Pinterest"
+                  : p;
+              const plats = (integrations.ghl.platforms || []).map(formatPlat);
+              const locLabel = integrations.ghl.locationName || "GoHighLevel";
+              badge = `GHL Connected — ${locLabel}`;
+              desc = plats.length
+                ? `Draft multi-variant social posts and publish or schedule via GoHighLevel (${plats.join(", ")}) or CSV export.`
+                : "Draft multi-variant social posts and publish or schedule via GoHighLevel or CSV export.";
+            }
+            return (
+            <div key={action.id} className="mp-quick-card" data-testid={action.id}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                <span style={{ fontSize: 18, color: COLORS.teal }}>{action.icon}</span>
+                <span style={styles.pill}>{badge}</span>
+              </div>
+              <div style={{ fontSize: 15.5, fontWeight: 700, color: COLORS.white, marginBottom: 6 }}>{action.title}</div>
+              <div style={{ fontSize: 12.5, color: COLORS.muted, lineHeight: 1.5, marginBottom: 14, flex: 1 }}>{desc}</div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <Button style={{ padding: "8px 13px", fontSize: 12.5 }} onClick={() => setActive(action.target)}>
+                  {action.cta} →
+                </Button>
+                {action.secondaryTarget && (
+                  <Button ghost style={{ padding: "7px 11px", fontSize: 12 }} onClick={() => setActive(action.secondaryTarget)}>
+                    {action.secondaryLabel}
+                  </Button>
+                )}
+              </div>
+            </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <div style={styles.card}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <h3 style={{ margin: "0 0 4px" }}>Client Workspace</h3>
+            {activeClients.length === 0 ? (
+              <div style={{ color: COLORS.muted, fontSize: 13.5 }}>
+                No clients yet. Add a client profile so Brand Analysis, Social Posts, and Articles tailor outputs to their voice.
+              </div>
+            ) : activeClient ? (
+              <div style={{ color: COLORS.muted, fontSize: 13.5 }}>
+                Active brand: <strong style={{ color: COLORS.white }}>{activeClient.businessName}</strong> ({activeClients.length} active {activeClients.length === 1 ? "client" : "clients"}).
+              </div>
+            ) : (
+              <div style={{ color: COLORS.muted, fontSize: 13.5 }}>
+                {activeClients.length} {activeClients.length === 1 ? "client" : "clients"} saved. Select a client to personalize workflow outputs.
+              </div>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button onClick={onAddClient}>+ Add New Client</Button>
+            {activeClients.length > 0 && (
+              <Button ghost onClick={() => setActive("clients")}>Switch Client</Button>
+            )}
+          </div>
+        </div>
+      </div>
+
       <div style={styles.statGrid}>
         <div style={styles.stat}>
-          <div style={styles.statLabel}>Saved Posts</div>
+          <div style={styles.statLabel}>Saved Outputs</div>
           <div style={styles.statValue}>{totalPosts}</div>
         </div>
         <div style={styles.stat}>
-          <div style={styles.statLabel}>Platforms Active</div>
-          <div style={styles.statValue}>{platforms}</div>
+          <div style={styles.statLabel}>Articles Saved</div>
+          <div style={styles.statValue}>{(blogs || []).length}</div>
         </div>
         <div style={styles.stat}>
-          <div style={styles.statLabel}>Tools Available</div>
-          <div style={styles.statValue}>{SECTIONS.length}</div>
+          <div style={styles.statLabel}>Performance Logs</div>
+          <div style={styles.statValue}>{(tracking || []).length}</div>
         </div>
         <div style={styles.stat}>
-          <div style={styles.statLabel}>Model</div>
-          <div style={{ ...styles.statValue, fontSize: 16, marginTop: 8 }}>Claude · server selected</div>
+          <div style={styles.statLabel}>Calendar Items</div>
+          <div style={styles.statValue}>{(calendar || []).length}</div>
         </div>
       </div>
+
       <div style={styles.card}>
-        <h3 style={{ marginTop: 0 }}>Quick Start</h3>
-        <p style={{ color: COLORS.muted, fontSize: 14 }}>
-          Build a content brief, generate posts across platforms, score quality, schedule them, and track results.
-        </p>
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          <Button onClick={() => setActive("brief")}>Start a Brief →</Button>
-          <Button ghost onClick={() => setActive("powerhouse")}>Powerhouse Workflows</Button>
-          <Button ghost onClick={() => setActive("generator")}>
-            Open Generator
-          </Button>
-          <Button ghost onClick={() => setActive("calendar")}>
-            View Calendar
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+          <h3 style={{ margin: 0 }}>Recent Activity</h3>
+          <Button ghost style={{ padding: "7px 12px", fontSize: 12 }} onClick={() => setActive("results")}>
+            Open Results &amp; Logs →
           </Button>
         </div>
-      </div>
-      <div style={styles.card}>
-        <h3 style={{ marginTop: 0 }}>Recent Activity</h3>
         {library.length === 0 ? (
-          <div style={{ color: COLORS.muted, fontSize: 13 }}>No saved content yet. Generate your first post to begin.</div>
+          <div style={{ color: COLORS.muted, fontSize: 13 }}>No saved content yet. Use Social Post Creator, Blog Writer, or Brand Analysis to create your first output.</div>
         ) : (
           library.slice(-5).reverse().map((it, i) => (
             <div key={i} style={{ padding: "10px 0", borderBottom: `1px solid ${COLORS.border}` }}>
@@ -591,7 +758,7 @@ Deliver: (1) positioning statement, (2) three message pillars, (3) tone guardrai
   );
 }
 
-function Generator({ apiKey, brief, library, setLibrary, client, voice }) {
+function Generator({ apiKey, brief, library, setLibrary, client, voice, ghlStatus, onRefreshIntegrations }) {
   const [platform, setPlatform] = useState("LinkedIn");
   const [topic, setTopic] = useState("");
   const [variants, setVariants] = useState(3);
@@ -655,7 +822,18 @@ Label each variant clearly: "Variant 1", "Variant 2", etc.`,
 
   return (
     <div>
-      <SectionHeader title="Generator" subtitle="Multi-variant post writer tuned to your brief." />
+      <SectionHeader
+        title="Social Post Creator"
+        subtitle="Multi-variant social post writer powered by Fleet Mesh with GoHighLevel publishing & CSV export."
+      />
+      <GhlPublishPanel
+        ghlStatus={ghlStatus}
+        postText={out}
+        platform={platform}
+        clientName={client?.businessName || ""}
+        onExportCSV={exportCSV}
+        onRefresh={onRefreshIntegrations}
+      />
       <div style={styles.card}>
         <div style={styles.row}>
           <Field label="Platform"><Select value={platform} onChange={setPlatform} options={PLATFORMS} /></Field>
@@ -672,7 +850,7 @@ Label each variant clearly: "Variant 1", "Variant 2", etc.`,
         <div style={{ color: COLORS.muted, fontSize: 12, marginBottom: 12 }}>
           {client ? "Studies this client's audience, including psychology, then writes for one job: a reply, authority, or a sale. You do not fill in environment, class, or history." : "No client selected. Open a client so the writer can study that audience."}
         </div>
-        <div style={{ display: "flex", gap: 10 }}>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <Button onClick={run} loading={loading}>Generate</Button>
           {out && <Button ghost onClick={save}>Save to Library</Button>}
           {out && <Button ghost onClick={exportCSV}>Download CSV</Button>}
@@ -793,7 +971,7 @@ ${list.map((t, i) => `${i + 1}. ${t}`).join("\n")}`,
   );
 }
 
-function CampaignBuilder({ apiKey, brief, client, voice }) {
+function CampaignBuilder({ apiKey, brief, client, voice, onOpenCalendar }) {
   const [theme, setTheme] = useState("");
   const [duration, setDuration] = useState("2 weeks");
   const [platforms, setPlatforms] = useState("Instagram, Facebook, LinkedIn, TikTok, YouTube Shorts, X/Twitter, Threads, Pinterest");
@@ -841,7 +1019,11 @@ Every example does the one job and uses the psychology in the audience read. Do 
 
   return (
     <div>
-      <SectionHeader title="Campaign Builder" subtitle="Orchestrate connected campaigns across platforms." />
+      <SectionHeader
+        title="Campaign Builder"
+        subtitle="Orchestrate connected campaigns across platforms."
+        actions={onOpenCalendar ? <Button ghost onClick={onOpenCalendar}>Open Content Calendar →</Button> : null}
+      />
       <div style={styles.card}>
         <Field label="Campaign Theme">
           <input style={styles.input} value={theme} onChange={(e) => setTheme(e.target.value)} placeholder="e.g. 'The Builder's Edge' product launch" />
@@ -1540,7 +1722,8 @@ function PerformanceTracker({ tracking, setTracking }) {
         {tracking.length === 0 ? (
           <div style={{ color: COLORS.muted, fontSize: 13 }}>No data yet.</div>
         ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 460 }}>
             <thead>
               <tr style={{ textAlign: "left", color: COLORS.muted }}>
                 <th style={{ padding: "8px 4px" }}>Date</th>
@@ -1566,6 +1749,7 @@ function PerformanceTracker({ tracking, setTracking }) {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </div>
@@ -1617,7 +1801,7 @@ Deliver:
   );
 }
 
-function SavedLibrary({ library, setLibrary, clients, imageStudioUrl }) {
+function SavedLibrary({ library, setLibrary, clients, imageStudioUrl, onMakeImage }) {
   const [filter, setFilter] = useState("All");
   const filtered = filter === "All" ? library : library.filter((l) => l.platform === filter);
   const clientFor = (item) => (clients || []).find((c) => c.id === item.clientId) || null;
@@ -1631,16 +1815,12 @@ function SavedLibrary({ library, setLibrary, clients, imageStudioUrl }) {
           <div style={{ color: COLORS.muted, fontSize: 13 }}>Nothing saved yet. Generate something and click Save.</div>
         ) : (
           <>
-            {!imageStudioUrl && (
-              <div style={{ color: COLORS.muted, fontSize: 13, marginBottom: 12 }}>
-                Image Studio address is not set. Add IMAGE_STUDIO_URL on the server to make images from a saved post.
-              </div>
-            )}
             {filtered.map((it, i) => {
-              const href = imageStudioLink(imageStudioUrl, it, clientFor(it));
+              const itemClient = clientFor(it);
+              const href = imageStudioLink(imageStudioUrl, it, itemClient);
               return (
                 <div key={i} style={{ background: COLORS.cardAlt, padding: 14, borderRadius: 8, marginBottom: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
                     <div>
                       <span style={styles.pill}>{it.platform}</span>
                       <span style={{ fontSize: 12, color: COLORS.muted, marginLeft: 8 }}>{it.savedAt?.slice(0, 10)}</span>
@@ -1649,7 +1829,13 @@ function SavedLibrary({ library, setLibrary, clients, imageStudioUrl }) {
                       {href ? (
                         <a href={href} target="_blank" rel="noreferrer" style={{ ...styles.btn, padding: "4px 10px", fontSize: 11, textDecoration: "none" }}>Make the image</a>
                       ) : (
-                        <button type="button" disabled style={{ ...styles.btn, padding: "4px 10px", fontSize: 11, opacity: 0.55, cursor: "default" }}>Make the image</button>
+                        <button
+                          type="button"
+                          onClick={() => onMakeImage && onMakeImage(it, itemClient)}
+                          style={{ ...styles.btn, padding: "4px 10px", fontSize: 11 }}
+                        >
+                          Make the image
+                        </button>
                       )}
                       <button style={{ ...styles.btnGhost, padding: "4px 10px", fontSize: 11 }} onClick={() => setLibrary(library.filter((_, idx) => library.indexOf(it) !== idx))}>Delete</button>
                     </div>
@@ -1661,6 +1847,158 @@ function SavedLibrary({ library, setLibrary, clients, imageStudioUrl }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+function ResultsLogs({ library, setLibrary, tracking, setTracking, blogs, calendar, setCalendar, clients, imageStudioUrl, setActive, images, onDeleteImage, onMakeImage }) {
+  const [tab, setTab] = useState("outputs");
+  const imgList = Array.isArray(images) ? images : [];
+  const tabs = [
+    { id: "outputs", label: `Saved Outputs (${library.length})` },
+    { id: "images", label: `Generated Images (${imgList.length})` },
+    { id: "performance", label: `Performance Log (${tracking.length})` },
+    { id: "articles", label: `Blog History (${(blogs || []).length})` },
+    { id: "calendar", label: `Content Calendar (${calendar.length})` },
+  ];
+
+  return (
+    <div>
+      <SectionHeader
+        title="Results & Logs"
+        subtitle="Unified view of your saved studio outputs, generated z-image assets, performance entries, article drafts, and scheduled calendar items."
+        actions={
+          <Button ghost onClick={() => setActive("generator")}>
+            Create New Post
+          </Button>
+        }
+      />
+      <div style={{ background: "rgba(0,212,176,0.08)", border: "1px solid rgba(0,212,176,0.3)", borderRadius: 10, padding: "12px 14px", marginBottom: 16, fontSize: 13, color: "#dbeafe", lineHeight: 1.5 }}>
+        <strong>Output &amp; History Surface:</strong> Displays studio text outputs, generated fleet images, and performance logs synced to server storage.
+      </div>
+      <div style={styles.statGrid}>
+        <div style={styles.stat}>
+          <div style={styles.statLabel}>Saved Outputs</div>
+          <div style={styles.statValue}>{library.length}</div>
+        </div>
+        <div style={styles.stat}>
+          <div style={styles.statLabel}>Generated Images</div>
+          <div style={styles.statValue}>{imgList.length}</div>
+        </div>
+        <div style={styles.stat}>
+          <div style={styles.statLabel}>Performance Entries</div>
+          <div style={styles.statValue}>{tracking.length}</div>
+        </div>
+        <div style={styles.stat}>
+          <div style={styles.statLabel}>Saved Articles</div>
+          <div style={styles.statValue}>{(blogs || []).length}</div>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", gap: 6, borderBottom: `1px solid ${COLORS.border}`, marginBottom: 20, flexWrap: "wrap" }}>
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: tab === t.id ? COLORS.teal : COLORS.white,
+              padding: "10px 14px",
+              cursor: "pointer",
+              fontSize: 13,
+              fontWeight: 600,
+              borderBottom: tab === t.id ? `2px solid ${COLORS.teal}` : "2px solid transparent",
+              marginBottom: -1,
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "outputs" && (
+        <SavedLibrary library={library} setLibrary={setLibrary} clients={clients} imageStudioUrl={imageStudioUrl} onMakeImage={onMakeImage} />
+      )}
+      {tab === "images" && (
+        <div style={styles.card}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+            <h3 style={{ margin: 0 }}>Generated Fleet Images ({imgList.length})</h3>
+            <Button ghost onClick={() => setActive("image-studio")}>Open Image Generation</Button>
+          </div>
+          {imgList.length === 0 ? (
+            <div style={{ color: COLORS.muted, fontSize: 13 }}>No images rendered yet. Open Image Generation to create visuals on owned z-image GPUs.</div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 14 }}>
+              {imgList.map((img) => {
+                const opLabel = img.operation === "upscale"
+                  ? "Enhanced / Upscaled"
+                  : img.operation === "img2img"
+                  ? "AI Refresh"
+                  : "Generated";
+                return (
+                  <div key={img.id} data-testid={`results-image-${img.id}`} style={{ background: COLORS.cardAlt, border: `1px solid ${COLORS.border}`, borderRadius: 10, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+                    <a href={img.imageUrl} target="_blank" rel="noreferrer">
+                      <img src={img.imageUrl} alt={img.subject || "Generated fleet visual"} style={{ width: "100%", height: 180, objectFit: "cover", display: "block", background: COLORS.bg }} />
+                    </a>
+                    <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 5, flex: 1 }}>
+                      <div>
+                        <span style={{ fontSize: 10.5, fontWeight: 700, color: img.operation === "upscale" ? "#3BE0A6" : img.operation === "img2img" ? COLORS.teal : COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 999, padding: "1px 7px" }}>
+                          {opLabel}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.white, overflowWrap: "anywhere" }}>{(img.subject || "Rendered visual").slice(0, 80)}</div>
+                      <div style={{ fontSize: 11.5, color: COLORS.muted }}>
+                        Lane: {img.lane} · {img.sourceWidth && img.sourceHeight ? `${img.sourceWidth}×${img.sourceHeight} → ` : ""}{img.width}×{img.height} · {img.latencyMs ? `${(img.latencyMs / 1000).toFixed(1)}s` : ""}
+                      </div>
+                      <div style={{ fontSize: 11, color: COLORS.muted }}>
+                        {img.model || img.templateId} · {img.createdAt ? img.createdAt.slice(0, 10) : ""}
+                      </div>
+                      <div style={{ display: "flex", gap: 8, marginTop: "auto", paddingTop: 6 }}>
+                        <a href={img.imageUrl} download={`${img.id}.png`} style={{ ...styles.btnGhost, padding: "4px 10px", fontSize: 11, textDecoration: "none" }}>Download</a>
+                        {onDeleteImage && (
+                          <button type="button" onClick={() => onDeleteImage(img.id)} style={{ ...styles.btnGhost, padding: "4px 10px", fontSize: 11 }}>Delete</button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+      {tab === "performance" && (
+        <PerformanceTracker tracking={tracking} setTracking={setTracking} />
+      )}
+      {tab === "articles" && (
+        <div style={styles.card}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+            <h3 style={{ margin: 0 }}>Saved Articles &amp; SEO Briefs</h3>
+            <Button ghost onClick={() => setActive("blog")}>Open Articles / Blog Writer</Button>
+          </div>
+          {(!blogs || blogs.length === 0) ? (
+            <div style={{ color: COLORS.muted, fontSize: 13 }}>No articles or SEO briefs saved yet. Generate one in Articles / Blog Writer to see it here.</div>
+          ) : (
+            [...blogs].reverse().map((b, idx) => (
+              <div key={b.id || idx} style={{ background: COLORS.cardAlt, padding: 14, borderRadius: 8, marginBottom: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 6 }}>
+                  <strong>{b.title || b.topic || "Untitled Draft"}</strong>
+                  <div>
+                    <span style={styles.pill}>{b.type || "blog"}</span>
+                    {b.savedAt && <span style={{ fontSize: 12, color: COLORS.muted }}>{b.savedAt.slice(0, 10)}</span>}
+                  </div>
+                </div>
+                <div style={{ fontSize: 13, color: COLORS.muted, whiteSpace: "pre-wrap" }}>{(b.content || "").slice(0, 260)}{(b.content || "").length > 260 ? "…" : ""}</div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+      {tab === "calendar" && (
+        <CalendarView calendar={calendar} setCalendar={setCalendar} />
+      )}
     </div>
   );
 }
@@ -2887,11 +3225,19 @@ function ClientCard({ client, contentCount, onOpen, onEdit, onArchive }) {
   );
 }
 
-function ClientsDashboard({ clients, setClients, library, onOpenClient, apiKey }) {
+function ClientsDashboard({ clients, setClients, library, onOpenClient, apiKey, openNewForm, onClearOpenNewForm, onOpenDashboard }) {
   const [query, setQuery] = useState("");
-  const [showForm, setShowForm] = useState(false);
+  const [showForm, setShowForm] = useState(Boolean(openNewForm));
   const [editing, setEditing] = useState(null);
   const [showArchived, setShowArchived] = useState(false);
+
+  useEffect(() => {
+    if (openNewForm) {
+      setEditing(null);
+      setShowForm(true);
+      if (onClearOpenNewForm) onClearOpenNewForm();
+    }
+  }, [openNewForm, onClearOpenNewForm]);
 
   const countFor = (id) => library.filter((l) => l.clientId === id).length;
 
@@ -2934,7 +3280,12 @@ function ClientsDashboard({ clients, setClients, library, onOpenClient, apiKey }
       <SectionHeader
         title="Clients"
         subtitle="Every brand you run content for, in one place."
-        actions={<Button onClick={() => { setEditing(null); setShowForm(true); }}>+ Add New Client</Button>}
+        actions={
+          <>
+            {onOpenDashboard && <Button ghost onClick={onOpenDashboard}>Home / Dashboard</Button>}
+            <Button onClick={() => { setEditing(null); setShowForm(true); }}>+ Add New Client</Button>
+          </>
+        }
       />
 
       {isEmpty ? (
@@ -2985,12 +3336,23 @@ function ClientsDashboard({ clients, setClients, library, onOpenClient, apiKey }
       )}
 
       {showForm && (
-        <ClientForm
-          apiKey={apiKey}
-          initial={editing}
-          onSave={saveClient}
-          onCancel={() => { setShowForm(false); setEditing(null); }}
-        />
+        <>
+          <ClientForm
+            apiKey={apiKey}
+            initial={editing}
+            onSave={saveClient}
+            onCancel={() => { setShowForm(false); setEditing(null); }}
+          />
+          {editing && editing.id && (
+            <ClientUploads
+              client={editing}
+              onUpdated={(updated) => {
+                setEditing((prev) => (prev ? { ...prev, ...updated } : prev));
+                setClients(clients.map((x) => (x.id === updated.id ? { ...x, ...updated } : x)));
+              }}
+            />
+          )}
+        </>
       )}
     </div>
   );
@@ -2999,7 +3361,9 @@ function ClientsDashboard({ clients, setClients, library, onOpenClient, apiKey }
 // ============ APP ============
 
 export default function App() {
-  const [active, setActive] = useLocalState("mp.active", "clients");
+  const [active, setActive] = useLocalState("mp.active", "dashboard");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [openClientFormOnVisit, setOpenClientFormOnVisit] = useState(false);
   const [apiKey, setApiKey] = useLocalState("mp.apiKey", "");
   const [showKey, setShowKey] = useState(false);
   const [serverKeyReady, setServerKeyReady] = useState(false);
@@ -3021,8 +3385,37 @@ export default function App() {
   const [voice, setVoice] = useLocalState("mp.voice", { samples: "", profile: "" });
   const [blogs, setBlogs] = useLocalState("mp.blogs", []);
   const [blogCalendar, setBlogCalendar] = useLocalState("mp.blogCalendar", []);
+  const [images, setImages] = useLocalState("mp.images", []);
   const [imageStudioUrl, setImageStudioUrl] = useState("");
+  const [integrations, setIntegrations] = useState(null);
+  const [integrationsLoading, setIntegrationsLoading] = useState(false);
+  const [imagePrefill, setImagePrefill] = useState(null);
   const [syncReady, setSyncReady] = useState(false);
+
+  const mergeImageLists = (primary, secondary) => {
+    const map = new Map();
+    for (const item of [...(Array.isArray(primary) ? primary : []), ...(Array.isArray(secondary) ? secondary : [])]) {
+      if (item && item.id && !map.has(item.id)) map.set(item.id, item);
+    }
+    return Array.from(map.values()).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  };
+
+  const refreshIntegrations = async (force = false) => {
+    if (typeof fetch !== "function") return;
+    setIntegrationsLoading(true);
+    try {
+      const res = await fetch(`/api/integrations/status${force ? "?refresh=1" : ""}`);
+      if (res.ok) {
+        const data = await res.json();
+        setIntegrations(data);
+        if (data?.text?.configured) setServerKeyReady(true);
+      }
+    } catch {
+      /* keep previous status */
+    } finally {
+      setIntegrationsLoading(false);
+    }
+  };
 
   const adoptStudio = (data) => {
     setClients(Array.isArray(data.clients) ? data.clients : []);
@@ -3038,6 +3431,13 @@ export default function App() {
     }
     setBlogs(Array.isArray(data.blogs) ? data.blogs : []);
     setBlogCalendar(Array.isArray(data.blogCalendar) ? data.blogCalendar : []);
+    if (Array.isArray(data.images) && data.images.length > 0) {
+      setImages((prev) => {
+        const serverIds = new Set((data.images || []).map((i) => i && i.id));
+        const surviving = prev.filter((i) => i && serverIds.has(i.id));
+        return mergeImageLists(data.images || [], surviving);
+      });
+    }
   };
 
   useEffect(() => {
@@ -3055,6 +3455,7 @@ export default function App() {
       voice,
       blogs,
       blogCalendar,
+      images,
     });
     (async () => {
       try {
@@ -3070,6 +3471,30 @@ export default function App() {
         if (!cancelled) setImageStudioUrl(typeof config?.imageStudioUrl === "string" ? config.imageStudioUrl : "");
       } catch {
         if (!cancelled) setImageStudioUrl("");
+      }
+      try {
+        const intRes = await fetch("/api/integrations/status");
+        const intData = intRes.ok ? await intRes.json() : null;
+        if (!cancelled && intData && (intData.text || intData.image || intData.search || intData.ghl)) {
+          setIntegrations(intData);
+          if (intData.text?.configured) setServerKeyReady(true);
+        }
+      } catch {
+        /* optional in minimal unit-test mocks */
+      }
+      try {
+        const histRes = await fetch("/api/image/history");
+        const histData = histRes.ok ? await histRes.json() : null;
+        if (!cancelled && histData && Array.isArray(histData.images)) {
+          setImages((prev) => {
+            const serverIds = new Set(histData.images.map((i) => i && i.id));
+            // keep browser-local items only if they also exist server-side; server is the truth
+            const surviving = prev.filter((i) => i && serverIds.has(i.id));
+            return mergeImageLists(histData.images, surviving);
+          });
+        }
+      } catch {
+        /* optional in minimal unit-test mocks */
       }
       let server = null;
       try {
@@ -3108,11 +3533,12 @@ export default function App() {
           voice,
           blogs,
           blogCalendar,
+          images,
         })),
       }).catch(() => {});
     }, 400);
     return () => clearTimeout(handle);
-  }, [syncReady, clients, activeClientId, brief, library, approvals, calendar, tracking, templates, voice, blogs, blogCalendar]);
+  }, [syncReady, clients, activeClientId, brief, library, approvals, calendar, tracking, templates, voice, blogs, blogCalendar, images]);
 
   const signOut = async () => {
     try {
@@ -3150,30 +3576,220 @@ export default function App() {
     setLibrary(tagged);
   };
 
-  const groups = SECTIONS.reduce((acc, s) => {
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.__MP_BUILD_LANE__ = BUILD_LANE_MARKER;
+    }
+  }, []);
+
+  const navigateTo = (sectionId) => {
+    setActive(sectionId);
+    setMobileNavOpen(false);
+  };
+
+  const openNewClientModal = () => {
+    setOpenClientFormOnVisit(true);
+    navigateTo("clients");
+  };
+
+  const secondaryGroups = SECONDARY_SECTIONS.reduce((acc, s) => {
     (acc[s.group] = acc[s.group] || []).push(s);
     return acc;
   }, {});
 
+  const handleImageCreated = (img) => {
+    if (!img || !img.id) return;
+    setImages((prev) => mergeImageLists([img], prev));
+    const isEnhance = img.operation === "upscale" || img.operation === "img2img";
+    const summaryText = isEnhance
+      ? `${img.operationLabel || "Enhanced image"} (${img.sourceWidth && img.sourceHeight ? `${img.sourceWidth}x${img.sourceHeight} -> ` : ""}${img.width}x${img.height}, lane ${img.lane}): ${img.subject || img.sourceFilename || ""}`
+      : `Generated image (${img.width}x${img.height}, lane ${img.lane}, template ${img.templateId}): ${img.subject || img.compiledPrompt || ""}`;
+    setLibrary((prev) => [
+      ...prev,
+      {
+        platform: isEnhance ? "Image Enhancement" : "Image Generation",
+        text: summaryText,
+        imageId: img.id,
+        imageUrl: img.imageUrl,
+        clientId: img.clientId || activeClientId || "",
+        savedAt: img.createdAt || new Date().toISOString(),
+      },
+    ]);
+  };
+
+  const handleDeleteImage = async (id) => {
+    setImages((prev) => prev.filter((item) => item.id !== id));
+    try {
+      await fetch(`/api/image/history/${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch {
+      /* ignore network delete error */
+    }
+  };
+
+  const handleMakeImageFromItem = (item, itemClient) => {
+    setImagePrefill({
+      prompt: String(item?.text || "").slice(0, 800),
+      style: itemClient?.brandVoice || "",
+    });
+    navigateTo("image-studio");
+  };
+
   const renderSection = () => {
     switch (active) {
-      case "clients": return <ClientsDashboard clients={clients} setClients={setClients} library={library} onOpenClient={openClient} apiKey={apiKey} />;
-      case "dashboard": return <Dashboard library={library} setActive={setActive} />;
-      case "powerhouse": return <PowerhouseWorkspace
-        key={activeClientId}
-        client={activeClient}
-        brief={brief}
-        generate={(system, prompt, maxTokens) => callClaude(apiKey, system, prompt, maxTokens)}
-        onSave={item => {
-          const next = [...library, item];
-          localStorage.setItem('mp.library', JSON.stringify(next));
-          setLibrary(next);
-        }}
-      />;
+      case "clients":
+        return (
+          <ClientsDashboard
+            clients={clients}
+            setClients={setClients}
+            library={library}
+            onOpenClient={openClient}
+            apiKey={apiKey}
+            openNewForm={openClientFormOnVisit}
+            onClearOpenNewForm={() => setOpenClientFormOnVisit(false)}
+            onOpenDashboard={() => navigateTo("dashboard")}
+          />
+        );
+      case "dashboard":
+        return (
+          <div>
+            <FleetDashboard onNavigate={navigateTo} />
+            <details style={{ marginTop: 6 }}>
+              <summary style={{ cursor: "pointer", fontWeight: 700, color: "#EEF4FF", fontSize: 13, padding: "8px 0" }}>
+                Classic dashboard (library, tracking, calendar widgets)
+              </summary>
+              <Dashboard
+            library={library}
+            tracking={tracking}
+            blogs={blogs}
+            calendar={calendar}
+            clients={clients}
+            activeClient={activeClient}
+            setActive={navigateTo}
+            onAddClient={openNewClientModal}
+            integrations={integrations}
+            integrationsLoading={integrationsLoading}
+            onRefreshIntegrations={refreshIntegrations}
+            />
+            </details>
+          </div>
+        );
+      case "brand-analysis":
+        return (
+          <PowerhouseWorkspace
+            key={`brand-${activeClientId}`}
+            client={activeClient}
+            brief={brief}
+            initialWorkflow="source-intelligence"
+            title="Brand Analysis"
+            subtitle="Audit brand voice, audience intelligence, and positioning with live Fleet Web Search and client evidence."
+            enableSearch
+            searchStatus={integrations?.search}
+            quickWorkflows={["source-intelligence", "brand-profile", "strategy"]}
+            quickLinks={[
+              { label: "Content Brief", target: "brief" },
+              { label: "Competitor Analysis", target: "competitor" },
+              { label: "SEO / Content Audit", target: "audit" },
+            ]}
+            onNavigate={navigateTo}
+            requestPlaceholder="Analyze our brand positioning, target audience pain points, and messaging gaps using live search findings and brand copy."
+            generate={(system, prompt, maxTokens) => callClaude(apiKey, system, prompt, maxTokens)}
+            onSave={(item) => {
+              const next = [...library, { ...item, platform: "Brand Analysis" }];
+              localStorage.setItem("mp.library", JSON.stringify(next));
+              setLibrary(next);
+            }}
+          />
+        );
+      case "image-studio":
+        return (
+          <div>
+            <ImageGenerationStudio
+              client={activeClient}
+              imageStatus={integrations?.image}
+              images={images}
+              onImageCreated={handleImageCreated}
+              onDeleteImage={handleDeleteImage}
+              prefill={imagePrefill}
+              onClearPrefill={() => setImagePrefill(null)}
+              imageStudioUrl={imageStudioUrl}
+              onNavigate={navigateTo}
+            />
+            <details style={{ ...styles.card, marginTop: 8 }}>
+              <summary style={{ cursor: "pointer", fontWeight: 700, color: COLORS.white, fontSize: 14 }}>
+                Creative Briefs &amp; Concept Prompts (Text Workflow)
+              </summary>
+              <div style={{ marginTop: 14 }}>
+                <PowerhouseWorkspace
+                  key={`image-${activeClientId}`}
+                  client={activeClient}
+                  brief={brief}
+                  initialWorkflow="creative"
+                  title="Creative Briefs & Art Direction"
+                  subtitle="Draft multi-concept art direction and prompt packages using Fleet Mesh."
+                  quickWorkflows={["creative", "content", "quality-review"]}
+                  onNavigate={navigateTo}
+                  requestPlaceholder="Create 3 branded social visual concepts and detailed image generation prompts for our upcoming offer."
+                  generate={(system, prompt, maxTokens) => callClaude(apiKey, system, prompt, maxTokens)}
+                  onSave={(item) => {
+                    const next = [...library, { ...item, platform: "Image / Creative Brief" }];
+                    localStorage.setItem("mp.library", JSON.stringify(next));
+                    setLibrary(next);
+                  }}
+                />
+              </div>
+            </details>
+          </div>
+        );
+      case "results":
+        return (
+          <ResultsLogs
+            library={library}
+            setLibrary={setLibrary}
+            tracking={tracking}
+            setTracking={setTracking}
+            blogs={blogs}
+            calendar={calendar}
+            setCalendar={setCalendar}
+            clients={clients}
+            imageStudioUrl={imageStudioUrl}
+            setActive={navigateTo}
+            images={images}
+            onDeleteImage={handleDeleteImage}
+            onMakeImage={handleMakeImageFromItem}
+          />
+        );
+      case "powerhouse":
+        return (
+          <PowerhouseWorkspace
+            key={activeClientId}
+            client={activeClient}
+            brief={brief}
+            onNavigate={navigateTo}
+            generate={(system, prompt, maxTokens) => callClaude(apiKey, system, prompt, maxTokens)}
+            onSave={(item) => {
+              const next = [...library, item];
+              localStorage.setItem("mp.library", JSON.stringify(next));
+              setLibrary(next);
+            }}
+          />
+        );
       case "brief": return <ContentBrief apiKey={apiKey} brief={brief} setBrief={setBrief} client={activeClient} voice={voice} />;
-      case "generator": return <Generator apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} />;
+      case "generator": return <Generator apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} ghlStatus={integrations?.ghl} onRefreshIntegrations={refreshIntegrations} />;
       case "bulk": return <BulkGenerate apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} />;
-      case "campaign": return <CampaignBuilder apiKey={apiKey} brief={brief} client={activeClient} voice={voice} />;
+      case "campaign": return (
+        <div>
+          <FleetCampaignBuilder client={activeClient} clients={clients} />
+          <details style={{ ...styles.card, marginTop: 8 }}>
+            <summary style={{ cursor: "pointer", fontWeight: 700, color: COLORS.white, fontSize: 14 }}>
+              Classic campaign plan (text workflow)
+            </summary>
+            <div style={{ marginTop: 14 }}>
+              <CampaignBuilder apiKey={apiKey} brief={brief} client={activeClient} voice={voice} onOpenCalendar={() => navigateTo("calendar")} />
+            </div>
+          </details>
+        </div>
+      );
+      case "video-studio": return <VideoStudio client={activeClient} images={images} />;
       case "blog": return <BlogStudio apiKey={apiKey} activeClient={activeClient} clients={clients} blogs={blogs} setBlogs={setBlogs} library={library} setLibrary={wrappedSetLibrary} blogCalendar={blogCalendar} setBlogCalendar={setBlogCalendar} voice={voice} />;
       case "quality": return <QualityScore apiKey={apiKey} />;
       case "predictor": return <PerformancePredictor apiKey={apiKey} />;
@@ -3189,18 +3805,34 @@ export default function App() {
       case "scheduling": return <Scheduling apiKey={apiKey} />;
       case "tracker": return <PerformanceTracker tracking={tracking} setTracking={setTracking} />;
       case "digest": return <WeeklyDigest apiKey={apiKey} tracking={tracking} />;
-      case "library": return <SavedLibrary library={library} setLibrary={setLibrary} clients={clients} imageStudioUrl={imageStudioUrl} />;
+      case "library": return <SavedLibrary library={library} setLibrary={setLibrary} clients={clients} imageStudioUrl={imageStudioUrl} onMakeImage={handleMakeImageFromItem} />;
       case "templates": return <Templates templates={templates} setTemplates={setTemplates} />;
       case "voice": return <VoiceTrainer apiKey={apiKey} voice={voice} setVoice={setVoice} />;
-      default: return <ClientsDashboard clients={clients} setClients={setClients} library={library} onOpenClient={openClient} apiKey={apiKey} />;
+      default:
+        return (
+          <Dashboard
+            library={library}
+            tracking={tracking}
+            blogs={blogs}
+            calendar={calendar}
+            clients={clients}
+            activeClient={activeClient}
+            setActive={navigateTo}
+            onAddClient={openNewClientModal}
+            integrations={integrations}
+            integrationsLoading={integrationsLoading}
+            onRefreshIntegrations={refreshIntegrations}
+          />
+        );
     }
   };
 
   return (
-    <div style={styles.app}>
+    <div style={styles.app} className="mp-app" data-build-lane={BUILD_LANE_MARKER}>
       <style>{`
         @keyframes spin { to { transform: rotate(360deg); } }
         * { box-sizing: border-box; }
+        body { margin: 0; background: ${COLORS.bg}; overflow-x: hidden; }
         input::placeholder, textarea::placeholder { color: ${COLORS.muted}; opacity: 0.7; }
         input:focus, textarea:focus, select:focus { outline: none; border-color: ${COLORS.teal} !important; }
         button:hover:not(:disabled) { filter: brightness(1.1); }
@@ -3209,11 +3841,204 @@ export default function App() {
         ::-webkit-scrollbar-track { background: ${COLORS.bg}; }
         ::-webkit-scrollbar-thumb { background: ${COLORS.border}; border-radius: 4px; }
         ::-webkit-scrollbar-thumb:hover { background: ${COLORS.tealDim}; }
+
+        .mp-quick-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 14px;
+        }
+        .mp-integrations-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 10px;
+        }
+        .mp-compare-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 14px;
+        }
+        .mp-quick-card {
+          background: ${COLORS.cardAlt};
+          border: 1px solid ${COLORS.border};
+          border-radius: 10px;
+          padding: 16px;
+          display: flex;
+          flex-direction: column;
+        }
+        .mp-quick-card:hover {
+          border-color: rgba(0,212,176,0.45);
+        }
+        .mp-nav-details {
+          margin: 2px 0;
+        }
+        .mp-nav-summary {
+          list-style: none;
+          cursor: pointer;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          padding: 10px 22px;
+          font-size: 11px;
+          font-weight: 700;
+          letter-spacing: 1.2px;
+          text-transform: uppercase;
+          color: ${COLORS.muted};
+          user-select: none;
+        }
+        .mp-nav-summary::-webkit-details-marker { display: none; }
+        .mp-nav-summary:hover { color: ${COLORS.white}; }
+        .mp-nav-details[open] > .mp-nav-summary .mp-caret { transform: rotate(90deg); }
+        .mp-caret { display: inline-block; transition: transform 0.15s; font-size: 10px; }
+
+        .mp-mobile-shell { display: none; }
+        .mp-sidebar-close { display: none; }
+        .mp-sidebar-backdrop { display: none; }
+
+        @media (max-width: 1100px) {
+          .mp-quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .mp-integrations-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+
+        @media (max-width: 900px) {
+          .mp-app { flex-direction: column !important; }
+          .mp-mobile-shell {
+            display: block;
+            position: sticky;
+            top: 0;
+            z-index: 40;
+            background: ${COLORS.card};
+            border-bottom: 1px solid ${COLORS.border};
+          }
+          .mp-mobile-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px 14px;
+          }
+          .mp-mobile-quicknav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding: 0 14px 10px;
+          }
+          .mp-mobile-pill {
+            background: ${COLORS.bg};
+            color: ${COLORS.white};
+            border: 1px solid ${COLORS.border};
+            border-radius: 99px;
+            padding: 6px 11px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            line-height: 1.2;
+          }
+          .mp-mobile-pill.active {
+            background: rgba(0,212,176,0.16);
+            border-color: ${COLORS.teal};
+            color: ${COLORS.teal};
+          }
+          .mp-sidebar {
+            display: none;
+            position: fixed !important;
+            top: 0;
+            left: 0;
+            bottom: 0;
+            width: min(290px, 85vw) !important;
+            height: 100vh !important;
+            z-index: 60;
+            box-shadow: 8px 0 32px rgba(0,0,0,0.65);
+          }
+          .mp-sidebar.open { display: block; }
+          .mp-sidebar-close {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: transparent;
+            border: 1px solid ${COLORS.border};
+            color: ${COLORS.white};
+            border-radius: 6px;
+            padding: 4px 10px;
+            font-size: 13px;
+            cursor: pointer;
+          }
+          .mp-sidebar-backdrop.open {
+            display: block;
+            position: fixed;
+            inset: 0;
+            background: rgba(4, 10, 22, 0.72);
+            z-index: 50;
+          }
+          .mp-main {
+            padding: 14px 14px 32px !important;
+            width: 100%;
+          }
+          .mp-top-actions {
+            justify-content: flex-start !important;
+            flex-wrap: wrap;
+          }
+          .mp-api-input { width: 100% !important; max-width: 220px; }
+        }
+
+        @media (max-width: 640px) {
+          .mp-quick-grid { grid-template-columns: 1fr; }
+          .mp-integrations-grid { grid-template-columns: 1fr; }
+          .mp-compare-grid { grid-template-columns: 1fr; }
+        }
       `}</style>
-      <aside style={styles.sidebar}>
+
+      <div className="mp-mobile-shell">
+        <div className="mp-mobile-topbar">
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.white }}>Marketing Powerhouse</div>
+            <div style={{ fontSize: 11, color: COLORS.teal, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {activeClient ? activeClient.businessName : "Smart Web Advisors"}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="mp-mobile-pill"
+            aria-label="Toggle navigation menu"
+            onClick={() => setMobileNavOpen((v) => !v)}
+          >
+            ☰ All Tools
+          </button>
+        </div>
+        <nav className="mp-mobile-quicknav" aria-label="Core workflows">
+          {PRIMARY_SECTIONS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`mp-mobile-pill${active === s.id ? " active" : ""}`}
+              onClick={() => navigateTo(s.id)}
+            >
+              {s.shortLabel || s.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      <div
+        className={`mp-sidebar-backdrop${mobileNavOpen ? " open" : ""}`}
+        onClick={() => setMobileNavOpen(false)}
+      />
+
+      <aside style={styles.sidebar} className={`mp-sidebar${mobileNavOpen ? " open" : ""}`} aria-label="Primary navigation">
         <div style={styles.brand}>
-          <div style={styles.brandTitle}>Smart Web Advisors</div>
-          <div style={styles.brandSub}>Marketing Powerhouse</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+            <div>
+              <div style={styles.brandTitle}>Smart Web Advisors</div>
+              <div style={styles.brandSub}>Marketing Powerhouse</div>
+            </div>
+            <button
+              type="button"
+              className="mp-sidebar-close"
+              aria-label="Close navigation menu"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              ✕
+            </button>
+          </div>
           {activeClient ? (
             <div
               style={{
@@ -3239,7 +4064,7 @@ export default function App() {
                   cursor: "pointer",
                   textDecoration: "underline",
                 }}
-                onClick={() => setActive("clients")}
+                onClick={() => navigateTo("clients")}
               >
                 Switch client
               </button>
@@ -3248,24 +4073,65 @@ export default function App() {
             <div style={{ marginTop: 10, fontSize: 11, color: COLORS.muted }}>No client selected</div>
           )}
         </div>
-        {Object.entries(groups).map(([group, items]) => (
-          <div key={group}>
-            <div style={styles.groupLabel}>{group}</div>
-            {items.map((s) => (
-              <div key={s.id} style={styles.navItem(active === s.id)} onClick={() => setActive(s.id)}>
-                <span style={styles.navIcon}>{s.icon}</span>
-                {s.label}
-              </div>
-            ))}
+
+        <div>
+          <div style={styles.groupLabel}>Core Workflows</div>
+          {PRIMARY_SECTIONS.map((s) => (
+            <div
+              key={s.id}
+              role="button"
+              tabIndex={0}
+              style={styles.navItem(active === s.id)}
+              onClick={() => navigateTo(s.id)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigateTo(s.id); } }}
+            >
+              <span style={styles.navIcon}>{s.icon}</span>
+              {s.label}
+            </div>
+          ))}
+        </div>
+
+        <div style={{ borderTop: `1px solid ${COLORS.border}`, margin: "14px 16px 6px", paddingTop: 10 }}>
+          <div style={{ fontSize: 10, color: COLORS.muted, textTransform: "uppercase", letterSpacing: 1.5, padding: "0 6px 4px", fontWeight: 700 }}>
+            More Tools
           </div>
-        ))}
+        </div>
+
+        {Object.entries(secondaryGroups).map(([group, items]) => {
+          const containsActive = items.some((item) => item.id === active);
+          return (
+            <details key={group} className="mp-nav-details" open={containsActive || undefined}>
+              <summary className="mp-nav-summary">
+                <span>{group} ({items.length})</span>
+                <span className="mp-caret">▸</span>
+              </summary>
+              <div>
+                {items.map((s) => (
+                  <div
+                    key={s.id}
+                    role="button"
+                    tabIndex={0}
+                    style={{ ...styles.navItem(active === s.id), padding: "8px 22px 8px 26px", fontSize: 13 }}
+                    onClick={() => navigateTo(s.id)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigateTo(s.id); } }}
+                  >
+                    <span style={styles.navIcon}>{s.icon}</span>
+                    {s.label}
+                  </div>
+                ))}
+              </div>
+            </details>
+          );
+        })}
       </aside>
-      <main style={styles.main}>
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 8 }}>
+
+      <main style={styles.main} className="mp-main">
+        <div className="mp-top-actions" style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 12 }}>
           <button style={styles.btnGhost} onClick={signOut}>Sign out</button>
           {showKey ? (
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <input
+                className="mp-api-input"
                 style={{ ...styles.input, width: 340 }}
                 type="password"
                 placeholder="sk-ant-..."
@@ -3276,7 +4142,9 @@ export default function App() {
             </div>
           ) : (
             <button style={styles.btnGhost} onClick={() => setShowKey(true)}>
-              {keyIsSet ? "● API Key Set" : "○ Set API Key"}
+              {keyIsSet
+                ? (integrations?.text?.provider === "fleet-mesh" ? "● API Key Set (Fleet)" : "● API Key Set")
+                : "○ Set API Key"}
             </button>
           )}
         </div>

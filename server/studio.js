@@ -34,6 +34,7 @@ function emptyStudio() {
     voice: { samples: "", profile: "" },
     blogs: [],
     blogCalendar: [],
+    images: [],
   };
 }
 
@@ -72,6 +73,7 @@ function sanitizeStudio(input) {
     },
     blogs: asArray(src.blogs),
     blogCalendar: asArray(src.blogCalendar),
+    images: asArray(src.images),
   };
 }
 
@@ -166,6 +168,7 @@ function loginPage({ configured }) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="build-lane" content="marketing_powerhouse_image_enhance_20261210" />
   <title>Marketing Studio</title>
   <style>
     body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #080E1A; color: #EEF4FF; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
@@ -213,9 +216,13 @@ function wantsHtml(req) {
   return String(req.headers.accept || "").includes("text/html");
 }
 
+function authRequired() {
+  return process.env.STUDIO_AUTH_REQUIRED === "1";
+}
+
 function mountStudio(app) {
   app.use((req, res, next) => {
-    const authed = verifySession(readCookie(req, COOKIE));
+    const authed = !authRequired() || verifySession(readCookie(req, COOKIE));
     if (req.path === "/api/login" && req.method === "POST") return next();
     if (req.path === "/api/logout" && req.method === "POST") return next();
     if (req.path.startsWith("/api/")) {

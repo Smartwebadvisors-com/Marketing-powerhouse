@@ -1,4 +1,4 @@
-const RECORD_LISTS = ["clients", "library", "approvals", "calendar", "tracking", "blogs", "blogCalendar"];
+const RECORD_LISTS = ["clients", "library", "approvals", "calendar", "tracking", "blogs", "blogCalendar", "images"];
 
 function studioHasRecords(state) {
   if (!state || typeof state !== "object") return false;
@@ -30,6 +30,7 @@ function studioSnapshot(state) {
     voice: state.voice || { samples: "", profile: "" },
     blogs: state.blogs || [],
     blogCalendar: state.blogCalendar || [],
+    images: state.images || [],
   };
 }
 

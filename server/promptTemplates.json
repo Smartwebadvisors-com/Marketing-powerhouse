@@ -1,0 +1,82 @@
+[
+  {
+    "id": "universal_marketing_hero",
+    "name": "Marketing Campaign Hero Banner",
+    "category": "hero",
+    "aspect": "16:9",
+    "source": "fleet_prompt_library/universal",
+    "description": "Clean editorial marketing hero with left-side negative space for headlines and offers.",
+    "prompt": "35mm prime lens at f/2.8, soft natural key light from 40 degrees camera-left with balanced fill, editorial commercial photography for {client_name} ({industry}), featuring {subject}, styled with {style} aesthetic and subtle {colors} visual accents, clean uncluttered environment with natural textures, composition places the focal subject on the right third leaving clean negative space on the left for marketing copy, sharp focus, authentic lighting, zero text overlays, no brand logos, no watermarks.",
+    "negative": "text overlay, watermark, brand logo, blurry, distorted hands, extra fingers, plastic skin, cluttered background, low resolution, artifacts"
+  },
+  {
+    "id": "universal_product_spotlight",
+    "name": "Product & Offer Spotlight",
+    "category": "product",
+    "aspect": "1:1",
+    "source": "fleet_prompt_library/universal",
+    "description": "High-contrast studio product/offer hero built for social feeds and ad creatives.",
+    "prompt": "50mm macro studio lens at f/2.8, directional softbox key light with gentle rim highlight on clean matte stone and wood surface, commercial product photography for {client_name} ({industry}), centerpiece: {subject}, {style} art direction with refined {colors} palette accents, crisp surface textures, shallow depth of field, centered balanced framing for 1:1 social cards, photorealistic, clean studio finish, no text, no logos, no watermarks.",
+    "negative": "text, typography, watermark, logo, messy table, crooked perspective, oversaturated, cartoon, blurry, artifacts"
+  },
+  {
+    "id": "universal_social_portrait",
+    "name": "Social Feed Editorial Visual (4:5)",
+    "category": "social",
+    "aspect": "4:5",
+    "source": "fleet_prompt_library/universal",
+    "description": "Scroll-stopping 4:5 editorial visual tuned for Instagram, LinkedIn, and Facebook feeds.",
+    "prompt": "50mm prime at f/2.0, warm directional daylight with soft shadow fill, lifestyle editorial visual for {client_name} ({industry}) illustrating {subject}, {style} mood with harmonious {colors} tones, realistic textures and depth, crop-safe 4:5 vertical framing with breathing room along the top edge, authentic candid feel, photorealistic, no embedded text, no logos, no watermarks.",
+    "negative": "embedded text, captions, watermark, logo, distorted anatomy, extra limbs, plastic skin, harsh flash, cluttered background"
+  },
+  {
+    "id": "universal_story_vertical",
+    "name": "Vertical Story / Reel Cover (9:16)",
+    "category": "social",
+    "aspect": "9:16",
+    "source": "fleet_prompt_library/universal",
+    "description": "Full-bleed vertical 9:16 visual for Reels, TikTok, and Stories with clean top/bottom safe zones.",
+    "prompt": "28mm prime at f/2.8, cinematic golden-hour directional light with crisp atmospheric depth, vertical editorial commercial visual for {client_name} ({industry}) depicting {subject}, {style} visual tone with tasteful {colors} accents, focal subject anchored in the middle third leaving clean uncluttered space at top and bottom for platform UI, photorealistic, sharp detail, no text, no watermarks.",
+    "negative": "text, subtitles, watermark, logo, UI chrome, distorted faces, extra fingers, low quality, heavy grain"
+  },
+  {
+    "id": "trade_contractor_panel_hero",
+    "name": "Trade & Home Services Hero",
+    "category": "service",
+    "aspect": "16:9",
+    "source": "fleet_prompt_library/filler2_imga",
+    "description": "Fleet library template for trade contractors and local home services.",
+    "prompt": "Low-angle 24mm prime at f/2.8, soft late-afternoon light as key from 40 degrees camera-right with cool sky fill, subject representing {client_name} ({industry}) — {subject}, visible fabric weave and authentic natural textures, clean tidy jobsite environment, {style} mood with subtle {colors} accents, composition keeps the focal subject on the right third so the upper-left quadrant stays clean negative space for headline copy, holds at 16:9 and 4:5 crops, no logos, no readable labels, natural skin texture, no extra limbs.",
+    "negative": "brand logos, readable labels, watermarks, extra limbs, distorted hands, plastic skin, oversaturated colors, cluttered background"
+  },
+  {
+    "id": "financial_advisor_planning_hero",
+    "name": "Professional Advisory & B2B Hero",
+    "category": "b2b",
+    "aspect": "16:9",
+    "source": "fleet_prompt_library/filler2_imgb",
+    "description": "Fleet library template for consulting, advisory, SaaS, and professional services.",
+    "prompt": "50mm prime at f/2.0, soft window key light from 45 degrees left with cool fill bouncing off a pale architectural wall, subject for {client_name} ({industry}) — {subject}, visible fabric weave, natural skin texture, setting a quiet modern office with walnut desk and warm architectural light, {style} tone with refined {colors} accents, composition holds the subject in the right third and keeps the upper-left wall clean as negative space for headlines, steady and reassuring mood, no readable text, no logos, no extra fingers.",
+    "negative": "brand logos, readable text, tickers, currency stacks, watermarks, extra fingers, plastic skin, distorted hands, cluttered desk"
+  },
+  {
+    "id": "consulting_workshop_service_card",
+    "name": "Workshop & Strategy Session Card",
+    "category": "b2b",
+    "aspect": "4:5",
+    "source": "fleet_prompt_library/filler2_imgb",
+    "description": "Fleet library template for team collaboration, workshops, and agency services.",
+    "prompt": "35mm prime at f/2.8, directional late-morning window light across a spare modern studio room, subject for {client_name} ({industry}) — {subject}, {style} editorial aesthetic with subtle {colors} accents, natural expressions and authentic textures, composition leaves clean negative space on the left for card copy, collaborative and sharp mood, no client logos, no readable handwriting, no brand marks, no distorted hands.",
+    "negative": "client logos, readable handwriting, brand marks, watermarks, extra limbs, plastic skin, motion blur, oversaturated colors"
+  },
+  {
+    "id": "community_network_mainstreet_hero",
+    "name": "Local Community & Main Street Hero",
+    "category": "local",
+    "aspect": "16:9",
+    "source": "fleet_prompt_library/filler2_imgb",
+    "description": "Fleet library template for local businesses, hospitality, and community brands.",
+    "prompt": "24mm prime at f/4, warm golden-hour key raking 30 degrees from camera-left with soft atmospheric depth, subject for {client_name} ({industry}) — {subject}, setting a vibrant welcoming local streetscape or venue, {style} atmosphere with subtle {colors} accents, composition keeps the right third open as clean negative space for marketing headlines, warm and civic mood, no readable storefront signage, no logos, no extra limbs.",
+    "negative": "readable storefront signage, logos, watermarks, extra limbs, plastic skin, HDR halo, distorted hands"
+  }
+]

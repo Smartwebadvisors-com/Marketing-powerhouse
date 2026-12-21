@@ -42,15 +42,25 @@ function request(port, method, path, body, headers = {}) {
 describe("claude proxy", () => {
   const originalKey = process.env.ANTHROPIC_API_KEY;
   const originalModel = process.env.ANTHROPIC_MODEL;
+  const originalMeshKey = process.env.FLEET_MESH_KEY;
+  const originalMeshUrl = process.env.FLEET_MESH_URL;
   let server;
 
-  beforeEach(() => { delete process.env.ANTHROPIC_MODEL; });
+  beforeEach(() => {
+    delete process.env.ANTHROPIC_MODEL;
+    delete process.env.FLEET_MESH_KEY;
+    delete process.env.FLEET_MESH_URL;
+  });
 
   afterEach(async () => {
     if (originalKey === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = originalKey;
     if (originalModel === undefined) delete process.env.ANTHROPIC_MODEL;
     else process.env.ANTHROPIC_MODEL = originalModel;
+    if (originalMeshKey === undefined) delete process.env.FLEET_MESH_KEY;
+    else process.env.FLEET_MESH_KEY = originalMeshKey;
+    if (originalMeshUrl === undefined) delete process.env.FLEET_MESH_URL;
+    else process.env.FLEET_MESH_URL = originalMeshUrl;
     if (server) {
       await new Promise((resolve) => server.close(resolve));
       server = null;
@@ -66,7 +76,7 @@ describe("claude proxy", () => {
     server = await listen(app);
     const res = await request(server.address().port, "GET", "/api/claude/status");
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.body)).toEqual({ configured: false });
+    expect(JSON.parse(res.body)).toMatchObject({ configured: false, connected: false, provider: "none" });
   });
 
   test("rejects generation until a key is available", async () => {

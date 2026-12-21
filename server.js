@@ -2,12 +2,29 @@ const express = require('express');
 const path = require('path');
 const { mountClaude } = require('./server/claudeProxy');
 const { mountStudio } = require('./server/studio');
+const { mountImageFleet } = require('./server/imageFleet');
+const { mountFleetSearch } = require('./server/fleetSearch');
+const { mountGhl } = require('./server/ghl');
+const { mountIntegrations } = require('./server/integrations');
+const { mountVideoFleet } = require('./server/videoFleet');
+const { mountCampaigns } = require('./server/campaigns');
+const { mountUploads, mountUploadsDelete } = require('./server/uploads');
+const { mountBrandAudit } = require('./server/brandAudit');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
 app.set('trust proxy', 1);
 mountStudio(app);
 mountClaude(app);
+mountImageFleet(app);
+mountFleetSearch(app);
+mountGhl(app);
+mountIntegrations(app);
+mountVideoFleet(app);
+mountCampaigns(app);
+mountUploads(app);
+mountUploadsDelete(app);
+mountBrandAudit(app);
 
 app.use(express.static(path.join(__dirname, 'build')));
 
