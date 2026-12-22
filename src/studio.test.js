@@ -6,7 +6,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const express = require("express");
-const { mountStudio } = require("../server/studio");
+const { mountStudio, campaignCalendarEntryKey } = require("../server/studio");
 const { mountClaude } = require("../server/claudeProxy");
 
 function listen(app) {
@@ -160,7 +160,7 @@ describe("studio login and saved records", () => {
     const staleAfterDelete = await request(port, "PUT", "/api/studio", { calendar: [] }, headers);
     expect(staleAfterDelete.status).toBe(200);
     expect(JSON.parse(staleAfterDelete.body).calendar).toHaveLength(0);
-    expect(JSON.parse(staleAfterDelete.body).deletedCampaignCalendarEntryIds).toContain("camp_camp1_0");
+    expect(JSON.parse(staleAfterDelete.body).deletedCampaignCalendarEntryKeys).toContain(campaignCalendarEntryKey({ id: "camp_camp1_0", _campaignId: "camp1", platform: "facebook", date: "2026-01-01", time: "09:00" }));
 
     const loggedOut = await request(port, "POST", "/api/logout", null, headers);
     expect(loggedOut.headers["set-cookie"][0]).toMatch(/Max-Age=0/);

@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
+const { isDeletedCampaignCalendarEntry } = require("./studio");
 
 function meshConfig() {
   const key = (process.env.FLEET_MESH_KEY || "").trim();
@@ -88,6 +89,7 @@ function syncCalendarEntries(campaign) {
       const idx = (campaign.plannedPosts || []).findIndex((p) => p.platform === d.platform && p.scheduledAt === d.scheduledAt);
       if (idx >= 0) statusByIndex[idx] = d.reviewStatus || "draft";
     }
+    const deletedKeys = Array.isArray(studio.deletedCampaignCalendarEntryKeys) ? studio.deletedCampaignCalendarEntryKeys : [];
     const added = (campaign.plannedPosts || []).map((post, idx) => {
       const dt = new Date(post.scheduledAt);
       const date = Number.isNaN(dt.getTime()) ? "" : dt.toISOString().slice(0, 10);
@@ -96,12 +98,13 @@ function syncCalendarEntries(campaign) {
       return {
         id: `camp_${campaign.id}_${idx}`,
         _campaignId: campaign.id,
+        _campaignEntryKey: crypto.createHash("sha256").update(JSON.stringify([campaign.id, idx, post.platform, post.scheduledAt, post.pillar])).digest("hex"),
         text: `[${campaign.name}] ${post.pillar} post (${st})`,
         platform: post.platform,
         date,
         time,
       };
-    }).filter((e) => e.date);
+    }).filter((e) => e.date && !isDeletedCampaignCalendarEntry(e, deletedKeys));
     studio.calendar = [...kept, ...added];
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(studio, null, 2));
@@ -694,4 +697,4 @@ ${sections}
   });
 }
 
-module.exports = { mountCampaigns, meshChat, archiveReplacedDeliverables };
+module.exports = { mountCampaigns, meshChat, archiveReplacedDeliverables, syncCalendarEntries };

@@ -29,7 +29,7 @@ function emptyStudio() {
     library: [],
     approvals: [],
     calendar: [],
-    deletedCampaignCalendarEntryIds: [],
+    deletedCampaignCalendarEntryKeys: [],
     tracking: [],
     templates: [],
     voice: { samples: "", profile: "" },
@@ -66,7 +66,7 @@ function sanitizeStudio(input) {
     library: asArray(src.library),
     approvals: asArray(src.approvals),
     calendar: asArray(src.calendar),
-    deletedCampaignCalendarEntryIds: asArray(src.deletedCampaignCalendarEntryIds).map(String),
+    deletedCampaignCalendarEntryKeys: asArray(src.deletedCampaignCalendarEntryKeys).map(String),
     tracking: asArray(src.tracking),
     templates: asArray(src.templates),
     voice: {
@@ -95,6 +95,18 @@ function writeStudio(data) {
   fs.writeFileSync(tmp, JSON.stringify(clean, null, 2));
   fs.renameSync(tmp, file);
   return clean;
+}
+
+function campaignCalendarEntryKey(entry) {
+  if (entry && entry._campaignEntryKey) return String(entry._campaignEntryKey);
+  const basis = [entry && entry.id, entry && entry._campaignId, entry && entry.platform, entry && entry.date, entry && entry.time]
+    .map((value) => String(value || ""))
+    .join("\u001f");
+  return crypto.createHash("sha256").update(basis).digest("hex");
+}
+
+function isDeletedCampaignCalendarEntry(entry, deletedKeys) {
+  return Boolean(entry && entry._campaignId && new Set(asArray(deletedKeys).map(String)).has(campaignCalendarEntryKey(entry)));
 }
 
 function signingKey() {
@@ -274,9 +286,9 @@ function mountStudio(app) {
     const entry = (studio.calendar || []).find((item) => item && String(item.id) === id);
     studio.calendar = (studio.calendar || []).filter((item) => !(item && String(item.id) === id));
     if (entry && entry._campaignId) {
-      const deleted = new Set(asArray(studio.deletedCampaignCalendarEntryIds).map(String));
-      deleted.add(id);
-      studio.deletedCampaignCalendarEntryIds = [...deleted].slice(-1000);
+      const deleted = new Set(asArray(studio.deletedCampaignCalendarEntryKeys).map(String));
+      deleted.add(campaignCalendarEntryKey(entry));
+      studio.deletedCampaignCalendarEntryKeys = [...deleted].slice(-1000);
     }
     res.json(writeStudio(studio));
   });
@@ -284,13 +296,13 @@ function mountStudio(app) {
   app.put("/api/studio", express.json({ limit: "8mb" }), (req, res) => {
     const incoming = req.body && typeof req.body === "object" ? { ...req.body } : {};
     const current = readStudio();
-    const deletedIds = new Set(asArray(current.deletedCampaignCalendarEntryIds).map(String));
-    const generatedEntries = (current.calendar || []).filter((entry) => entry && entry._campaignId && !deletedIds.has(String(entry.id)));
+    const deletedIds = asArray(current.deletedCampaignCalendarEntryKeys).map(String);
+    const generatedEntries = (current.calendar || []).filter((entry) => entry && entry._campaignId && !isDeletedCampaignCalendarEntry(entry, deletedIds));
     if (generatedEntries.length) {
       const incomingEntries = Array.isArray(incoming.calendar) ? incoming.calendar : [];
       incoming.calendar = [...incomingEntries.filter((entry) => !(entry && entry._campaignId)), ...generatedEntries];
     }
-    incoming.deletedCampaignCalendarEntryIds = [...deletedIds];
+    incoming.deletedCampaignCalendarEntryKeys = deletedIds;
     res.json(writeStudio(incoming));
   });
 }
@@ -302,4 +314,6 @@ module.exports = {
   verifySession,
   signSession,
   COOKIE,
+  campaignCalendarEntryKey,
+  isDeletedCampaignCalendarEntry,
 };
