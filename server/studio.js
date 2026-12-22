@@ -298,10 +298,8 @@ function mountStudio(app) {
     const current = readStudio();
     const deletedIds = asArray(current.deletedCampaignCalendarEntryKeys).map(String);
     const generatedEntries = (current.calendar || []).filter((entry) => entry && entry._campaignId && !isDeletedCampaignCalendarEntry(entry, deletedIds));
-    if (generatedEntries.length) {
-      const incomingEntries = Array.isArray(incoming.calendar) ? incoming.calendar : [];
-      incoming.calendar = [...incomingEntries.filter((entry) => !(entry && entry._campaignId)), ...generatedEntries];
-    }
+    const incomingEntries = Array.isArray(incoming.calendar) ? incoming.calendar : [];
+    incoming.calendar = [...incomingEntries.filter((entry) => !(entry && entry._campaignId)), ...generatedEntries];
     incoming.deletedCampaignCalendarEntryKeys = deletedIds;
     res.json(writeStudio(incoming));
   });

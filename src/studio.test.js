@@ -157,7 +157,9 @@ describe("studio login and saved records", () => {
     const removed = await request(port, "DELETE", "/api/studio/calendar/camp_camp1_0", null, headers);
     expect(removed.status).toBe(200);
     expect(JSON.parse(removed.body).calendar).toHaveLength(0);
-    const staleAfterDelete = await request(port, "PUT", "/api/studio", { calendar: [] }, headers);
+    const staleAfterDelete = await request(port, "PUT", "/api/studio", {
+      calendar: [{ id: "camp_camp1_0", _campaignId: "camp1", text: "[Campaign] post", platform: "facebook", date: "2026-01-01", time: "09:00" }],
+    }, headers);
     expect(staleAfterDelete.status).toBe(200);
     expect(JSON.parse(staleAfterDelete.body).calendar).toHaveLength(0);
     expect(JSON.parse(staleAfterDelete.body).deletedCampaignCalendarEntryKeys).toContain(campaignCalendarEntryKey({ id: "camp_camp1_0", _campaignId: "camp1", platform: "facebook", date: "2026-01-01", time: "09:00" }));
