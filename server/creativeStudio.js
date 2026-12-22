@@ -376,6 +376,20 @@ function explicitIntInRange(value, min, max, fallback, label) {
   return n;
 }
 
+const MAX_LAYOUT_LAYERS = 24;
+const MAX_LAYOUT_TEXT_CHARS = 2000;
+
+function validateLayoutSpecPayload(spec) {
+  if (!Array.isArray(spec.layers) || spec.layers.length > MAX_LAYOUT_LAYERS) {
+    throw new Error(`layoutSpec may contain at most ${MAX_LAYOUT_LAYERS} layers`);
+  }
+  for (const layer of spec.layers) {
+    if (layer && layer.kind === "text" && String(layer.text || "").length > MAX_LAYOUT_TEXT_CHARS) {
+      throw new Error(`Exact layout text must be ${MAX_LAYOUT_TEXT_CHARS} characters or fewer`);
+    }
+  }
+}
+
 function defaultLayoutSpec(job, source, body) {
   const width = source.width;
   const height = source.height;
@@ -418,7 +432,9 @@ function defaultLayoutSpec(job, source, body) {
       box: [margin, height - margin - logoHeight, margin + Math.round(width * 0.28), height - margin],
     });
   }
-  return { canvas_size: [width, height], layers };
+  const spec = { canvas_size: [width, height], layers };
+  validateLayoutSpecPayload(spec);
+  return spec;
 }
 
 function applyMeasuredLayout(spec, source, measurements) {
@@ -465,7 +481,9 @@ function normalizeLayoutSpec(job, source, body) {
     if (typeof body.layoutSpec !== "object" || Array.isArray(body.layoutSpec)) throw new Error("layoutSpec must be an object");
     const spec = JSON.parse(JSON.stringify(body.layoutSpec));
     if (!Array.isArray(spec.canvas_size) || spec.canvas_size.length !== 2) throw new Error("layoutSpec.canvas_size must be [width,height]");
+    if (spec.canvas_size[0] !== source.width || spec.canvas_size[1] !== source.height) throw new Error("layoutSpec canvas size must match the selected source image");
     if (!Array.isArray(spec.layers) || !spec.layers.length) throw new Error("layoutSpec.layers must be a nonempty array");
+    validateLayoutSpecPayload(spec);
     return spec;
   }
   return defaultLayoutSpec(job, source, body);

@@ -126,6 +126,12 @@ describe("creative layout geometry", () => {
     ])).not.toThrow();
     expect(spec.layers[0].box[1] + 444).toBe(472);
   });
+
+  test("bounds exact layout text before worker measurement", () => {
+    expect(() => defaultLayoutSpec({ brief: {} }, { width: 1200, height: 500 }, {
+      headline: "x".repeat(2001),
+    })).toThrow(/2000 characters or fewer/);
+  });
 });
 
 describe("Creative Studio integration", () => {

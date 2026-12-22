@@ -29,8 +29,13 @@ def main():
         spacing = layer.get("line_spacing_px", 4)
         font = ImageFont.truetype(str(font_path), font_size)
         copy = layer["text"]
+        if len(copy) > 2000:
+            raise ValueError("Exact layout text must be 2000 characters or fewer")
         left, top, right, bottom = draw.multiline_textbbox((0, 0), copy, font=font, spacing=spacing)
         width, height = right - left, bottom - top
+        canvas_width, canvas_height = spec.get("canvas_size", [0, 0])
+        if width > canvas_width or height > canvas_height:
+            raise ValueError("Exact text overflows the canvas at the approved font size")
         mask = Image.new("L", (width, height))
         ImageDraw.Draw(mask).multiline_text((-left, -top), copy, font=font, fill=255, spacing=spacing)
         ink = mask.getbbox()
