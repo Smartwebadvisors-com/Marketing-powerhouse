@@ -110,7 +110,6 @@ const US_STATES = {
 };
 const STATE_ABBR_TO_NAME = Object.fromEntries(Object.entries(US_STATES).map(([name, abbr]) => [abbr, name]));
 const AMBIGUOUS_STATE_ABBREVIATIONS = new Set(["hi", "in", "me", "oh", "ok", "or"]);
-const GENERIC_GEO_TOKENS = new Set(["city", "county", "state", "region", "area", "valley", "metro", "northern", "southern", "eastern", "western", "central", "north", "south", "east", "west"]);
 
 function normalizeGeoText(value) {
   return String(value || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
@@ -155,10 +154,7 @@ function geographyTerms(geography) {
     }
     const tokens = piece.split(" ").filter(Boolean);
     if (!tokens.length) continue;
-    if (tokens.length > 1) terms.add(piece);
-    const first = tokens[0];
-    if (first.length >= 4 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
-    if (tokens.length === 1 && first.length >= 4 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
+    terms.add(piece);
   }
   return [...terms].filter((term) => term.length >= 2).slice(0, 10);
 }

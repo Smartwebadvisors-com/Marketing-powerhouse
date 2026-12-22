@@ -92,7 +92,8 @@ describe("prospect hunter analysis", () => {
 
 
   test("derives location evidence terms and rejects mismatched geography", () => {
-    expect(geographyTerms("Lehigh Valley, PA")).toEqual(expect.arrayContaining(["lehigh valley", "lehigh", "pa", "pennsylvania"]));
+    expect(geographyTerms("Lehigh Valley, PA")).toEqual(expect.arrayContaining(["lehigh valley", "pa", "pennsylvania"]));
+    expect(geographyTerms("Lehigh Valley, PA")).not.toContain("lehigh");
     expect(geographyTerms("United States")).toEqual([]);
     const relevant = assessGeographyRelevance({
       geography: "Bethlehem, PA",
@@ -135,6 +136,14 @@ describe("prospect hunter analysis", () => {
     });
     expect(postalAddress.verified).toBe(true);
     expect(postalAddress.matchedState).toContain("or");
+
+    const partialCity = assessGeographyRelevance({
+      geography: "Columbus Grove, OH",
+      result: { title: "Columbus Dental", snippet: "456 Broad St, Columbus, OH 43215", url: "https://example.com" },
+      evaluation: { title: "Columbus Dental", description: "456 Broad St, Columbus, OH 43215" },
+      html: "<html><body>456 Broad St, Columbus, OH 43215</body></html>",
+    });
+    expect(partialCity.verified).toBe(false);
   });
 
   test("filters directories and duplicate hosts from discovery results", () => {
