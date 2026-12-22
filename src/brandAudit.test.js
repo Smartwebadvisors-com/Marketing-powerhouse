@@ -14,6 +14,8 @@ describe("brand audit public URL guard", () => {
       "100.64.0.1",
       "198.51.100.20",
       "203.0.113.5",
+      "192.0.0.9",
+      "192.0.2.10",
       "::1",
       "fc00::1",
       "fe80::1",
@@ -22,6 +24,7 @@ describe("brand audit public URL guard", () => {
       expect(isPublicIp(ip)).toBe(false);
     }
     expect(isPublicIp("8.8.8.8")).toBe(true);
+    expect(isPublicIp("192.0.78.9")).toBe(true);
     expect(isPublicIp("2001:4860:4860::8888")).toBe(true);
   });
 
