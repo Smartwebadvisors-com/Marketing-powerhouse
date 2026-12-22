@@ -889,11 +889,20 @@ export function CampaignBuilder({ client, clients }) {
                       <div style={{ marginBottom: 10 }}>
                         <div style={{ ...styles.muted, marginBottom: 6 }}>Approved Creative Studio assets</div>
                         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                          {c.creativeAssets.map((asset) => (
-                            <a key={asset.fileId} href={asset.downloadPath} target="_blank" rel="noreferrer" title={`${asset.filename} · ${asset.width}×${asset.height}`}>
-                              <img src={asset.downloadPath} alt={asset.filename || "Approved creative asset"} style={{ width: 112, height: 72, objectFit: "cover", borderRadius: 6, border: `1px solid ${COLORS.border}`, display: "block" }} />
-                            </a>
-                          ))}
+                          {c.creativeAssets.map((asset) => {
+                            const previewable = ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(String(asset.mimeType || "").toLowerCase());
+                            return (
+                              <a key={asset.fileId} href={asset.downloadPath} target="_blank" rel="noreferrer" title={`${asset.filename} · ${asset.width}×${asset.height}`}>
+                                {previewable ? (
+                                  <img src={asset.downloadPath} alt={asset.filename || "Approved creative asset"} style={{ width: 112, height: 72, objectFit: "cover", borderRadius: 6, border: `1px solid ${COLORS.border}`, display: "block" }} />
+                                ) : (
+                                  <div style={{ width: 112, height: 72, borderRadius: 6, border: `1px solid ${COLORS.border}`, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 6, color: COLORS.muted, fontSize: 11 }}>
+                                    {(asset.mimeType || "file").replace("image/", "").toUpperCase()} asset
+                                  </div>
+                                )}
+                              </a>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
