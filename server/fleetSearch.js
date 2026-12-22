@@ -128,7 +128,7 @@ async function getSearchStatus() {
   }
 }
 
-async function executeFleetSearch(query, { limit = 8 } = {}) {
+async function executeFleetSearch(query, { limit = 8, engine = "" } = {}) {
   const cfg = searchHubConfig();
   if (!cfg.configured) {
     const err = new Error("Fleet search key is not configured on the server.");
@@ -143,6 +143,37 @@ async function executeFleetSearch(query, { limit = 8 } = {}) {
   }
   const cappedLimit = Math.min(Math.max(Number(limit) || 8, 1), 20);
   const headers = { Authorization: `Bearer ${cfg.key}` };
+  const requestedEngine = String(engine || "").trim().toLowerCase();
+
+  const tryJina = async () => {
+    const jinaUrl = `${cfg.searchUrl}?q=${encodeURIComponent(q)}&engine=jina`;
+    const res = await fetchWithTimeout(jinaUrl, { headers }, 30000);
+    if (!res.ok) throw new Error(`Jina escalation HTTP ${res.status}`);
+    const md = await res.text();
+    return parseJinaSearchResults(md, cappedLimit);
+  };
+
+  // Prospect discovery can explicitly request the non-paid Jina lane because generic
+  // search engines often ignore local intent and return businesses in the wrong state.
+  if (requestedEngine === "jina") {
+    let results = [];
+    let lastError = "";
+    try {
+      results = await tryJina();
+    } catch (err) {
+      lastError = err.message || "jina timeout";
+    }
+    return {
+      query: q,
+      provider: "fleet-search-hub",
+      engineUsed: "search-hub:jina",
+      node: cfg.baseUrl,
+      count: results.length,
+      results,
+      warning: results.length === 0 ? (lastError || "No web results returned for this query.") : undefined,
+      checkedAt: new Date().toISOString(),
+    };
+  }
 
   // 1. Primary: self-hosted SearXNG pool (default engines)
   let node = "";
@@ -189,17 +220,10 @@ async function executeFleetSearch(query, { limit = 8 } = {}) {
   // 3. Documented Search Hub non-paid quality escalation: engine=jina (never paid serper/tavily)
   if (results.length === 0) {
     try {
-      const jinaUrl = `${cfg.searchUrl}?q=${encodeURIComponent(q)}&engine=jina`;
-      const res = await fetchWithTimeout(jinaUrl, { headers }, 30000);
-      if (res.ok) {
-        const md = await res.text();
-        const parsed = parseJinaSearchResults(md, cappedLimit);
-        if (parsed.length > 0) {
-          results = parsed;
-          engineUsed = "search-hub:jina";
-        }
-      } else {
-        lastError = `Jina escalation HTTP ${res.status}`;
+      const parsed = await tryJina();
+      if (parsed.length > 0) {
+        results = parsed;
+        engineUsed = "search-hub:jina";
       }
     } catch (err) {
       lastError = err.message || lastError;

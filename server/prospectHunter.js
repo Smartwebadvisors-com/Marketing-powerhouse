@@ -99,9 +99,87 @@ function buildProspectQueries({ geography, industry, serviceFocus }) {
   const ind = cleanText(industry, 90);
   const focus = cleanText(serviceFocus, 80);
   const subject = ind || "small business";
-  const queries = [`${subject} in ${geo}`, `${subject} near ${geo}`];
+  const queries = [`${subject} ${geo} official website`, `${subject} ${geo} contact`];
   if (focus && focus !== "all") queries.push(`${subject} ${geo} ${focus}`);
   return [...new Set(queries)].slice(0, 3);
+}
+
+const US_STATES = {
+  alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", california: "ca", colorado: "co", connecticut: "ct", delaware: "de", florida: "fl", georgia: "ga", hawaii: "hi", idaho: "id", illinois: "il", indiana: "in", iowa: "ia", kansas: "ks", kentucky: "ky", louisiana: "la", maine: "me", maryland: "md", massachusetts: "ma", michigan: "mi", minnesota: "mn", mississippi: "ms", missouri: "mo", montana: "mt", nebraska: "ne", nevada: "nv", "new hampshire": "nh", "new jersey": "nj", "new mexico": "nm", "new york": "ny", "north carolina": "nc", "north dakota": "nd", ohio: "oh", oklahoma: "ok", oregon: "or", pennsylvania: "pa", "rhode island": "ri", "south carolina": "sc", "south dakota": "sd", tennessee: "tn", texas: "tx", utah: "ut", vermont: "vt", virginia: "va", washington: "wa", "west virginia": "wv", wisconsin: "wi", wyoming: "wy", "district of columbia": "dc",
+};
+const STATE_ABBR_TO_NAME = Object.fromEntries(Object.entries(US_STATES).map(([name, abbr]) => [abbr, name]));
+const GENERIC_GEO_TOKENS = new Set(["city", "county", "state", "region", "area", "valley", "metro", "northern", "southern", "eastern", "western", "central", "north", "south", "east", "west"]);
+
+function normalizeGeoText(value) {
+  return String(value || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function broadGeography(geography) {
+  const normalized = normalizeGeoText(geography);
+  return /^(united states|united states of america|usa|u s|us|america|nationwide|national)$/.test(normalized);
+}
+
+function geographyTerms(geography) {
+  if (broadGeography(geography)) return [];
+  const original = cleanText(geography, 120);
+  const normalized = normalizeGeoText(original);
+  const terms = new Set();
+  const commaPieces = original.split(",").map((piece) => normalizeGeoText(piece)).filter(Boolean);
+  let pieces = commaPieces.length ? commaPieces : [normalized];
+  const last = pieces[pieces.length - 1] || "";
+  const lastTokens = last.split(" ").filter(Boolean);
+  const trailingAbbr = lastTokens.length > 1 ? lastTokens[lastTokens.length - 1] : last;
+  if (US_STATES[last]) {
+    terms.add(last);
+    pieces = pieces.slice(0, -1);
+  } else if (STATE_ABBR_TO_NAME[last]) {
+    terms.add(last);
+    terms.add(STATE_ABBR_TO_NAME[last]);
+    pieces = pieces.slice(0, -1);
+  } else if (STATE_ABBR_TO_NAME[trailingAbbr] && lastTokens.length > 1) {
+    terms.add(trailingAbbr);
+    terms.add(STATE_ABBR_TO_NAME[trailingAbbr]);
+    const withoutState = lastTokens.slice(0, -1).join(" ");
+    pieces = [...pieces.slice(0, -1), withoutState].filter(Boolean);
+  } else if (US_STATES[normalized]) {
+    terms.add(normalized);
+    pieces = [];
+  }
+  for (const piece of pieces) {
+    if (!piece) continue;
+    if (US_STATES[piece]) {
+      terms.add(piece);
+      continue;
+    }
+    const tokens = piece.split(" ").filter(Boolean);
+    if (!tokens.length) continue;
+    if (tokens.length > 1) terms.add(piece);
+    const first = tokens[0];
+    if (first.length >= 4 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
+    if (tokens.length === 1 && first.length >= 4 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
+  }
+  return [...terms].filter((term) => term.length >= 2).slice(0, 10);
+}
+
+function termInNormalizedText(term, normalizedText) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(normalizedText);
+}
+
+function assessGeographyRelevance({ geography, result, evaluation, html }) {
+  const terms = geographyTerms(geography);
+  if (!terms.length) return { applicable: false, verified: true, matched: [], terms };
+  const homepageText = html ? stripHtml(html).slice(0, 12000) : "";
+  const normalized = normalizeGeoText([
+    result && result.title,
+    result && result.snippet,
+    result && result.url,
+    evaluation && evaluation.title,
+    evaluation && evaluation.description,
+    homepageText,
+  ].filter(Boolean).join(" "));
+  const matched = terms.filter((term) => termInNormalizedText(term, normalized));
+  return { applicable: true, verified: matched.length > 0, matched, terms };
 }
 
 function extractTag(html, tag) {
@@ -266,7 +344,7 @@ async function evaluateWebsite(url) {
     const res = page.res;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const html = await readLimitedText(res, 800000);
-    return analyzeHomepage({ html, finalUrl: page.finalUrl, status: res.status });
+    return { evaluation: analyzeHomepage({ html, finalUrl: page.finalUrl, status: res.status }), html };
   } finally {
     clearTimeout(timer);
   }
@@ -346,22 +424,27 @@ async function huntProspects(input) {
   const queries = buildProspectQueries({ geography, industry, serviceFocus });
   const searches = [];
   for (const query of queries.slice(0, 2)) {
-    searches.push(await executeFleetSearch(query, { limit: Math.min(10, maxResults + 4) }).catch((err) => ({ query, error: err.message, results: [] })));
+    searches.push(await executeFleetSearch(query, { limit: Math.min(10, maxResults + 4), engine: "jina" }).catch((err) => ({ query, error: err.message, results: [] })));
   }
   const allResults = searches.flatMap((search) => Array.isArray(search.results) ? search.results : []);
   const candidates = dedupeSearchResults(allResults, maxResults);
   const evaluated = await Promise.all(candidates.map(async (result) => {
     const base = prospectFromResult(result, geography, industry);
     let evaluation;
+    let html = "";
     try {
-      evaluation = await evaluateWebsite(base.website);
+      const evaluatedSite = await evaluateWebsite(base.website);
+      evaluation = evaluatedSite.evaluation;
+      html = evaluatedSite.html || "";
     } catch (err) {
       evaluation = unreachableEvaluation(err);
     }
+    const geographyRelevance = assessGeographyRelevance({ geography, result, evaluation, html });
     return {
       ...base,
       id: id("prospect"),
       evaluation,
+      geographyRelevance,
       opportunityScore: evaluation.opportunityScore,
       priority: evaluation.priority,
       recommendedServices: evaluation.recommendedServices,
@@ -370,6 +453,11 @@ async function huntProspects(input) {
       updatedAt: now(),
     };
   }));
+  const totalEvaluated = evaluated.length;
+  const geoFiltered = evaluated.filter((prospect) => !prospect.geographyRelevance || prospect.geographyRelevance.verified);
+  const filteredOut = totalEvaluated - geoFiltered.length;
+  evaluated.length = 0;
+  evaluated.push(...geoFiltered);
   evaluated.sort((a, b) => b.opportunityScore - a.opportunityScore);
   const hunt = {
     id: id("hunt"),
@@ -380,6 +468,12 @@ async function huntProspects(input) {
     maxResults,
     search: searches.map((search) => ({ query: search.query, count: search.count || (search.results || []).length, engineUsed: search.engineUsed || null, warning: search.warning || search.error || null })),
     resultCount: evaluated.length,
+    relevance: {
+      evaluatedCandidates: totalEvaluated,
+      filteredOut,
+      geographyTerms: geographyTerms(geography),
+      nationwide: broadGeography(geography),
+    },
     createdAt: now(),
   };
   const store = readProspects();
@@ -477,6 +571,8 @@ module.exports = {
   buildProspectQueries,
   analyzeHomepage,
   dedupeSearchResults,
+  geographyTerms,
+  assessGeographyRelevance,
   blockedProspectHost,
   readProspects,
 };

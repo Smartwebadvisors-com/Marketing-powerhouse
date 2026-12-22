@@ -18,7 +18,7 @@ jest.mock("../server/brandAudit", () => ({
 const { executeFleetSearch, getSearchStatus } = require("../server/fleetSearch");
 const { fetchPublicPage } = require("../server/brandAudit");
 const { mountStudio } = require("../server/studio");
-const { mountProspectHunter, analyzeHomepage, buildProspectQueries, dedupeSearchResults } = require("../server/prospectHunter");
+const { mountProspectHunter, analyzeHomepage, buildProspectQueries, dedupeSearchResults, geographyTerms, assessGeographyRelevance } = require("../server/prospectHunter");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -63,12 +63,12 @@ const GOOD_HTML = `<!doctype html><html><head>
 <script type="application/ld+json">{"@type":"LocalBusiness"}</script>
 </head><body><h1>ABC Roofing</h1><a href="tel:6105551212">Call for a quote</a><a href="https://facebook.com/abcroofing">Facebook</a><p>${"Quality roofing services for local homeowners. ".repeat(80)}</p><footer>© 2026</footer></body></html>`;
 
-const WEAK_HTML = `<!doctype html><html><head><title>Home</title></head><body><p>Welcome.</p><footer>Copyright 2021</footer></body></html>`;
+const WEAK_HTML = `<!doctype html><html><head><title>Home</title></head><body><p>Welcome. Serving Bethlehem PA.</p><footer>Copyright 2021</footer></body></html>`;
 
 describe("prospect hunter analysis", () => {
   test("builds flexible geography queries without hardcoding one region", () => {
-    expect(buildProspectQueries({ geography: "Austin, TX", industry: "dentists", serviceFocus: "seo" })).toContain("dentists in Austin, TX");
-    expect(buildProspectQueries({ geography: "United States", industry: "", serviceFocus: "all" })).toContain("small business in United States");
+    expect(buildProspectQueries({ geography: "Austin, TX", industry: "dentists", serviceFocus: "seo" })).toContain("dentists Austin, TX official website");
+    expect(buildProspectQueries({ geography: "United States", industry: "", serviceFocus: "all" })).toContain("small business United States official website");
   });
 
   test("scores deterministic website gaps with evidence and service recommendations", () => {
@@ -88,6 +88,26 @@ describe("prospect hunter analysis", () => {
     expect(audit.hasLocalSchema).toBe(true);
     expect(audit.hasContactCta).toBe(true);
     expect(audit.opportunityScore).toBeLessThan(35);
+  });
+
+
+  test("derives location evidence terms and rejects mismatched geography", () => {
+    expect(geographyTerms("Lehigh Valley, PA")).toEqual(expect.arrayContaining(["lehigh valley", "lehigh", "pa", "pennsylvania"]));
+    expect(geographyTerms("United States")).toEqual([]);
+    const relevant = assessGeographyRelevance({
+      geography: "Bethlehem, PA",
+      result: { title: "ABC Roofing", snippet: "Roofing company", url: "https://abcroofing.com" },
+      evaluation: { title: "ABC Roofing", description: "Bethlehem PA roof repair" },
+      html: "<html><body>Serving Bethlehem PA</body></html>",
+    });
+    expect(relevant.verified).toBe(true);
+    const irrelevant = assessGeographyRelevance({
+      geography: "Bethlehem, PA",
+      result: { title: "Pearland Roofing", snippet: "Pearland TX", url: "https://example.com" },
+      evaluation: { title: "Pearland Roofing", description: "Pearland TX roof repair" },
+      html: "<html><body>Serving Pearland TX</body></html>",
+    });
+    expect(irrelevant.verified).toBe(false);
   });
 
   test("filters directories and duplicate hosts from discovery results", () => {
@@ -155,6 +175,7 @@ describe("prospect hunter API", () => {
     expect(prospect.opportunityScore).toBeGreaterThan(70);
     expect(prospect.recommendedServices).toContain("SEO optimization");
     expect(executeFleetSearch).toHaveBeenCalledTimes(2);
+    expect(executeFleetSearch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ engine: "jina" }));
 
     const list = await request(port, "GET", "/api/prospects", null, { Cookie: cookie });
     expect(list.status).toBe(200);

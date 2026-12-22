@@ -103,8 +103,13 @@ function ProspectHunter() {
     const out = await run("hunt", () => api("/api/prospects/hunt", {
       method: "POST",
       body: JSON.stringify(form),
-    }), "Prospect hunt completed and saved.");
-    if (out) await load().catch(() => {});
+    }));
+    if (out) {
+      const relevance = out.hunt && out.hunt.relevance ? out.hunt.relevance : {};
+      const filtered = relevance.filteredOut ? ` Filtered out ${relevance.filteredOut} result${relevance.filteredOut === 1 ? "" : "s"} whose public evidence did not match the target geography.` : "";
+      setNotice((out.hunt && out.hunt.resultCount ? `Prospect hunt completed: ${out.hunt.resultCount} verified prospect${out.hunt.resultCount === 1 ? "" : "s"} saved.` : "No prospects had enough public evidence matching that geography. Try a narrower industry or a more specific city/state.") + filtered);
+      await load().catch(() => {});
+    }
   }
 
   async function createClient(prospect) {
