@@ -70,6 +70,26 @@ describe("creative layout geometry", () => {
       headlineSize: 151,
     })).toThrow(/between 12 and 150/);
   });
+
+  test("reserves logo space below the subline", () => {
+    const spec = defaultLayoutSpec({ brief: {} }, { width: 1200, height: 500 }, {
+      headline: "TEST HEADLINE",
+      subline: "Supporting exact copy",
+      headlineSize: 100,
+      logoFileId: "logo-file",
+    });
+    const subline = spec.layers.find((layer) => layer.kind === "text" && layer.text === "Supporting exact copy");
+    const logo = spec.layers.find((layer) => layer.kind === "logo");
+    expect(subline.box[3]).toBeLessThanOrEqual(logo.box[1]);
+  });
+
+  test("lets the renderer measure borderline sublines instead of applying a font-size heuristic", () => {
+    expect(() => defaultLayoutSpec({ brief: {} }, { width: 1975, height: 470 }, {
+      headline: "TEST HEADLINE",
+      subline: "Supporting exact copy",
+      headlineSize: 245,
+    })).not.toThrow();
+  });
 });
 
 describe("Creative Studio integration", () => {

@@ -391,12 +391,14 @@ function defaultLayoutSpec(job, source, body) {
     box: [margin, margin, width - margin, headlineBottom],
     line_spacing_px: intInRange(body.lineSpacing, 0, 40, 6),
   });
+  const logoHeight = body.logoFileId ? Math.max(42, Math.round(height * 0.13)) : 0;
+  const contentBottom = height - margin - (body.logoFileId ? logoHeight + Math.max(8, Math.round(height * 0.02)) : 0);
   const subline = String(body.subline || "").trim();
   if (subline) {
     const subSize = Math.max(14, Math.floor(headlineSize * 0.48));
     const sublineTop = headlineBottom + Math.max(10, Math.round(headlineSize * 0.16));
-    const sublineBottom = Math.min(height - margin, sublineTop + Math.max(subSize + 12, Math.round(height * 0.18)));
-    if (sublineBottom - sublineTop < subSize + 6) throw new Error("Exact subline does not fit below the headline at the approved font size");
+    const sublineBottom = Math.min(contentBottom, sublineTop + Math.max(subSize + 12, Math.round(height * 0.18)));
+    if (sublineBottom <= sublineTop) throw new Error("Exact subline, headline, and logo do not fit together at the approved font size");
     layers.push({
       kind: "text",
       text: subline,
@@ -408,7 +410,6 @@ function defaultLayoutSpec(job, source, body) {
     });
   }
   if (body.logoFileId) {
-    const logoHeight = Math.max(42, Math.round(height * 0.13));
     layers.push({
       kind: "logo",
       asset: "",
