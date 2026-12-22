@@ -885,6 +885,18 @@ export function CampaignBuilder({ client, clients }) {
 
                 {isOpen && (
                   <div style={{ marginTop: 10 }}>
+                    {Array.isArray(c.creativeAssets) && c.creativeAssets.length > 0 && (
+                      <div style={{ marginBottom: 10 }}>
+                        <div style={{ ...styles.muted, marginBottom: 6 }}>Approved Creative Studio assets</div>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          {c.creativeAssets.map((asset) => (
+                            <a key={asset.fileId} href={asset.downloadPath} target="_blank" rel="noreferrer" title={`${asset.filename} · ${asset.width}×${asset.height}`}>
+                              <img src={asset.downloadPath} alt={asset.filename || "Approved creative asset"} style={{ width: 112, height: 72, objectFit: "cover", borderRadius: 6, border: `1px solid ${COLORS.border}`, display: "block" }} />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <BrainEditor campaign={c} onSave={(fields) => saveBrain(c, fields)} />
                     {(c.deliverables || []).length > 0 && (
                       <div style={{ marginTop: 10, maxHeight: 300, overflow: "auto" }}>
