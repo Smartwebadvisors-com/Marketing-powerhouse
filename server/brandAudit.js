@@ -135,10 +135,18 @@ function pinnedLookup(addresses) {
 
 function decodedBodyStream(message) {
   const encoding = String(message.headers && message.headers["content-encoding"] || "").toLowerCase().trim();
-  if (encoding === "gzip" || encoding === "x-gzip") return message.pipe(zlib.createGunzip());
-  if (encoding === "deflate") return message.pipe(zlib.createInflate());
-  if (encoding === "br") return message.pipe(zlib.createBrotliDecompress());
-  return message;
+  let decoder = null;
+  if (encoding === "gzip" || encoding === "x-gzip") decoder = zlib.createGunzip();
+  else if (encoding === "deflate") decoder = zlib.createInflate();
+  else if (encoding === "br") decoder = zlib.createBrotliDecompress();
+  if (!decoder) return message;
+  message.on("error", (err) => decoder.destroy(err));
+  message.on("aborted", () => decoder.destroy(new Error("response aborted")));
+  message.on("close", () => {
+    if (!message.readableEnded && !decoder.destroyed) decoder.destroy(new Error("response closed before completion"));
+  });
+  decoder.on("error", () => message.destroy());
+  return message.pipe(decoder);
 }
 
 class PublicHttpResponse {
@@ -157,23 +165,42 @@ class PublicHttpResponse {
     };
   }
 
-  async text() {
+  _cancelBody() {
+    this._stream.destroy();
+    if (this._stream !== this._message) this._message.destroy();
+  }
+
+  async text(maxBytes = 1000000) {
     const chunks = [];
-    for await (const chunk of this._stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    let total = 0;
+    for await (const chunk of this._stream) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const remaining = Math.max(maxBytes - total, 0);
+      if (buffer.byteLength > remaining) {
+        chunks.push(buffer.subarray(0, remaining));
+        total = maxBytes;
+        this._cancelBody();
+        break;
+      }
+      chunks.push(buffer);
+      total += buffer.byteLength;
+      if (total >= maxBytes) {
+        this._cancelBody();
+        break;
+      }
+    }
     return Buffer.concat(chunks).toString("utf8");
   }
 
   get body() {
     const stream = this._stream;
-    const message = this._message;
     return {
       getReader: () => {
         const iterator = stream[Symbol.asyncIterator]();
         return {
           read: () => iterator.next(),
           cancel: async () => {
-            stream.destroy();
-            if (stream !== message) message.destroy();
+            this._cancelBody();
           },
         };
       },

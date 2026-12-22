@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 const zlib = require("zlib");
-const { Readable } = require("stream");
+const { Readable, PassThrough } = require("stream");
 const { assertPublicAuditUrl, isPublicIp, pinnedLookup, PublicHttpResponse } = require("../server/brandAudit");
 
 describe("brand audit public URL guard", () => {
@@ -69,5 +69,26 @@ describe("brand audit public URL guard", () => {
     message.statusMessage = "OK";
     message.headers = {};
     await expect(new PublicHttpResponse(message).text()).resolves.toBe("Café — reliable roofing");
+  });
+
+  test("bounds decompressed response text in memory", async () => {
+    const compressed = zlib.gzipSync(Buffer.alloc(200000, 65));
+    const message = Readable.from([compressed]);
+    message.statusCode = 200;
+    message.statusMessage = "OK";
+    message.headers = { "content-encoding": "gzip" };
+    const text = await new PublicHttpResponse(message).text(10000);
+    expect(text).toHaveLength(10000);
+  });
+
+  test("propagates compressed response source errors", async () => {
+    const message = new PassThrough();
+    message.statusCode = 200;
+    message.statusMessage = "OK";
+    message.headers = { "content-encoding": "gzip" };
+    const response = new PublicHttpResponse(message);
+    const reading = response.text();
+    setImmediate(() => message.destroy(new Error("upstream disconnected")));
+    await expect(reading).rejects.toThrow("upstream disconnected");
   });
 });
