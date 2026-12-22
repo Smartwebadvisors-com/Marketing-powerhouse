@@ -316,6 +316,11 @@ function runJobAssets(job, use) {
   return runPython(path.join(SCRIPT_DIR, "job_assets.py"), [workspacesRoot(), scope.client, scope.job, use], 15000);
 }
 
+function runTextMeasure(job, specRel) {
+  const scope = jobScope(job);
+  return runPython(path.join(__dirname, "creative_text_measure.py"), [workspacesRoot(), scope.client, scope.job, specRel], 15000);
+}
+
 function requireImageFile(job, fileId, label) {
   const file = findFile(job, fileId);
   if (!file) {
@@ -381,36 +386,32 @@ function defaultLayoutSpec(job, source, body) {
   const layers = [];
   const maxHeadlineSize = Math.max(12, Math.floor(width / 8));
   const headlineSize = explicitIntInRange(body.headlineSize, 12, maxHeadlineSize, Math.max(24, Math.floor(width / 18)), `Headline size for a ${width}px wide canvas`);
-  const logoHeight = body.logoFileId ? Math.max(42, Math.round(height * 0.13)) : 0;
-  const contentBottom = height - margin - (body.logoFileId ? logoHeight + Math.max(8, Math.round(height * 0.02)) : 0);
-  const headlineBottom = Math.max(margin + headlineSize + 12, Math.round(height * 0.28));
-  if (headlineBottom > contentBottom) throw new Error("Exact headline does not fit inside the safe content area at the approved font size");
+  const estimatedHeadlineBottom = Math.max(margin + headlineSize + 12, Math.round(height * 0.28));
   layers.push({
     kind: "text",
     text: exactCopy,
     font: "",
     size_px: headlineSize,
     fill: String(body.fill || "#FFFFFF"),
-    box: [margin, margin, width - margin, headlineBottom],
+    box: [margin, margin, width - margin, height - margin],
     line_spacing_px: intInRange(body.lineSpacing, 0, 40, 6),
   });
   const subline = String(body.subline || "").trim();
   if (subline) {
     const subSize = Math.max(14, Math.floor(headlineSize * 0.48));
-    const sublineTop = headlineBottom + Math.max(10, Math.round(headlineSize * 0.16));
-    const sublineBottom = Math.min(contentBottom, sublineTop + Math.max(subSize + 12, Math.round(height * 0.18)));
-    if (sublineBottom <= sublineTop) throw new Error("Exact subline does not fit inside the safe content area at the approved font size");
+    const sublineTop = estimatedHeadlineBottom + Math.max(10, Math.round(headlineSize * 0.16));
     layers.push({
       kind: "text",
       text: subline,
       font: "",
       size_px: subSize,
       fill: String(body.sublineFill || "#FFFFFF"),
-      box: [margin, sublineTop, width - margin, sublineBottom],
+      box: [margin, sublineTop, width - margin, height - margin],
       line_spacing_px: 5,
     });
   }
   if (body.logoFileId) {
+    const logoHeight = Math.max(42, Math.round(height * 0.13));
     layers.push({
       kind: "logo",
       asset: "",
@@ -418,6 +419,42 @@ function defaultLayoutSpec(job, source, body) {
     });
   }
   return { canvas_size: [width, height], layers };
+}
+
+function applyMeasuredLayout(spec, source, measurements) {
+  const width = source.width;
+  const height = source.height;
+  const margin = Math.max(24, Math.round(Math.min(width, height) * 0.055));
+  const gap = Math.max(8, Math.round(height * 0.02));
+  if (!Array.isArray(measurements) || measurements.length !== spec.layers.length) {
+    throw new Error("Exact text measurement did not match the layout");
+  }
+  let nextTop = margin;
+  let lastVisibleBottom = null;
+  spec.layers.forEach((layer, index) => {
+    if (layer.kind !== "text") return;
+    const measured = measurements[index];
+    if (!measured || !Number.isInteger(measured.width) || !Number.isInteger(measured.height) || !Number.isInteger(measured.inkHeight)) {
+      throw new Error("Exact text measurement was incomplete");
+    }
+    const boxWidth = layer.box[2] - layer.box[0];
+    if (measured.width > boxWidth) {
+      throw new Error("Exact text overflows the safe horizontal area at the approved font size");
+    }
+    if (nextTop + measured.height > height) {
+      throw new Error("Exact text does not fit within the canvas at the approved font size");
+    }
+    layer.box[1] = nextTop;
+    layer.box[3] = nextTop + measured.height;
+    lastVisibleBottom = nextTop + measured.inkHeight;
+    nextTop = lastVisibleBottom + gap;
+  });
+  const logo = spec.layers.find((layer) => layer.kind === "logo");
+  const clearanceBottom = logo ? logo.box[1] : height - margin;
+  if (lastVisibleBottom !== null && lastVisibleBottom + gap > clearanceBottom) {
+    throw new Error("Exact text and approved logo do not fit together at the approved font size");
+  }
+  return spec;
 }
 
 function normalizeLayoutSpec(job, source, body) {
@@ -527,6 +564,7 @@ async function layoutOperation(job, body) {
   } else {
     font = ensureDefaultFont(job);
   }
+  const generatedDefault = !body.layoutSpec;
   const spec = normalizeLayoutSpec(job, source, body);
   for (const layer of spec.layers) {
     if (layer.kind === "text" && !layer.font) layer.font = font.relPath;
@@ -537,6 +575,11 @@ async function layoutOperation(job, body) {
   }
   const outputId = id("file");
   const specRel = writeJsonJobFile(job, `specs/layout-${outputId}.json`, spec);
+  if (generatedDefault) {
+    const measured = await runTextMeasure(job, specRel);
+    applyMeasuredLayout(spec, source, measured.measurements);
+    writeJsonJobFile(job, specRel, spec);
+  }
   const outputRel = `revisions/layout-${outputId}.png`;
   const report = await runStudioImage(job, ["layout", source.relPath, specRel, outputRel], 30000);
   const file = registerFile(job, {
@@ -1178,5 +1221,6 @@ module.exports = {
   creativeRoot,
   jobRoot,
   defaultLayoutSpec,
+  applyMeasuredLayout,
   buildPrintSpec,
 };

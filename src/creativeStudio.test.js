@@ -7,7 +7,7 @@ const os = require("os");
 const path = require("path");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
-const { mountCreativeStudio, defaultLayoutSpec } = require("../server/creativeStudio");
+const { mountCreativeStudio, defaultLayoutSpec, applyMeasuredLayout } = require("../server/creativeStudio");
 
 const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAeAAAAJYCAIAAAA1x6JHAAAGW0lEQVR42u3UMQ0AAAzDsMIYmAEb/NHoYckIciSzB0ChSABg0AAYNIBBA2DQAAYNgEEDYNAABg2AQQMYNAAGDYBBAxg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDYNAABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDGLQKAAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAAGDSAQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNIBBqwBg0AAYNIBBA2DQAAYNgEEDYNAABg2AQQMYNAAGDYBBAxg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDYNAABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAGDYBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0gEEDYNAAGDSAQQNg0AAGDYBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0gEEDYNAAGDSAQQNg0AAGDYBBA2DQAAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAAGDSAQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAAGDSAQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNIBBA2DQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNYNASABg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDYNAABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAGrQKAQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNIBBA2DQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNYNAqABg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDYNAABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAGDYBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAGDYBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0gEEDYNAAGDSAQQNg0AAGDYBBA2DQAAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAAGDSAQQNg0AAGDYBBA2DQAAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAAGDSAQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNAAGDWDQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNIBBA2DQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNYNAAGDQABg1g0AAYNIBBA2DQABg0gEEDYNAABg2AQQMYtAQABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAYNIBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0AAYNYNAAGDSAQQNg0AAGDYBBA2DQAAYNgEEDGDQABg2AQQMYNAAGDWDQABg0gEGrAGDQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNgEEDGDQABg1g0AAYNIBBA2DQABg0gEEDYNAABg2AQQNg0AAGDYBBAxg0AAYNYNAAGDQABg1g0AAYNIBBA2DQABg0gEEDYNAABg2AQQMYtAoAjR4LSrCB/DQnqQAAAABJRU5ErkJggg==";
 
@@ -55,15 +55,6 @@ function buildApp() {
 
 
 describe("creative layout geometry", () => {
-  test("keeps the subline below a maximum-size headline", () => {
-    const spec = defaultLayoutSpec({ brief: {} }, { width: 1200, height: 628 }, {
-      headline: "TEST HEADLINE",
-      subline: "Supporting exact copy",
-      headlineSize: 150,
-    });
-    expect(spec.layers[1].box[1]).toBeGreaterThanOrEqual(spec.layers[0].box[3]);
-  });
-
   test("rejects an explicit headline size outside the canvas limit", () => {
     expect(() => defaultLayoutSpec({ brief: {} }, { width: 1200, height: 628 }, {
       headline: "TEST HEADLINE",
@@ -71,31 +62,59 @@ describe("creative layout geometry", () => {
     })).toThrow(/between 12 and 150/);
   });
 
-  test("reserves logo space below the subline", () => {
+  test("stacks text using measured visible ink rather than estimated boxes", () => {
     const spec = defaultLayoutSpec({ brief: {} }, { width: 1200, height: 500 }, {
       headline: "TEST HEADLINE",
       subline: "Supporting exact copy",
       headlineSize: 100,
       logoFileId: "logo-file",
     });
-    const subline = spec.layers.find((layer) => layer.kind === "text" && layer.text === "Supporting exact copy");
-    const logo = spec.layers.find((layer) => layer.kind === "logo");
-    expect(subline.box[3]).toBeLessThanOrEqual(logo.box[1]);
+    applyMeasuredLayout(spec, { width: 1200, height: 500 }, [
+      { width: 500, height: 110, inkWidth: 490, inkHeight: 80 },
+      { width: 400, height: 55, inkWidth: 390, inkHeight: 35 },
+      null,
+    ]);
+    const headline = spec.layers[0];
+    const subline = spec.layers[1];
+    const logo = spec.layers[2];
+    expect(headline.box).toEqual([28, 28, 1172, 138]);
+    expect(subline.box[1]).toBe(28 + 80 + 10);
+    expect(subline.box[1] + 35 + 10).toBeLessThanOrEqual(logo.box[1]);
   });
 
-  test("lets the renderer measure borderline sublines instead of applying a font-size heuristic", () => {
-    expect(() => defaultLayoutSpec({ brief: {} }, { width: 1975, height: 470 }, {
-      headline: "TEST HEADLINE",
-      subline: "Supporting exact copy",
-      headlineSize: 245,
-    })).not.toThrow();
-  });
-  test("fails closed when a large headline enters the logo-safe area", () => {
-    expect(() => defaultLayoutSpec({ brief: {} }, { width: 1200, height: 250 }, {
+  test("accepts text whose visible ink fits even when font metrics cross logo clearance", () => {
+    const spec = defaultLayoutSpec({ brief: {} }, { width: 1200, height: 250 }, {
       headline: "TEST HEADLINE",
       headlineSize: 150,
       logoFileId: "logo-file",
-    })).toThrow(/safe content area/);
+    });
+    expect(() => applyMeasuredLayout(spec, { width: 1200, height: 250 }, [
+      { width: 500, height: 170, inkWidth: 490, inkHeight: 130 },
+      null,
+    ])).not.toThrow();
+    expect(spec.layers[0].box[3]).toBe(194);
+  });
+
+  test("rejects text whose measured visible ink enters the logo clearance", () => {
+    const spec = defaultLayoutSpec({ brief: {} }, { width: 1200, height: 250 }, {
+      headline: "TEST HEADLINE",
+      headlineSize: 150,
+      logoFileId: "logo-file",
+    });
+    expect(() => applyMeasuredLayout(spec, { width: 1200, height: 250 }, [
+      { width: 500, height: 190, inkWidth: 490, inkHeight: 170 },
+      null,
+    ])).toThrow(/do not fit together/);
+  });
+
+  test("rejects measured horizontal overflow before rendering", () => {
+    const spec = defaultLayoutSpec({ brief: {} }, { width: 600, height: 400 }, {
+      headline: "TEST HEADLINE",
+      headlineSize: 60,
+    });
+    expect(() => applyMeasuredLayout(spec, { width: 600, height: 400 }, [
+      { width: 700, height: 60, inkWidth: 690, inkHeight: 45 },
+    ])).toThrow(/horizontal area/);
   });
 });
 
@@ -183,6 +202,15 @@ describe("Creative Studio integration", () => {
     expect(source.width).toBe(480);
     expect(source.height).toBe(600);
 
+    const logoUpload = await request(port, "POST", `/api/creative/jobs/${job.id}/assets`, {
+      kind: "logo",
+      filename: "approved-logo.png",
+      dataUrl: `data:image/png;base64,${PNG_BASE64}`,
+      rights: { status: "approved", approvedUses: ["marketing-campaign"] },
+    }, headers);
+    expect(logoUpload.status).toBe(201);
+    const logo = JSON.parse(logoUpload.body).file;
+
     const evidenceUpload = await request(port, "POST", `/api/creative/jobs/${job.id}/assets`, {
       kind: "evidence",
       filename: "rights.html",
@@ -197,7 +225,9 @@ describe("Creative Studio integration", () => {
 
     const layout = await request(port, "POST", `/api/creative/jobs/${job.id}/layout`, {
       sourceFileId: source.id,
+      logoFileId: logo.id,
       headline: "TEST HEADLINE",
+      subline: "Measured supporting copy",
       headlineSize: 34,
     }, headers);
     expect(layout.status).toBe(201);
