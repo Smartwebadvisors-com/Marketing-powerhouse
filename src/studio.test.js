@@ -100,6 +100,8 @@ describe("studio login and saved records", () => {
 
     const studio = await request(port, "GET", "/api/studio");
     expect(studio.status).toBe(401);
+    const uppercaseApi = await request(port, "GET", "/API/studio");
+    expect(uppercaseApi.status).toBe(401);
   });
 
   test("accepts one password, saves the studio, and keeps the API key out of the file", async () => {
