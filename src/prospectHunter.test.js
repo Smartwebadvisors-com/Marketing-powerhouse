@@ -176,7 +176,7 @@ describe("prospect hunter API", () => {
     expect(prospect.businessName).toContain("ABC Roofing");
     expect(prospect.opportunityScore).toBeGreaterThan(70);
     expect(prospect.recommendedServices).toContain("SEO optimization");
-    expect(executeFleetSearch).toHaveBeenCalledTimes(2);
+    expect(executeFleetSearch).toHaveBeenCalledTimes(3);
     expect(executeFleetSearch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ engine: "jina" }));
 
     const list = await request(port, "GET", "/api/prospects", null, { Cookie: cookie });

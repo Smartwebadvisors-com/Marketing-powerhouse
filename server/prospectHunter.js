@@ -8,7 +8,7 @@ const { executeFleetSearch, getSearchStatus } = require("./fleetSearch");
 const { fetchPublicPage } = require("./brandAudit");
 
 const UA = "Mozilla/5.0 (compatible; MarketingPowerhouse-ProspectHunter/1.0)";
-const MAX_PROSPECTS_PER_HUNT = 8;
+const MAX_PROSPECTS_PER_HUNT = 12;
 const BLOCKED_HOST_PARTS = [
   "google.", "bing.", "yahoo.", "facebook.", "instagram.", "linkedin.", "youtube.", "tiktok.", "pinterest.",
   "yelp.", "yellowpages.", "bbb.", "angi.", "thumbtack.", "nextdoor.", "tripadvisor.", "mapquest.",
@@ -101,6 +101,7 @@ function buildProspectQueries({ geography, industry, serviceFocus }) {
   const subject = ind || "small business";
   const queries = [`${subject} ${geo} official website`, `${subject} ${geo} contact`];
   if (focus && focus !== "all") queries.push(`${subject} ${geo} ${focus}`);
+  else queries.push(`${subject} ${geo} services`);
   return [...new Set(queries)].slice(0, 3);
 }
 
@@ -465,11 +466,11 @@ async function huntProspects(input) {
   const geography = cleanText(input.geography, 120);
   const industry = cleanText(input.industry, 90);
   const serviceFocus = cleanText(input.serviceFocus, 80) || "all";
-  const maxResults = Math.min(Math.max(Number(input.maxResults) || 6, 2), MAX_PROSPECTS_PER_HUNT);
+  const maxResults = Math.min(Math.max(Number(input.maxResults) || 10, 2), MAX_PROSPECTS_PER_HUNT);
   if (geography.length < 2) throw Object.assign(new Error("A target geography is required"), { status: 400 });
   const queries = buildProspectQueries({ geography, industry, serviceFocus });
-  const searches = await Promise.all(queries.slice(0, 2).map((query) =>
-    executeFleetSearch(query, { limit: Math.min(10, maxResults + 4), engine: "jina" }).catch((err) => ({ query, error: err.message, results: [] }))
+  const searches = await Promise.all(queries.slice(0, 3).map((query) =>
+    executeFleetSearch(query, { limit: Math.min(14, maxResults + 4), engine: "jina" }).catch((err) => ({ query, error: err.message, results: [] }))
   ));
   const allResults = searches.flatMap((search) => Array.isArray(search.results) ? search.results : []);
   const candidates = dedupeSearchResults(allResults, maxResults);
@@ -549,7 +550,7 @@ function mountProspectHunter(app) {
       hunts: store.hunts.length,
       prospects: store.prospects.length,
       maxProspectsPerHunt: MAX_PROSPECTS_PER_HUNT,
-      policy: "User-triggered discovery only; maximum 8 public homepages per hunt, no recursive crawling, no paid search APIs.",
+      policy: "User-triggered discovery only; maximum 12 public homepages per hunt, no recursive crawling, no paid search APIs.",
     });
   });
 

@@ -61,7 +61,7 @@ function ProspectHunter() {
   const [status, setStatus] = useState(null);
   const [prospects, setProspects] = useState([]);
   const [hunts, setHunts] = useState([]);
-  const [form, setForm] = useState({ geography: "", industry: "", serviceFocus: "all", maxResults: 6 });
+  const [form, setForm] = useState({ geography: "", industry: "", serviceFocus: "all", maxResults: 10 });
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -143,7 +143,7 @@ function ProspectHunter() {
           </div>
         </div>
         <div style={s.notice}>
-          This is intentionally user-triggered and evidence-based: each hunt performs a small number of fleet searches, evaluates at most eight public homepages, does not recursively crawl sites, and records the exact observable problems behind each score.
+          This is intentionally user-triggered and evidence-based: each hunt performs a small number of fleet searches, evaluates at most twelve public homepages, does not recursively crawl sites, and records the exact observable problems behind each score.
         </div>
         {error && <div style={s.error}>{error}</div>}
         {notice && <div style={s.success}>{notice}</div>}
@@ -170,7 +170,7 @@ function ProspectHunter() {
             </label>
             <label style={{ width: 112 }}><span style={s.label}>Results</span>
               <select style={s.input} value={form.maxResults} onChange={(e) => setForm({ ...form, maxResults: Number(e.target.value) })}>
-                {[4, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+                {[6, 10, 12].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </label>
           </div>
