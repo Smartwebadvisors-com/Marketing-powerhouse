@@ -90,6 +90,13 @@ describe("creative layout geometry", () => {
       headlineSize: 245,
     })).not.toThrow();
   });
+  test("fails closed when a large headline enters the logo-safe area", () => {
+    expect(() => defaultLayoutSpec({ brief: {} }, { width: 1200, height: 250 }, {
+      headline: "TEST HEADLINE",
+      headlineSize: 150,
+      logoFileId: "logo-file",
+    })).toThrow(/safe content area/);
+  });
 });
 
 describe("Creative Studio integration", () => {
