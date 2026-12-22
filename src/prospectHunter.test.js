@@ -114,6 +114,7 @@ describe("prospect hunter analysis", () => {
     const rows = dedupeSearchResults([
       { title: "Yelp listing", url: "https://www.yelp.com/biz/example" },
       { title: "Find roofers directory", url: "https://roofing-directory.example/list", snippet: "View current contact information in our directory" },
+      { title: "DentistsRanked: the best dentists in every US and Canadian city", url: "https://dentistsranked.com/austin" },
       { title: "ABC Roofing", url: "https://www.abcroofing.com/services" },
       { title: "ABC Roofing careers", url: "https://abcroofing.com/careers" },
     ], 8);
@@ -187,6 +188,8 @@ describe("prospect hunter API", () => {
     const client = JSON.parse(promoted.body).client;
     expect(client.businessName).toBe(prospect.businessName);
     expect(client.website).toBe("https://www.abcroofing.com");
+    expect(client.location).toBe("Bethlehem, PA");
+    expect(client.platforms).toEqual([]);
 
     const again = await request(port, "POST", `/api/prospects/${prospect.id}/create-client`, {}, { Cookie: cookie });
     expect(again.status).toBe(200);

@@ -404,8 +404,10 @@ function prospectFromResult(result, geography, industry) {
 }
 
 function directoryLikeResult(result) {
+  const host = hostnameOf(result && result.url);
   const text = `${result && result.title || ""} ${result && result.snippet || ""}`.toLowerCase();
-  return /\bdirectory\b|\bfind (a |an )?(roofer|roofers|contractor|contractors|business|businesses)\b|\bcompare (roofers|contractors|businesses)\b|\btop \d+\b|\bbest \d+\b|view current contact information/.test(text);
+  if (/(^|[.-])(directory|listings?|ranked|rankings|compare)([.-]|$)/.test(host)) return true;
+  return /\bdirectory\b|\bfind (a |an )?(roofer|roofers|contractor|contractors|business|businesses)\b|\bcompare (roofers|contractors|businesses)\b|\btop \d+\b|\bbest \d+\b|view current contact information|\brank(ed|ing)\b[\s\S]{0,100}\b(best|top|every|compare)\b|\b(best|top)\b[\s\S]{0,100}\b(every|compare|near you)\b/.test(text);
 }
 
 function dedupeSearchResults(results, limit) {
@@ -434,6 +436,7 @@ function mergeProspect(existing, incoming) {
     ...existing,
     ...incoming,
     evaluationCount: (existing.evaluationCount || 0) + 1,
+    createdAt: existing.createdAt || incoming.createdAt,
     previousScores: [...(existing.previousScores || []), ...(existing.opportunityScore ? [existing.opportunityScore] : [])].slice(-8),
   };
 }
@@ -443,7 +446,7 @@ function readStudioClients() {
     const raw = JSON.parse(fs.readFileSync(process.env.STUDIO_DATA_PATH || path.join(__dirname, "..", "data", "studio.json"), "utf8"));
     return { raw, clients: Array.isArray(raw.clients) ? raw.clients : [] };
   } catch {
-    return { raw: {}, clients: [] };
+    return { raw: null, clients: [], readError: true };
   }
 }
 
@@ -589,16 +592,35 @@ function mountProspectHunter(app) {
       res.json({ client: existing, existing: true });
       return;
     }
+    if (!studio.raw || studio.readError) {
+      res.status(503).json({ error: "Client store could not be read safely; prospect was not promoted." });
+      return;
+    }
     const client = {
       id: id("client"),
       businessName: prospect.businessName,
-      website: prospect.website,
       industry: prospect.industry || "",
-      targetGeography: prospect.geography || "",
+      location: prospect.geography || "",
+      website: prospect.website,
+      targetAudience: "",
+      brandVoice: "Professional",
+      brandColors: "",
+      goal: "Lead Generation",
+      platforms: [],
+      mainOffer: "",
+      notes: prospect.outreachAngle || "",
+      whatTheyDo: "",
+      whoItsFor: "",
+      refuses: "",
+      industryGripe: "",
+      customerStory: "",
+      messySample: "",
+      voiceCard: "",
       facts: [
         `Prospect Hunter opportunity score ${prospect.opportunityScore}/100 (${prospect.priority}) as of ${prospect.updatedAt}.`,
         ...(prospect.evaluation && Array.isArray(prospect.evaluation.issues) ? prospect.evaluation.issues.slice(0, 5).map((issue) => `Observed website issue: ${issue.finding}`) : []),
       ],
+      files: [],
       createdAt: now(),
       updatedAt: now(),
       archived: false,
