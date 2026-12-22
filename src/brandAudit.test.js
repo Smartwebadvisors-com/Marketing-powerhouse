@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-const { assertPublicAuditUrl, isPublicIp } = require("../server/brandAudit");
+const { assertPublicAuditUrl, isPublicIp, pinnedLookup } = require("../server/brandAudit");
 
 describe("brand audit public URL guard", () => {
   test("classifies private, loopback, and non-routable addresses as blocked", () => {
@@ -38,5 +38,15 @@ describe("brand audit public URL guard", () => {
       await expect(assertPublicAuditUrl(url)).rejects.toThrow(/public http\(s\) websites/);
     }
     await expect(assertPublicAuditUrl("http://8.8.8.8/")).resolves.toBeTruthy();
+  });
+
+  test("pinned lookup reuses the validated public address instead of resolving again", (done) => {
+    const lookup = pinnedLookup([{ address: "192.0.78.9", family: 4 }]);
+    lookup("example.com", {}, (err, address, family) => {
+      expect(err).toBeNull();
+      expect(address).toBe("192.0.78.9");
+      expect(family).toBe(4);
+      done();
+    });
   });
 });

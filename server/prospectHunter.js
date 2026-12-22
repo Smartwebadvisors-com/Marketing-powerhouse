@@ -380,7 +380,10 @@ async function evaluateWebsite(url) {
   try {
     const page = await fetchPublicPage(url, { "User-Agent": UA, Accept: "text/html,*/*;q=0.8" }, controller.signal);
     const res = page.res;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.body && typeof res.body.getReader === "function") res.body.getReader().cancel().catch(() => {});
+      throw new Error(`HTTP ${res.status}`);
+    }
     const html = await readLimitedText(res, 800000);
     return { evaluation: analyzeHomepage({ html, finalUrl: page.finalUrl, status: res.status }), html };
   } finally {

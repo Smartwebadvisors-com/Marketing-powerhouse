@@ -4,6 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const dns = require("dns").promises;
 const net = require("net");
+const http = require("http");
+const https = require("https");
 const express = require("express");
 const { meshChat } = require("./campaigns.js");
 
@@ -86,7 +88,7 @@ function auditUrlError() {
   return new Error("Brand audits only allow public http(s) websites");
 }
 
-async function assertPublicAuditUrl(input) {
+async function resolvePublicAuditUrl(input) {
   let url;
   try {
     url = new URL(input);
@@ -100,7 +102,7 @@ async function assertPublicAuditUrl(input) {
   }
   if (net.isIP(host)) {
     if (!isPublicIp(host)) throw auditUrlError();
-    return url;
+    return { url, addresses: [{ address: host, family: net.isIP(host) }] };
   }
   let addresses;
   try {
@@ -109,23 +111,95 @@ async function assertPublicAuditUrl(input) {
     throw auditUrlError();
   }
   if (!addresses.length || addresses.some((entry) => !isPublicIp(entry.address))) throw auditUrlError();
-  return url;
+  return { url, addresses: addresses.map((entry) => ({ address: entry.address, family: entry.family })) };
+}
+
+async function assertPublicAuditUrl(input) {
+  return (await resolvePublicAuditUrl(input)).url;
+}
+
+function pinnedLookup(addresses) {
+  const pinned = addresses.map((entry) => ({ address: entry.address, family: entry.family }));
+  return (hostname, options, callback) => {
+    const family = options && options.family ? options.family : 0;
+    const candidates = pinned.filter((entry) => !family || entry.family === family);
+    if (!candidates.length) {
+      callback(new Error("No pinned public address is available for this address family"));
+      return;
+    }
+    if (options && options.all) callback(null, candidates);
+    else callback(null, candidates[0].address, candidates[0].family);
+  };
+}
+
+class PublicHttpResponse {
+  constructor(message) {
+    this.status = message.statusCode || 0;
+    this.statusText = message.statusMessage || "";
+    this.ok = this.status >= 200 && this.status < 300;
+    this._message = message;
+    this.headers = {
+      get: (name) => {
+        const value = message.headers[String(name || "").toLowerCase()];
+        if (Array.isArray(value)) return value[0] || null;
+        return value == null ? null : String(value);
+      },
+    };
+  }
+
+  async text() {
+    let body = "";
+    for await (const chunk of this._message) body += chunk.toString("utf8");
+    return body;
+  }
+
+  get body() {
+    const message = this._message;
+    return {
+      getReader: () => {
+        const iterator = message[Symbol.asyncIterator]();
+        return {
+          read: () => iterator.next(),
+          cancel: async () => {
+            message.destroy();
+          },
+        };
+      },
+    };
+  }
+}
+
+function requestPublicUrl(resolution, headers, signal) {
+  const transport = resolution.url.protocol === "https:" ? https : http;
+  return new Promise((resolve, reject) => {
+    let req;
+    try {
+      req = transport.request(resolution.url, {
+        method: "GET",
+        headers,
+        lookup: pinnedLookup(resolution.addresses),
+        signal,
+      }, (message) => resolve(new PublicHttpResponse(message)));
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 async function fetchPublicPage(startUrl, headers, signal) {
   let current = startUrl;
   for (let redirects = 0; redirects <= 5; redirects += 1) {
-    const validated = await assertPublicAuditUrl(current);
-    const res = await fetch(validated, {
-      signal,
-      headers,
-      redirect: "manual",
-    });
+    const validated = await resolvePublicAuditUrl(current);
+    const res = await requestPublicUrl(validated, headers, signal);
     if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get("location")) {
-      current = new URL(res.headers.get("location"), validated).toString();
+      current = new URL(res.headers.get("location"), validated.url).toString();
+      res.body.getReader().cancel().catch(() => {});
       continue;
     }
-    return { res, finalUrl: validated.toString() };
+    return { res, finalUrl: validated.url.toString() };
   }
   throw new Error("too many redirects");
 }
@@ -136,7 +210,10 @@ async function fetchPageText(url, maxChars = 12000) {
   try {
     const page = await fetchPublicPage(url, { "User-Agent": UA, Accept: "text/html,*/*;q=0.8" }, controller.signal);
     const res = page.res;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.body && typeof res.body.getReader === "function") res.body.getReader().cancel().catch(() => {});
+      throw new Error(`HTTP ${res.status}`);
+    }
     const html = await res.text();
     const text = html
       .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
@@ -252,4 +329,4 @@ function mountBrandAudit(app) {
   });
 }
 
-module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp };
+module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp, pinnedLookup };
