@@ -293,6 +293,20 @@ async function generateAudienceRead(campaign, client) {
 
 const batchState = new Map(); // campaignId -> {status,total,done,errors,startedAt}
 
+function archiveReplacedDeliverables(campaign, supersededAt) {
+  const prior = Array.isArray(campaign.deliverables) ? campaign.deliverables : [];
+  const worthPreserving = prior.filter((d) => d && (
+    (d.reviewStatus && d.reviewStatus !== "draft") || d.publishedAt || d.ghlResult || d.editedAt
+  ));
+  if (!worthPreserving.length) return;
+  const history = Array.isArray(campaign.deliverableHistory) ? campaign.deliverableHistory : [];
+  const knownIds = new Set(history.map((d) => d && d.id));
+  const archived = worthPreserving
+    .filter((d) => !knownIds.has(d.id))
+    .map((d) => ({ ...d, supersededAt }));
+  campaign.deliverableHistory = [...archived, ...history].slice(0, 500);
+}
+
 async function runBatch(campaignId) {
   const all = readCampaigns();
   const campaign = all.find((c) => c.id === campaignId);
@@ -356,9 +370,11 @@ async function runBatch(campaignId) {
   batchState.set(campaignId, final);
   const fresh = readCampaigns().find((c) => c.id === campaignId);
   if (fresh) {
+    const generatedAt = new Date().toISOString();
     fresh.status = final.errors.length >= posts.length ? "draft" : "review";
+    archiveReplacedDeliverables(fresh, generatedAt);
     fresh.deliverables = deliverables;
-    fresh.generatedAt = new Date().toISOString();
+    fresh.generatedAt = generatedAt;
     upsertCampaign(fresh);
   }
 }
@@ -678,4 +694,4 @@ ${sections}
   });
 }
 
-module.exports = { mountCampaigns, meshChat };
+module.exports = { mountCampaigns, meshChat, archiveReplacedDeliverables };
