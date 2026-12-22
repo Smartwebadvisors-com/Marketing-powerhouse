@@ -183,9 +183,12 @@ function ambiguousPostalStateMatch(abbreviation, localTerms, rawText) {
   const state = escapeRegExp(abbreviation);
   return localTerms.some((local) => {
     const place = escapeRegExp(local);
-    const commaPostal = new RegExp(`\\b${place}\\s*,\\s*${state}\\b`, "i");
+    const commaPostal = new RegExp(`\\b${place}\\s*,\\s*(${state})\\b`, "gi");
+    for (const match of rawText.matchAll(commaPostal)) {
+      if (match[1] === abbreviation.toUpperCase()) return true;
+    }
     const zipPostal = new RegExp(`\\b${place}\\s+${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
-    return commaPostal.test(rawText) || zipPostal.test(rawText);
+    return zipPostal.test(rawText);
   });
 }
 

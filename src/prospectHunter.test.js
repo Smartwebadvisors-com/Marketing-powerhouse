@@ -137,6 +137,14 @@ describe("prospect hunter analysis", () => {
     expect(postalAddress.verified).toBe(true);
     expect(postalAddress.matchedState).toContain("or");
 
+    const lowercaseConjunction = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Maine Dental", snippet: "Serving Portland, or anywhere in southern Maine", url: "https://example.com" },
+      evaluation: { title: "Maine Dental", description: "Serving Portland, or anywhere in southern Maine" },
+      html: "<html><body>Serving Portland, or anywhere in southern Maine</body></html>",
+    });
+    expect(lowercaseConjunction.verified).toBe(false);
+
     const partialCity = assessGeographyRelevance({
       geography: "Columbus Grove, OH",
       result: { title: "Columbus Dental", snippet: "456 Broad St, Columbus, OH 43215", url: "https://example.com" },
