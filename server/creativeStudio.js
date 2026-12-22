@@ -1140,6 +1140,11 @@ function mountCreativeStudio(app) {
       }
       res.setHeader("Content-Type", file.mimeType || "application/octet-stream");
       res.setHeader("X-Content-Type-Options", "nosniff");
+      const inlineImage = ["image/png", "image/jpeg", "image/webp"].includes(file.mimeType) && file.kind !== "evidence";
+      if (!inlineImage) {
+        const downloadName = encodeURIComponent(String(file.filename || "download")).replace(/'/g, "%27");
+        res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${downloadName}`);
+      }
       res.setHeader("Cache-Control", "private, max-age=3600");
       res.sendFile(abs);
     } catch (err) {

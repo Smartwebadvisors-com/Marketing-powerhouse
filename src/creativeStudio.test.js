@@ -137,6 +137,18 @@ describe("Creative Studio integration", () => {
     expect(source.width).toBe(480);
     expect(source.height).toBe(600);
 
+    const evidenceUpload = await request(port, "POST", `/api/creative/jobs/${job.id}/assets`, {
+      kind: "evidence",
+      filename: "rights.html",
+      dataUrl: `data:text/html;base64,${Buffer.from("<html><script>alert(1)</script></html>").toString("base64")}`,
+      rights: { status: "approved", approvedUses: ["marketing-campaign"] },
+    }, headers);
+    expect(evidenceUpload.status).toBe(201);
+    const evidence = JSON.parse(evidenceUpload.body).file;
+    const evidenceDownload = await request(port, "GET", `/api/creative/jobs/${job.id}/files/${evidence.id}`, null, headers);
+    expect(evidenceDownload.status).toBe(200);
+    expect(evidenceDownload.headers["content-disposition"]).toMatch(/^attachment/);
+
     const layout = await request(port, "POST", `/api/creative/jobs/${job.id}/layout`, {
       sourceFileId: source.id,
       headline: "TEST HEADLINE",
