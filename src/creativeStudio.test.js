@@ -116,6 +116,16 @@ describe("creative layout geometry", () => {
       { width: 700, height: 60, inkWidth: 690, inkHeight: 45 },
     ])).toThrow(/horizontal area/);
   });
+  test("lets logo-free text reach the bottom margin without a logo gap", () => {
+    const spec = defaultLayoutSpec({ brief: {} }, { width: 1200, height: 500 }, {
+      headline: "TEST HEADLINE",
+      headlineSize: 100,
+    });
+    expect(() => applyMeasuredLayout(spec, { width: 1200, height: 500 }, [
+      { width: 500, height: 450, inkWidth: 490, inkHeight: 444 },
+    ])).not.toThrow();
+    expect(spec.layers[0].box[1] + 444).toBe(472);
+  });
 });
 
 describe("Creative Studio integration", () => {

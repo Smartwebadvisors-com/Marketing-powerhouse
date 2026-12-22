@@ -451,8 +451,11 @@ function applyMeasuredLayout(spec, source, measurements) {
   });
   const logo = spec.layers.find((layer) => layer.kind === "logo");
   const clearanceBottom = logo ? logo.box[1] : height - margin;
-  if (lastVisibleBottom !== null && lastVisibleBottom + gap > clearanceBottom) {
-    throw new Error("Exact text and approved logo do not fit together at the approved font size");
+  const requiredGap = logo ? gap : 0;
+  if (lastVisibleBottom !== null && lastVisibleBottom + requiredGap > clearanceBottom) {
+    throw new Error(logo
+      ? "Exact text and approved logo do not fit together at the approved font size"
+      : "Exact text does not fit inside the bottom margin at the approved font size");
   }
   return spec;
 }
