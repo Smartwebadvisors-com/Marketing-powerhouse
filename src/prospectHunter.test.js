@@ -94,6 +94,8 @@ describe("prospect hunter analysis", () => {
   test("derives location evidence terms and rejects mismatched geography", () => {
     expect(geographyTerms("Lehigh Valley, PA")).toEqual(expect.arrayContaining(["lehigh valley", "pa", "pennsylvania"]));
     expect(geographyTerms("Lehigh Valley, PA")).not.toContain("lehigh");
+    expect(geographyTerms("Austin Texas")).toEqual(expect.arrayContaining(["austin", "texas", "tx"]));
+    expect(geographyTerms("Lehigh Valley Pennsylvania")).toEqual(expect.arrayContaining(["lehigh valley", "pennsylvania", "pa"]));
     expect(geographyTerms("United States")).toEqual([]);
     const relevant = assessGeographyRelevance({
       geography: "Bethlehem, PA",
@@ -136,6 +138,22 @@ describe("prospect hunter analysis", () => {
     });
     expect(postalAddress.verified).toBe(true);
     expect(postalAddress.matchedState).toContain("or");
+
+    const lowercasePostalZip = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Portland Dental", snippet: "123 Main St, Portland, or 97205", url: "https://example.com" },
+      evaluation: { title: "Portland Dental", description: "123 Main St, Portland, or 97205" },
+      html: "<html><body>123 Main St, Portland, or 97205</body></html>",
+    });
+    expect(lowercasePostalZip.verified).toBe(true);
+
+    const commaFreeInput = assessGeographyRelevance({
+      geography: "Austin Texas",
+      result: { title: "Austin Dental", snippet: "456 Congress Ave, Austin, TX 78701", url: "https://example.com" },
+      evaluation: { title: "Austin Dental", description: "456 Congress Ave, Austin, TX 78701" },
+      html: "<html><body>456 Congress Ave, Austin, TX 78701</body></html>",
+    });
+    expect(commaFreeInput.verified).toBe(true);
 
     const lowercaseConjunction = assessGeographyRelevance({
       geography: "Portland, OR",

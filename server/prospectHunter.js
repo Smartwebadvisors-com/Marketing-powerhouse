@@ -121,6 +121,37 @@ function broadGeography(geography) {
   return /^(united states|united states of america|usa|u s|us|america|nationwide|national)$/.test(normalized);
 }
 
+const STATE_NAMES_BY_LENGTH = Object.keys(US_STATES).sort((a, b) => b.length - a.length);
+
+function addStateTerms(terms, term) {
+  if (US_STATES[term]) {
+    terms.add(term);
+    terms.add(US_STATES[term]);
+    return true;
+  }
+  if (STATE_ABBR_TO_NAME[term]) {
+    terms.add(term);
+    terms.add(STATE_ABBR_TO_NAME[term]);
+    return true;
+  }
+  return false;
+}
+
+function splitTrailingState(normalized) {
+  const tokens = normalized.split(" ").filter(Boolean);
+  for (const state of STATE_NAMES_BY_LENGTH) {
+    const stateTokens = state.split(" ");
+    if (tokens.length > stateTokens.length && tokens.slice(-stateTokens.length).join(" ") === state) {
+      return { state, remainder: tokens.slice(0, -stateTokens.length).join(" ") };
+    }
+  }
+  const last = tokens[tokens.length - 1] || "";
+  if (tokens.length > 1 && STATE_ABBR_TO_NAME[last]) {
+    return { state: last, remainder: tokens.slice(0, -1).join(" ") };
+  }
+  return null;
+}
+
 function geographyTerms(geography) {
   if (broadGeography(geography)) return [];
   const original = cleanText(geography, 120);
@@ -129,28 +160,22 @@ function geographyTerms(geography) {
   const commaPieces = original.split(",").map((piece) => normalizeGeoText(piece)).filter(Boolean);
   let pieces = commaPieces.length ? commaPieces : [normalized];
   const last = pieces[pieces.length - 1] || "";
-  const lastTokens = last.split(" ").filter(Boolean);
-  const trailingAbbr = lastTokens.length > 1 ? lastTokens[lastTokens.length - 1] : last;
-  if (US_STATES[last]) {
-    terms.add(last);
+  if (addStateTerms(terms, last)) {
     pieces = pieces.slice(0, -1);
-  } else if (STATE_ABBR_TO_NAME[last]) {
-    terms.add(last);
-    terms.add(STATE_ABBR_TO_NAME[last]);
-    pieces = pieces.slice(0, -1);
-  } else if (STATE_ABBR_TO_NAME[trailingAbbr] && lastTokens.length > 1) {
-    terms.add(trailingAbbr);
-    terms.add(STATE_ABBR_TO_NAME[trailingAbbr]);
-    const withoutState = lastTokens.slice(0, -1).join(" ");
-    pieces = [...pieces.slice(0, -1), withoutState].filter(Boolean);
-  } else if (US_STATES[normalized]) {
-    terms.add(normalized);
-    pieces = [];
+  } else {
+    const trailingState = splitTrailingState(last);
+    if (trailingState) {
+      addStateTerms(terms, trailingState.state);
+      pieces = [...pieces.slice(0, -1), trailingState.remainder].filter(Boolean);
+    } else if (US_STATES[normalized]) {
+      addStateTerms(terms, normalized);
+      pieces = [];
+    }
   }
   for (const piece of pieces) {
     if (!piece) continue;
     if (US_STATES[piece]) {
-      terms.add(piece);
+      addStateTerms(terms, piece);
       continue;
     }
     const tokens = piece.split(" ").filter(Boolean);
@@ -193,7 +218,7 @@ function ambiguousPostalStateMatch(abbreviation, localTerms, rawText) {
     for (const match of rawText.matchAll(commaPostal)) {
       if (match[1] === abbreviation.toUpperCase()) return true;
     }
-    const zipPostal = new RegExp(`\\b${place}\\s+${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+    const zipPostal = new RegExp(`\\b${place}\\s*,?\\s+${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
     return zipPostal.test(rawText);
   });
 }
