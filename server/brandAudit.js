@@ -243,6 +243,22 @@ async function fetchPublicPage(startUrl, headers, signal) {
   throw new Error("too many redirects");
 }
 
+function htmlToVisibleText(html) {
+  return html
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*$/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function fetchPageText(url, maxChars = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
@@ -254,18 +270,7 @@ async function fetchPageText(url, maxChars = 12000) {
       throw new Error(`HTTP ${res.status}`);
     }
     const html = await res.text();
-    const text = html
-      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
-      .replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, " ")
-      .replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/g, " ")
-      .replace(/&amp;/g, "&")
-      .replace(/&#39;|&apos;/g, "'")
-      .replace(/&quot;/g, '"')
-      .replace(/\s+/g, " ")
-      .trim();
+    const text = htmlToVisibleText(html);
     const colors = [...new Set((html.match(/#[0-9a-fA-F]{6}\b/g) || []))].slice(0, 12);
     return { text: text.slice(0, maxChars), colors, finalUrl: page.finalUrl };
   } finally {
@@ -368,4 +373,4 @@ function mountBrandAudit(app) {
   });
 }
 
-module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp, pinnedLookup, PublicHttpResponse };
+module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp, pinnedLookup, PublicHttpResponse, htmlToVisibleText };

@@ -3,7 +3,7 @@
  */
 const zlib = require("zlib");
 const { Readable, PassThrough } = require("stream");
-const { assertPublicAuditUrl, isPublicIp, pinnedLookup, PublicHttpResponse } = require("../server/brandAudit");
+const { assertPublicAuditUrl, isPublicIp, pinnedLookup, PublicHttpResponse, htmlToVisibleText } = require("../server/brandAudit");
 
 describe("brand audit public URL guard", () => {
   test("classifies private, loopback, and non-routable addresses as blocked", () => {
@@ -90,5 +90,11 @@ describe("brand audit public URL guard", () => {
     const reading = response.text();
     setImmediate(() => message.destroy(new Error("upstream disconnected")));
     await expect(reading).rejects.toThrow("upstream disconnected");
+  });
+
+  test("removes an unclosed trailing script from visible evidence", () => {
+    const text = htmlToVisibleText("<html><body>Roofing in Bethlehem<script>var trackingKeyword = 'not visible copy'");
+    expect(text).toBe("Roofing in Bethlehem");
+    expect(text).not.toMatch(/trackingKeyword|not visible copy/);
   });
 });
