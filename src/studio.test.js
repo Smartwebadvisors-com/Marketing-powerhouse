@@ -133,14 +133,20 @@ describe("studio login and saved records", () => {
     const config = await request(port, "GET", "/api/config", null, headers);
     expect(JSON.parse(config.body)).toEqual({ imageStudioUrl: "http://127.0.0.1:3999" });
 
+    fs.writeFileSync(dataFile, JSON.stringify({
+      calendar: [{ id: "camp_camp1_0", _campaignId: "camp1", text: "[Campaign] post", platform: "facebook", date: "2026-01-01", time: "09:00" }],
+    }));
     const saved = await request(port, "PUT", "/api/studio", {
       clients: [{ id: "c1", businessName: "Northwind Studio" }],
       activeClientId: "c1",
       library: [{ platform: "LinkedIn", text: "Launch day", clientId: "c1" }],
+      calendar: [],
       apiKey: "sk-ant-secret",
     }, headers);
     expect(saved.status).toBe(200);
     const body = JSON.parse(saved.body);
+    expect(body.calendar).toHaveLength(1);
+    expect(body.calendar[0]._campaignId).toBe("camp1");
     expect(body.clients[0].businessName).toBe("Northwind Studio");
     expect(body.apiKey).toBeUndefined();
     expect(fs.readFileSync(dataFile, "utf8")).not.toMatch(/sk-ant-secret/);

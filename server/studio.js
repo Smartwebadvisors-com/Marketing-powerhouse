@@ -267,7 +267,13 @@ function mountStudio(app) {
   });
 
   app.put("/api/studio", express.json({ limit: "8mb" }), (req, res) => {
-    res.json(writeStudio(req.body));
+    const incoming = req.body && typeof req.body === "object" ? { ...req.body } : {};
+    const generatedEntries = (readStudio().calendar || []).filter((entry) => entry && entry._campaignId);
+    if (generatedEntries.length) {
+      const incomingEntries = Array.isArray(incoming.calendar) ? incoming.calendar : [];
+      incoming.calendar = [...incomingEntries.filter((entry) => !(entry && entry._campaignId)), ...generatedEntries];
+    }
+    res.json(writeStudio(incoming));
   });
 }
 
