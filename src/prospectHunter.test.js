@@ -110,6 +110,24 @@ describe("prospect hunter analysis", () => {
     expect(irrelevant.verified).toBe(false);
   });
 
+  test("requires city and state evidence together for city-state hunts", () => {
+    const stateOnlyMatch = assessGeographyRelevance({
+      geography: "Austin, TX",
+      result: { title: "Dallas Dental Care", snippet: "Dallas TX dentist", url: "https://example.com" },
+      evaluation: { title: "Dallas Dental Care", description: "Serving Dallas TX" },
+      html: "<html><body>Serving Dallas TX</body></html>",
+    });
+    expect(stateOnlyMatch.verified).toBe(false);
+
+    const ordinaryOrDoesNotProveOregon = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Portland Dental", snippet: "quality care or service", url: "https://example.com" },
+      evaluation: { title: "Portland Dental", description: "quality care or service" },
+      html: "<html><body>quality care or service in Portland</body></html>",
+    });
+    expect(ordinaryOrDoesNotProveOregon.verified).toBe(false);
+  });
+
   test("filters directories and duplicate hosts from discovery results", () => {
     const rows = dedupeSearchResults([
       { title: "Yelp listing", url: "https://www.yelp.com/biz/example" },

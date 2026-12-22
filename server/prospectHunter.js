@@ -109,6 +109,7 @@ const US_STATES = {
   alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", california: "ca", colorado: "co", connecticut: "ct", delaware: "de", florida: "fl", georgia: "ga", hawaii: "hi", idaho: "id", illinois: "il", indiana: "in", iowa: "ia", kansas: "ks", kentucky: "ky", louisiana: "la", maine: "me", maryland: "md", massachusetts: "ma", michigan: "mi", minnesota: "mn", mississippi: "ms", missouri: "mo", montana: "mt", nebraska: "ne", nevada: "nv", "new hampshire": "nh", "new jersey": "nj", "new mexico": "nm", "new york": "ny", "north carolina": "nc", "north dakota": "nd", ohio: "oh", oklahoma: "ok", oregon: "or", pennsylvania: "pa", "rhode island": "ri", "south carolina": "sc", "south dakota": "sd", tennessee: "tn", texas: "tx", utah: "ut", vermont: "vt", virginia: "va", washington: "wa", "west virginia": "wv", wisconsin: "wi", wyoming: "wy", "district of columbia": "dc",
 };
 const STATE_ABBR_TO_NAME = Object.fromEntries(Object.entries(US_STATES).map(([name, abbr]) => [abbr, name]));
+const AMBIGUOUS_STATE_ABBREVIATIONS = new Set(["hi", "in", "me", "oh", "ok", "or"]);
 const GENERIC_GEO_TOKENS = new Set(["city", "county", "state", "region", "area", "valley", "metro", "northern", "southern", "eastern", "western", "central", "north", "south", "east", "west"]);
 
 function normalizeGeoText(value) {
@@ -162,6 +163,17 @@ function geographyTerms(geography) {
   return [...terms].filter((term) => term.length >= 2).slice(0, 10);
 }
 
+function isStateTerm(term) {
+  return Boolean(US_STATES[term] || STATE_ABBR_TO_NAME[term]);
+}
+
+function matchableGeoTerms(terms) {
+  return terms.filter((term) => {
+    if (!STATE_ABBR_TO_NAME[term] || !AMBIGUOUS_STATE_ABBREVIATIONS.has(term)) return true;
+    return !terms.includes(STATE_ABBR_TO_NAME[term]);
+  });
+}
+
 function termInNormalizedText(term, normalizedText) {
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(normalizedText);
@@ -179,8 +191,15 @@ function assessGeographyRelevance({ geography, result, evaluation, html }) {
     evaluation && evaluation.description,
     homepageText,
   ].filter(Boolean).join(" "));
-  const matched = terms.filter((term) => termInNormalizedText(term, normalized));
-  return { applicable: true, verified: matched.length > 0, matched, terms };
+  const matched = matchableGeoTerms(terms).filter((term) => termInNormalizedText(term, normalized));
+  const matchedState = matched.filter(isStateTerm);
+  const matchedLocal = matched.filter((term) => !isStateTerm(term));
+  const hasStateTarget = terms.some(isStateTerm);
+  const hasLocalTarget = terms.some((term) => !isStateTerm(term));
+  const verified = hasStateTarget && hasLocalTarget
+    ? matchedState.length > 0 && matchedLocal.length > 0
+    : matched.length > 0;
+  return { applicable: true, verified, matched, matchedState, matchedLocal, terms };
 }
 
 function extractTag(html, tag) {
