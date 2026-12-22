@@ -364,6 +364,13 @@ function intInRange(value, min, max, fallback) {
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
+function explicitIntInRange(value, min, max, fallback, label) {
+  if (value === undefined || value === null || value === "") return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${label} must be an integer between ${min} and ${max}`);
+  return n;
+}
+
 function defaultLayoutSpec(job, source, body) {
   const width = source.width;
   const height = source.height;
@@ -372,26 +379,31 @@ function defaultLayoutSpec(job, source, body) {
   const exactCopy = String(body.headline || job.brief.exactCopy || "").trim();
   if (!exactCopy) throw new Error("Exact approved headline/copy is required before layout");
   const layers = [];
-  const headlineSize = intInRange(body.headlineSize, 12, Math.max(12, Math.floor(width / 8)), Math.max(24, Math.floor(width / 18)));
+  const maxHeadlineSize = Math.max(12, Math.floor(width / 8));
+  const headlineSize = explicitIntInRange(body.headlineSize, 12, maxHeadlineSize, Math.max(24, Math.floor(width / 18)), `Headline size for a ${width}px wide canvas`);
+  const headlineBottom = Math.max(margin + headlineSize + 12, Math.round(height * 0.28));
   layers.push({
     kind: "text",
     text: exactCopy,
     font: "",
     size_px: headlineSize,
     fill: String(body.fill || "#FFFFFF"),
-    box: [margin, margin, width - margin, Math.max(margin + headlineSize + 12, Math.round(height * 0.28))],
+    box: [margin, margin, width - margin, headlineBottom],
     line_spacing_px: intInRange(body.lineSpacing, 0, 40, 6),
   });
   const subline = String(body.subline || "").trim();
   if (subline) {
     const subSize = Math.max(14, Math.floor(headlineSize * 0.48));
+    const sublineTop = headlineBottom + Math.max(10, Math.round(headlineSize * 0.16));
+    const sublineBottom = Math.min(height - margin, sublineTop + Math.max(subSize + 12, Math.round(height * 0.18)));
+    if (sublineBottom - sublineTop < subSize + 6) throw new Error("Exact subline does not fit below the headline at the approved font size");
     layers.push({
       kind: "text",
       text: subline,
       font: "",
       size_px: subSize,
       fill: String(body.sublineFill || "#FFFFFF"),
-      box: [margin, Math.round(height * 0.30), width - margin, Math.round(height * 0.48)],
+      box: [margin, sublineTop, width - margin, sublineBottom],
       line_spacing_px: 5,
     });
   }
