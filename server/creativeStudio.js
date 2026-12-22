@@ -458,7 +458,8 @@ function applyMeasuredLayout(spec, source, measurements) {
 }
 
 function normalizeLayoutSpec(job, source, body) {
-  if (body.layoutSpec && typeof body.layoutSpec === "object") {
+  if (body.layoutSpec !== undefined && body.layoutSpec !== null) {
+    if (typeof body.layoutSpec !== "object" || Array.isArray(body.layoutSpec)) throw new Error("layoutSpec must be an object");
     const spec = JSON.parse(JSON.stringify(body.layoutSpec));
     if (!Array.isArray(spec.canvas_size) || spec.canvas_size.length !== 2) throw new Error("layoutSpec.canvas_size must be [width,height]");
     if (!Array.isArray(spec.layers) || !spec.layers.length) throw new Error("layoutSpec.layers must be a nonempty array");
@@ -564,7 +565,7 @@ async function layoutOperation(job, body) {
   } else {
     font = ensureDefaultFont(job);
   }
-  const generatedDefault = !body.layoutSpec;
+  const generatedDefault = body.layoutSpec === undefined || body.layoutSpec === null;
   const spec = normalizeLayoutSpec(job, source, body);
   for (const layer of spec.layers) {
     if (layer.kind === "text" && !layer.font) layer.font = font.relPath;
