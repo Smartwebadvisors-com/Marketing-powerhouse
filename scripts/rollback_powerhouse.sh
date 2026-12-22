@@ -10,7 +10,12 @@ BACKUP_ROOT="${CREATIVE_BACKUP_ROOT:-$CREATIVE_ROOT/backups}"
 BACKUP_ID="${1:-}"
 
 if [[ -z "$BACKUP_ID" ]]; then
-  BACKUP_ID="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -r | head -1 || true)"
+  while IFS= read -r candidate; do
+    if [[ -f "$BACKUP_ROOT/$candidate/manifest.json" ]]; then
+      BACKUP_ID="$candidate"
+      break
+    fi
+  done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -r)
 fi
 if [[ -z "$BACKUP_ID" || ! -f "$BACKUP_ROOT/$BACKUP_ID/manifest.json" ]]; then
   echo "No valid backup manifest found. Backups root: $BACKUP_ROOT" >&2

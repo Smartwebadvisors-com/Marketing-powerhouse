@@ -935,6 +935,7 @@ function listBackups() {
         try { manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")); } catch { /* partial */ }
         return { id: entry.name, path: dir, manifest, createdAt: manifest && manifest.createdAt ? manifest.createdAt : entry.name };
       })
+      .filter((backup) => backup.manifest && backup.manifest.createdAt)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   } catch {
     return [];
