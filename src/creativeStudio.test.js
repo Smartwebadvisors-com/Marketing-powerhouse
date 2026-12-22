@@ -241,6 +241,23 @@ describe("Creative Studio integration", () => {
     expect([social.width, social.height]).toEqual([300, 300]);
     expect(social.rights.status).toBe("approved");
 
+    const videosDir = path.join(tmpDir, "generated_videos");
+    fs.mkdirSync(videosDir, { recursive: true });
+    const mp4 = Buffer.alloc(128);
+    mp4.writeUInt32BE(24, 0);
+    mp4.write("ftypisom", 4, "ascii");
+    fs.writeFileSync(path.join(videosDir, "vid_test.mp4"), mp4);
+    fs.writeFileSync(path.join(videosDir, "history.json"), JSON.stringify([{ id: "vid_test", prompt: "Shop exterior motion", lane: "ltx-pro6000", mediaBankUrl: "https://example.invalid/vid.mp4" }]));
+    const importedVideo = await request(port, "POST", `/api/creative/jobs/${job.id}/import-video`, { videoId: "vid_test" }, headers);
+    expect(importedVideo.status).toBe(201);
+    const videoFile = JSON.parse(importedVideo.body).file;
+    expect(videoFile.kind).toBe("video-candidate");
+    expect(videoFile.rights.status).toBe("pending");
+    const videoReview = await request(port, "POST", `/api/creative/jobs/${job.id}/review`, { fileId: videoFile.id, status: "PASS", notes: "Reviewed motion, focus, and artifacts." }, headers);
+    expect(videoReview.status).toBe(201);
+    const videoApproval = await request(port, "POST", `/api/creative/jobs/${job.id}/approve`, { fileId: videoFile.id, rightsApproved: true, approvedUses: ["marketing-campaign"] }, headers);
+    expect(videoApproval.status).toBe(200);
+
     const originalFetch = global.fetch;
     process.env.FLEET_MESH_KEY = "vision-test-key";
     global.fetch = jest.fn(async () => ({

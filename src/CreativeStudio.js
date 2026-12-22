@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { VideoStudio } from "./FleetAdditions";
 
 const C = {
   bg: "#080E1A",
@@ -32,6 +33,9 @@ const s = {
   notice: { border: `1px solid ${C.border}`, background: C.alt, color: C.muted, borderRadius: 10, padding: 10, fontSize: 13, lineHeight: 1.45 },
   error: { border: `1px solid ${C.danger}`, background: "rgba(255,92,122,.08)", color: C.danger, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 10 },
   success: { border: `1px solid ${C.good}`, background: "rgba(59,224,166,.08)", color: C.good, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 10 },
+  compareGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))", gap: 10, marginTop: 10 },
+  compareImg: { width: "100%", maxHeight: 280, objectFit: "contain", background: C.bg, borderRadius: 8, border: `1px solid ${C.border}` },
+  stat: { color: C.white, fontSize: 12, fontWeight: 800 },
 };
 
 async function api(path, options = {}) {
@@ -87,17 +91,41 @@ function CreativeStudio({ client }) {
   const [uploadKind, setUploadKind] = useState("source");
   const [layoutForm, setLayoutForm] = useState({ sourceFileId: "", logoFileId: "", fontFileId: "", headline: "", subline: "", headlineSize: "", width: 1200, height: 628 });
   const [generateForm, setGenerateForm] = useState({ prompt: "", width: 1200, height: 628, style: "" });
-  const [reviewForm, setReviewForm] = useState({ fileId: "", notes: "", rightsApproved: false });
+  const [reviewForm, setReviewForm] = useState({ fileId: "", notes: "", blockingDefects: "", rightsApproved: false });
   const [printForm, setPrintForm] = useState({ fileId: "", trimWidthInches: 8, trimHeightInches: 10, ppi: 300, format: "TIFF" });
   const [opForm, setOpForm] = useState({ operation: "verify-outside", sourceFileId: "", candidateFileId: "", maskFileId: "" });
+  const [exportForm, setExportForm] = useState({ fileId: "", preset: "square", mode: "crop" });
+  const [templates, setTemplates] = useState([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [templateName, setTemplateName] = useState("");
+  const [systemStatus, setSystemStatus] = useState(null);
+  const [compareIds, setCompareIds] = useState([]);
+  const [videoImportId, setVideoImportId] = useState("");
+  const [showVideo, setShowVideo] = useState(false);
   const [lastReport, setLastReport] = useState(null);
 
   const clientId = client?.id || "";
   const imageFiles = useMemo(() => (job?.files || []).filter((f) => String(f.mimeType || "").startsWith("image/")), [job]);
+  const videoFiles = useMemo(() => (job?.files || []).filter((f) => String(f.mimeType || "").startsWith("video/")), [job]);
+  const reviewableFiles = useMemo(() => [...imageFiles, ...videoFiles], [imageFiles, videoFiles]);
   const fontFiles = useMemo(() => (job?.files || []).filter((f) => f.kind === "font"), [job]);
   const maskFiles = useMemo(() => (job?.files || []).filter((f) => f.kind === "mask"), [job]);
   const approvedFile = useMemo(() => (job?.files || []).find((f) => f.id === job?.approvedMasterFileId), [job]);
   const latestEvidence = useMemo(() => (job?.files || []).find((f) => f.kind === "evidence"), [job]);
+  const compareFiles = useMemo(() => compareIds.map((id) => (job?.files || []).find((f) => f.id === id)).filter(Boolean), [compareIds, job]);
+  const latestVisionReview = useMemo(() => (job?.audits || []).find((a) => a.type === "vision-qa" && a.fileId === reviewForm.fileId), [job, reviewForm.fileId]);
+  const reviewFile = useMemo(() => (job?.files || []).find((f) => f.id === reviewForm.fileId), [job, reviewForm.fileId]);
+
+  async function loadSystemStatus() {
+    const data = await api("/api/creative/system-status");
+    setSystemStatus(data);
+  }
+
+  async function loadTemplates() {
+    if (!clientId) { setTemplates([]); return; }
+    const data = await api(`/api/creative/templates?clientId=${encodeURIComponent(clientId)}`);
+    setTemplates(data.templates || []);
+  }
 
   async function loadJobs() {
     if (!clientId) { setJobs([]); return; }
@@ -125,14 +153,22 @@ function CreativeStudio({ client }) {
   useEffect(() => {
     api("/api/creative/status").then(setStatus).catch((err) => setError(err.message));
     api("/api/campaigns/list").then((data) => setCampaigns(data.campaigns || [])).catch(() => setCampaigns([]));
+    loadSystemStatus().catch(() => {});
   }, []);
 
   useEffect(() => {
     setJob(null);
     setError("");
     loadJobs().catch((err) => setError(err.message));
+    loadTemplates().catch(() => setTemplates([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientId]);
+
+  useEffect(() => {
+    if (approvedFile?.id) {
+      setExportForm((prev) => prev.fileId ? prev : { ...prev, fileId: approvedFile.id });
+    }
+  }, [approvedFile?.id]);
 
   async function run(label, fn, success) {
     setBusy(label);
@@ -148,6 +184,55 @@ function CreativeStudio({ client }) {
     } finally {
       setBusy("");
     }
+  }
+
+  async function saveTemplate() {
+    const name = templateName.trim();
+    if (!name) { setError("Name the template before saving."); return; }
+    const out = await run("template", () => api("/api/creative/templates", {
+      method: "POST",
+      body: JSON.stringify({
+        clientId,
+        name,
+        exactCopy: createForm.exactCopy || layoutForm.headline,
+        subline: layoutForm.subline,
+        visualPrompt: createForm.visualPrompt || generateForm.prompt,
+        objective: createForm.objective,
+        style: generateForm.style,
+        width: Number(generateForm.width) || 1200,
+        height: Number(generateForm.height) || 628,
+        headlineSize: layoutForm.headlineSize || null,
+      }),
+    }), "Creative template saved.");
+    if (out?.template) {
+      setTemplateName("");
+      setSelectedTemplateId(out.template.id);
+      await loadTemplates();
+    }
+  }
+
+  function applyTemplate(id) {
+    setSelectedTemplateId(id);
+    const tpl = templates.find((item) => item.id === id);
+    if (!tpl) return;
+    setCreateForm((prev) => ({ ...prev, exactCopy: tpl.exactCopy || prev.exactCopy, visualPrompt: tpl.visualPrompt || prev.visualPrompt, objective: tpl.objective || prev.objective }));
+    setGenerateForm((prev) => ({ ...prev, prompt: tpl.visualPrompt || prev.prompt, style: tpl.style || prev.style, width: tpl.width || prev.width, height: tpl.height || prev.height }));
+    setLayoutForm((prev) => ({ ...prev, headline: tpl.exactCopy || prev.headline, subline: tpl.subline || prev.subline, headlineSize: tpl.headlineSize || prev.headlineSize }));
+    setNotice(`Template “${tpl.name}” applied.`);
+  }
+
+  async function removeTemplate() {
+    if (!selectedTemplateId) return;
+    const out = await run("template-delete", () => api(`/api/creative/templates/${encodeURIComponent(selectedTemplateId)}`, { method: "DELETE" }), "Template deleted.");
+    if (out) {
+      setSelectedTemplateId("");
+      await loadTemplates();
+    }
+  }
+
+  async function createBackup() {
+    const out = await run("backup", () => api("/api/creative/backups", { method: "POST", body: JSON.stringify({}) }), "Durable backup snapshot created.");
+    if (out) await loadSystemStatus().catch(() => {});
   }
 
   async function createJob() {
@@ -182,13 +267,28 @@ function CreativeStudio({ client }) {
   }
 
   async function generatePlate() {
-    const out = await run("generate", () => api(`/api/creative/jobs/${job.id}/generate-plate`, {
-      method: "POST",
-      body: JSON.stringify(generateForm),
-    }), "Fleet clean plate generated with no paid API usage.");
+    const generateWithRetry = async () => {
+      let lastError = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          return await api(`/api/creative/jobs/${job.id}/generate-plate`, {
+            method: "POST",
+            body: JSON.stringify(generateForm),
+          });
+        } catch (err) {
+          lastError = err;
+          if (!/busy|unavailable|workers/i.test(err.message) || attempt === 2) throw err;
+          setNotice(`Owned z-image workers are busy; retrying in 15 seconds (${attempt + 1}/2). No paid fallback will be used.`);
+          await new Promise((resolve) => setTimeout(resolve, 15000));
+        }
+      }
+      throw lastError;
+    };
+    const out = await run("generate", generateWithRetry, "Fleet clean plate generated with no paid API usage.");
     if (out?.file) {
       setLayoutForm((prev) => ({ ...prev, sourceFileId: out.file.id }));
       await loadJob(job.id);
+      await loadSystemStatus().catch(() => {});
     }
   }
 
@@ -208,9 +308,65 @@ function CreativeStudio({ client }) {
   async function review(status) {
     const out = await run("review", () => api(`/api/creative/jobs/${job.id}/review`, {
       method: "POST",
-      body: JSON.stringify({ fileId: reviewForm.fileId, status, notes: reviewForm.notes, blockingDefects: status === "FAIL" ? ["Operator marked blocking defect"] : [] }),
+      body: JSON.stringify({
+        fileId: reviewForm.fileId,
+        status,
+        notes: reviewForm.notes,
+        blockingDefects: status === "FAIL"
+          ? (reviewForm.blockingDefects.split("\n").map((item) => item.trim()).filter(Boolean).length ? reviewForm.blockingDefects.split("\n").map((item) => item.trim()).filter(Boolean) : ["Operator marked blocking defect"])
+          : [],
+      }),
     }), `Review recorded as ${status}.`);
     if (out) await loadJob(job.id);
+  }
+
+  async function visionReview() {
+    const out = await run("vision", () => api(`/api/creative/jobs/${job.id}/vision-review`, {
+      method: "POST",
+      body: JSON.stringify({ fileId: reviewForm.fileId }),
+    }), "Fleet vision QA evidence recorded.");
+    if (out) {
+      setLastReport(out.visionReview || null);
+      await loadJob(job.id);
+    }
+  }
+
+  async function createSocialExport() {
+    const presets = {
+      square: [1080, 1080, "Square social export"],
+      portrait: [1080, 1350, "Portrait social export"],
+      story: [1080, 1920, "Story/vertical export"],
+      landscape: [1200, 628, "Landscape social export"],
+    };
+    const [width, height, label] = presets[exportForm.preset] || presets.square;
+    const out = await run("social-export", () => api(`/api/creative/jobs/${job.id}/social-export`, {
+      method: "POST",
+      body: JSON.stringify({ fileId: exportForm.fileId, width, height, label, mode: exportForm.mode }),
+    }), `${label} created.`);
+    if (out?.file) {
+      setLastReport(out.report || null);
+      await loadJob(job.id);
+    }
+  }
+
+  function toggleCompare(fileId) {
+    setCompareIds((prev) => {
+      if (prev.includes(fileId)) return prev.filter((item) => item !== fileId);
+      return [...prev, fileId].slice(-2);
+    });
+  }
+
+  async function importFleetVideo(videoId = videoImportId) {
+    const cleanId = String(videoId || "").trim();
+    if (!cleanId) { setError("Enter or generate a fleet video id first."); return; }
+    const out = await run("video-import", () => api(`/api/creative/jobs/${job.id}/import-video`, {
+      method: "POST",
+      body: JSON.stringify({ videoId: cleanId }),
+    }), "Fleet video imported into Creative Studio review.");
+    if (out?.file) {
+      setReviewForm((prev) => ({ ...prev, fileId: out.file.id }));
+      await loadJob(job.id);
+    }
   }
 
   async function approve() {
@@ -287,6 +443,9 @@ function CreativeStudio({ client }) {
   }
 
   const clientCampaigns = campaigns.filter((c) => c.clientId === clientId);
+  const imageLane = systemStatus?.lanes?.image || null;
+  const videoLane = systemStatus?.lanes?.video || null;
+  const latestBackup = systemStatus?.backups?.latest || null;
 
   return (
     <div>
@@ -305,6 +464,16 @@ function CreativeStudio({ client }) {
         <div style={s.notice}>
           The first integrated milestone uses imported or fleet-generated clean plates, deterministic typography/logo placement, protected pixel checks, human PASS review, explicit rights confirmation, and campaign attachment. It does not publish externally or use paid generation APIs.
         </div>
+        <div style={{ ...s.row, marginTop: 10 }}>
+          <span style={{ ...s.pill, color: imageLane?.connected ? C.good : C.warn }}>z-image {imageLane ? `${imageLane.healthyCount || 0}/${imageLane.totalCount || 0}` : "checking…"}</span>
+          <span style={{ ...s.pill, color: videoLane?.online ? C.good : C.warn }}>LTX video {videoLane?.online ? "online" : "checking/offline"}</span>
+          <span style={{ ...s.pill, color: systemStatus?.lanes?.vision?.configured ? C.good : C.warn }}>vision QA {systemStatus?.lanes?.vision?.configured ? "configured" : "not configured"}</span>
+          <span style={s.pill}>backup {latestBackup?.createdAt ? new Date(latestBackup.createdAt).toLocaleString() : "none yet"}</span>
+          <button style={s.ghost} disabled={busy === "backup"} onClick={createBackup}>{busy === "backup" ? "Backing up…" : "Backup now"}</button>
+        </div>
+        {systemStatus && <div style={{ ...s.mono, marginTop: 8 }}>
+          commit {systemStatus.server?.gitSha} · {systemStatus.stores?.jobs} jobs · {systemStatus.stores?.approvedMasters} approved masters · {systemStatus.backups?.count} restorable backups · rollback: {systemStatus.rollback?.command}
+        </div>}
         {error && <div style={s.error}>{error}</div>}
         {notice && <div style={s.success}>{notice}</div>}
       </div>
@@ -313,6 +482,17 @@ function CreativeStudio({ client }) {
         <section style={s.card}>
           <h3 style={s.title}>1. Job</h3>
           <p style={s.sub}>Create or select a client-scoped production job.</p>
+          <Field label="Creative template / brand starting point">
+            <select style={s.input} value={selectedTemplateId} onChange={(e) => applyTemplate(e.target.value)}>
+              <option value="">Apply saved template…</option>
+              {templates.map((tpl) => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}
+            </select>
+          </Field>
+          <div style={s.row}>
+            <input style={{ ...s.input, flex: 1, minWidth: 150 }} value={templateName} onChange={(e) => setTemplateName(e.target.value)} placeholder="Template name" />
+            <button style={s.ghost} disabled={busy || !templateName.trim()} onClick={saveTemplate}>Save current</button>
+            {selectedTemplateId && <button style={s.danger} disabled={busy} onClick={removeTemplate}>Delete</button>}
+          </div>
           <Field label="Existing jobs">
             <select style={s.input} value={job?.id || ""} onChange={(e) => loadJob(e.target.value)}>
               <option value="">Create/select…</option>
@@ -330,6 +510,9 @@ function CreativeStudio({ client }) {
           </Field>
           <Field label="Exact approved copy">
             <input style={s.input} value={createForm.exactCopy} onChange={(e) => setCreateForm({ ...createForm, exactCopy: e.target.value })} placeholder="FIND YOUR NEXT CUSTOMER" />
+          </Field>
+          <Field label="Commercial objective (optional)">
+            <input style={s.input} value={createForm.objective} onChange={(e) => setCreateForm({ ...createForm, objective: e.target.value })} placeholder="Book more spring consultations" />
           </Field>
           <Field label="Visual direction / clean plate prompt">
             <textarea style={s.textarea} value={createForm.visualPrompt} onChange={(e) => setCreateForm({ ...createForm, visualPrompt: e.target.value })} placeholder="Professional local service scene, empty lower-left area for typography, no text or logos…" />
@@ -410,7 +593,7 @@ function CreativeStudio({ client }) {
           {(job.files || []).map((f) => {
             const url = `/api/creative/jobs/${job.id}/files/${f.id}`;
             return <div key={f.id} style={s.file}>
-              {String(f.mimeType).startsWith("image/") ? <img src={url} alt={f.label} style={s.thumb} /> : <div style={{ ...s.thumb, display: "flex", alignItems: "center", justifyContent: "center", color: C.muted, fontSize: 11 }}>FILE</div>}
+              {String(f.mimeType).startsWith("image/") ? <img src={url} alt={f.label} style={s.thumb} /> : String(f.mimeType).startsWith("video/") ? <video src={url} controls preload="metadata" style={s.thumb} /> : <div style={{ ...s.thumb, display: "flex", alignItems: "center", justifyContent: "center", color: C.muted, fontSize: 11 }}>FILE</div>}
               <div>
                 <div style={{ color: C.white, fontSize: 13, fontWeight: 800 }}>{f.label}</div>
                 <div style={{ ...s.row, margin: "4px 0" }}>
@@ -421,12 +604,22 @@ function CreativeStudio({ client }) {
                 <div style={s.mono}>{f.width || "?"}×{f.height || "?"} · {fmtBytes(f.sizeBytes)} · sha256 {String(f.sha256).slice(0, 18)}…</div>
                 <div style={{ ...s.row, marginTop: 6 }}>
                   <a style={{ ...s.ghost, textDecoration: "none" }} href={url} target="_blank" rel="noreferrer">Open</a>
-                  {String(f.mimeType).startsWith("image/") && <button style={s.ghost} onClick={() => setReviewForm({ ...reviewForm, fileId: f.id })}>Review</button>}
+                  {(String(f.mimeType).startsWith("image/") || String(f.mimeType).startsWith("video/")) && <button style={s.ghost} onClick={() => setReviewForm({ ...reviewForm, fileId: f.id })}>Review</button>}
+                  {String(f.mimeType).startsWith("image/") && <button style={{ ...s.ghost, color: compareIds.includes(f.id) ? C.good : C.text }} onClick={() => toggleCompare(f.id)}>{compareIds.includes(f.id) ? "Comparing" : "Compare"}</button>}
                   {latestEvidence && f.id !== latestEvidence.id && !f.rights?.evidenceFileId && <button style={s.ghost} onClick={() => linkEvidence(f.id, latestEvidence.id)}>Link evidence</button>}
                 </div>
               </div>
             </div>;
           })}
+          {compareFiles.length > 0 && <div>
+            <div style={{ color: C.white, fontSize: 13, fontWeight: 800, marginTop: 12 }}>Side-by-side revision comparison</div>
+            <div style={s.compareGrid}>
+              {compareFiles.map((f) => <div key={`compare-${f.id}`}>
+                <img src={`/api/creative/jobs/${job.id}/files/${f.id}`} alt={f.label} style={s.compareImg} />
+                <div style={{ ...s.mono, marginTop: 4 }}>{f.label} · {f.width}×{f.height} · {String(f.sha256).slice(0, 12)}…</div>
+              </div>)}
+            </div>
+          </div>}
         </section>
 
         <section style={s.card}>
@@ -434,12 +627,25 @@ function CreativeStudio({ client }) {
           <p style={s.sub}>Human review remains required. PASS evidence must match the current file hash before approval.</p>
           <Field label="File under review">
             <select style={s.input} value={reviewForm.fileId} onChange={(e) => setReviewForm({ ...reviewForm, fileId: e.target.value })}>
-              <option value="">Select file…</option>
-              {imageFiles.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+              <option value="">Select image or video…</option>
+              {reviewableFiles.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
             </select>
           </Field>
           <Field label="Review evidence / notes">
             <textarea style={s.textarea} value={reviewForm.notes} onChange={(e) => setReviewForm({ ...reviewForm, notes: e.target.value })} placeholder="Checked exact copy, logo fidelity, readability, composition, dimensions, and no protected-region changes…" />
+          </Field>
+          <div style={s.row}>
+            {String(reviewFile?.mimeType || "").startsWith("image/") && <button style={s.ghost} disabled={busy || !reviewForm.fileId} onClick={visionReview}>{busy === "vision" ? "Grading…" : "Fleet vision QA"}</button>}
+          </div>
+          {latestVisionReview && <div style={latestVisionReview.verdict === "pass" ? s.success : s.error}>
+            Fleet vision {latestVisionReview.verdict}: {latestVisionReview.average}/10
+            {latestVisionReview.hardBlockers?.length > 0 && <div>Hard blockers: {latestVisionReview.hardBlockers.join("; ")}</div>}
+            {latestVisionReview.issues?.length > 0 && <div>Issues: {latestVisionReview.issues.slice(0, 4).join("; ")}</div>}
+          </div>}
+          <Field label="Blocking defects if failed (one per line)">
+            <textarea style={s.textarea} value={reviewForm.blockingDefects} onChange={(e) => setReviewForm({ ...reviewForm, blockingDefects: e.target.value })} placeholder="Wrong exact copy
+Unreadable typography
+Logo distortion" />
           </Field>
           <div style={s.row}>
             <button style={s.btn} disabled={busy || !reviewForm.fileId} onClick={() => review("PASS")}>Record PASS</button>
@@ -454,6 +660,25 @@ function CreativeStudio({ client }) {
             <button style={s.btn} disabled={busy || !reviewForm.fileId || !reviewForm.rightsApproved} onClick={approve}>Approve master</button>
             <button style={s.ghost} disabled={busy || !job.approvedMasterFileId || !(job.campaignId || createForm.campaignId)} onClick={attach}>Attach to campaign</button>
           </div>
+          <hr style={{ border: 0, borderTop: `1px solid ${C.border}`, margin: "14px 0" }} />
+          <div style={{ color: C.white, fontSize: 13, fontWeight: 800 }}>One-click social export</div>
+          <div style={s.row}>
+            <select style={s.input} value={exportForm.fileId || ""} onChange={(e) => setExportForm({ ...exportForm, fileId: e.target.value })}>
+              <option value="">Source artwork…</option>
+              {imageFiles.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+            <select style={{ ...s.input, width: 130 }} value={exportForm.preset} onChange={(e) => setExportForm({ ...exportForm, preset: e.target.value })}>
+              <option value="square">1:1 square</option>
+              <option value="portrait">4:5 portrait</option>
+              <option value="story">9:16 story</option>
+              <option value="landscape">Landscape</option>
+            </select>
+            <select style={{ ...s.input, width: 96 }} value={exportForm.mode} onChange={(e) => setExportForm({ ...exportForm, mode: e.target.value })}>
+              <option value="crop">Crop</option>
+              <option value="pad">Pad/blur</option>
+            </select>
+          </div>
+          <button style={{ ...s.ghost, marginTop: 8 }} disabled={busy || !exportForm.fileId} onClick={createSocialExport}>{busy === "social-export" ? "Exporting…" : "Create export"}</button>
           {approvedFile && <div style={s.success}>Approved master: {approvedFile.label} ({approvedFile.width}×{approvedFile.height})</div>}
           {job.campaignAttachment && <div style={s.success}>Attached to campaign at {job.campaignAttachment.attachedAt}</div>}
         </section>
@@ -500,6 +725,21 @@ function CreativeStudio({ client }) {
           {lastReport && <pre style={{ ...s.notice, whiteSpace: "pre-wrap", maxHeight: 260, overflow: "auto" }}>{JSON.stringify(lastReport, null, 2)}</pre>}
         </section>
       </div>}
+
+      <div style={{ ...s.card, marginTop: 14 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <div>
+            <h3 style={s.title}>6. Video workflow foundation</h3>
+            <p style={s.sub}>Owned LTX video generation uses the same fleet-first/free-first cost discipline. Review, captions, and exact overlays remain separate follow-up production steps.</p>
+          </div>
+          <div style={s.row}>
+            <input style={{ ...s.input, width: 180 }} value={videoImportId} onChange={(e) => setVideoImportId(e.target.value)} placeholder="Fleet video id" />
+            <button style={s.ghost} disabled={busy || !job || !videoImportId.trim()} onClick={() => importFleetVideo()}>{busy === "video-import" ? "Importing…" : "Import for approval"}</button>
+            <button style={s.ghost} onClick={() => setShowVideo((v) => !v)}>{showVideo ? "Hide video workflow" : "Open video workflow"}</button>
+          </div>
+        </div>
+        {showVideo && <div style={{ marginTop: 12 }}><VideoStudio client={client} images={[]} onVideoReady={(video) => { if (video?.id) { setVideoImportId(video.id); setNotice(`Video ${video.id} is ready to import into Creative Studio approval.`); } }} /></div>}
+      </div>
     </div>
   );
 }

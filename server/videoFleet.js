@@ -54,6 +54,13 @@ function appendHistory(entry) {
   }
 }
 
+function findStoredVideoFile(id) {
+  const safe = String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!safe) return null;
+  const file = path.join(videosRootDir(), `${safe}.mp4`);
+  return fs.existsSync(file) ? file : null;
+}
+
 function findStoredImageFile(id) {
   const safe = String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
   if (!safe) return null;
@@ -650,4 +657,4 @@ function mountVideoFleet(app) {
   });
 }
 
-module.exports = { mountVideoFleet };
+module.exports = { mountVideoFleet, readVideoHistory, findStoredVideoFile };

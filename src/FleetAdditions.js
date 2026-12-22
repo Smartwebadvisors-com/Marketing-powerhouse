@@ -461,7 +461,7 @@ function MultiScenePanel({ client, images, onDone }) {
   );
 }
 
-export function VideoStudio({ client, images }) {
+export function VideoStudio({ client, images, onVideoReady }) {
   const [mode, setMode] = useState("single");
   const [uploadedImages, setUploadedImages] = useState([]);
   const uploadRef = useRef(null);
@@ -493,6 +493,7 @@ export function VideoStudio({ client, images }) {
         setBusy(false);
         setProgress("");
         loadHistory();
+        if (job.video && typeof onVideoReady === "function") onVideoReady(job.video);
         return;
       }
       if (job.status === "error") {

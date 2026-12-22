@@ -12,6 +12,7 @@ const {
   findStoredImageFile,
   parseImageMeta,
 } = require("./imageFleet");
+const { readVideoHistory, findStoredVideoFile } = require("./videoFleet");
 
 const PLUGIN_ROOT = path.join(__dirname, "..", "vendor", "swa-creative-studio", "plugin-source");
 const SCRIPT_DIR = path.join(PLUGIN_ROOT, "skills", "creative-director", "scripts");
@@ -19,6 +20,7 @@ const EVAL_DIR = path.join(PLUGIN_ROOT, "evaluation");
 const TENANT_ID = "default";
 const IMAGE_KINDS = new Set(["source", "logo", "mask", "generated-candidate"]);
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
+const MAX_VIDEO_IMPORT_BYTES = 512 * 1024 * 1024;
 const REVIEW_STATUSES = new Set(["PASS", "FAIL", "REVIEW", "NOT VERIFIED"]);
 
 function now() {
@@ -231,6 +233,17 @@ function registerFile(job, details) {
   };
   job.files.unshift(file);
   return file;
+}
+
+function isMp4File(filePath) {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const header = Buffer.alloc(12);
+    const bytes = fs.readSync(fd, header, 0, 12, 0);
+    return bytes >= 12 && header.subarray(4, 8).toString("ascii") === "ftyp";
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function decodeBase64Payload(payload) {
@@ -878,22 +891,18 @@ function currentGitSha() {
   }
 }
 
-function hardlinkTree(source, destination) {
+function copyWorkspaceTree(source, destination) {
   const stat = fs.lstatSync(source);
   if (stat.isSymbolicLink()) return;
   if (stat.isDirectory()) {
     fs.mkdirSync(destination, { recursive: true });
     for (const entry of fs.readdirSync(source)) {
-      hardlinkTree(path.join(source, entry), path.join(destination, entry));
+      copyWorkspaceTree(path.join(source, entry), path.join(destination, entry));
     }
     return;
   }
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  try {
-    fs.linkSync(source, destination);
-  } catch {
-    fs.copyFileSync(source, destination);
-  }
+  fs.copyFileSync(source, destination);
 }
 
 function treeStats(root) {
@@ -952,7 +961,7 @@ function createBackup(trigger = "manual") {
   copyFile(process.env.STUDIO_DATA_PATH || path.join(__dirname, "..", "data", "studio.json"), "studio.json");
   copyFile(path.join(dataDir(), "campaigns.json"), "campaigns.json");
   copyFile(storeFile(), "creative-store.json");
-  if (fs.existsSync(workspacesRoot())) hardlinkTree(workspacesRoot(), path.join(root, "workspaces"));
+  if (fs.existsSync(workspacesRoot())) copyWorkspaceTree(workspacesRoot(), path.join(root, "workspaces"));
   const stats = treeStats(root);
   const jobs = readStore().jobs || [];
   const manifest = {
@@ -1109,6 +1118,7 @@ function mountCreativeStudio(app) {
       rollback: {
         currentGitSha: currentGitSha(),
         restorableBackupCount: backupStatus().count,
+        command: "bash scripts/rollback_powerhouse.sh [backup-id]",
         note: "Use the latest backup manifest as the restore checklist; verify before overwriting current data.",
       },
       checkedAt: now(),
@@ -1374,6 +1384,58 @@ function mountCreativeStudio(app) {
         job.revisions.unshift({ id: id("rev"), operation: "proof", sourceFileId: image.id, outputFileId: file.id, report, createdAt: now() });
         job.updatedAt = now();
         return { file, report };
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
+    }
+  });
+
+  app.post("/api/creative/jobs/:jobId/import-video", json, async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const videoId = String(body.videoId || "").trim();
+      if (!/^[a-zA-Z0-9_-]+$/.test(videoId)) throw new Error("A valid fleet video id is required");
+      const record = readVideoHistory().find((item) => item && item.id === videoId);
+      const sourcePath = findStoredVideoFile(videoId);
+      if (!sourcePath) throw Object.assign(new Error("Fleet video file not found"), { status: 404 });
+      const stat = fs.statSync(sourcePath);
+      if (stat.size < 12) throw new Error("Fleet video file is too small to be a valid MP4");
+      if (stat.size > MAX_VIDEO_IMPORT_BYTES) throw new Error("Fleet video exceeds the 512 MB import limit");
+      if (!isMp4File(sourcePath)) throw new Error("Fleet video import must be an MP4 file");
+      const result = await updateStore((store) => {
+        const job = findJob(store, String(req.params.jobId || ""));
+        if (!job) throw Object.assign(new Error("Creative job not found"), { status: 404 });
+        const root = ensureJobWorkspace(job);
+        const outputId = id("file");
+        const outputRel = `imports/${outputId}.mp4`;
+        const dest = fullJobPath(job, outputRel);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(sourcePath, dest);
+        const file = registerFile(job, {
+          id: outputId,
+          kind: "video-candidate",
+          label: String(body.label || (record && record.prompt ? `LTX video: ${String(record.prompt).slice(0, 72)}` : "LTX fleet video")),
+          filename: `${outputId}.mp4`,
+          relPath: outputRel,
+          mimeType: "video/mp4",
+          operation: "fleet-video-import",
+          source: "fleet-ltx-video",
+          tool: "marketing-powerhouse/videoFleet.js",
+          lane: record && record.lane ? record.lane : "ltx-pro6000",
+          model: "ltx-2.5-22b-dev-bf16",
+          paid: false,
+          rights: { status: "pending", approvedUses: [] },
+        });
+        job.revisions.unshift({
+          id: id("rev"),
+          operation: "fleet-video-import",
+          outputFileId: file.id,
+          report: { videoId, mediaBankUrl: record && record.mediaBankUrl ? record.mediaBankUrl : null, lane: file.provenance.lane },
+          createdAt: now(),
+        });
+        job.updatedAt = now();
+        return { file, video: record || null };
       });
       res.status(201).json(result);
     } catch (err) {
@@ -1664,7 +1726,8 @@ function mountCreativeStudio(app) {
       res.setHeader("Content-Type", file.mimeType || "application/octet-stream");
       res.setHeader("X-Content-Type-Options", "nosniff");
       const inlineImage = ["image/png", "image/jpeg", "image/webp"].includes(file.mimeType) && file.kind !== "evidence";
-      if (!inlineImage) {
+      const inlineVideo = ["video/mp4", "video/webm"].includes(file.mimeType);
+      if (!inlineImage && !inlineVideo) {
         const downloadName = encodeURIComponent(String(file.filename || "download")).replace(/'/g, "%27");
         res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${downloadName}`);
       }
