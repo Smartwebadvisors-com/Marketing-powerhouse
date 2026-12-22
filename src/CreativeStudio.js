@@ -15,13 +15,13 @@ const C = {
 };
 
 const s = {
-  grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(310px,1fr))", gap: 14 },
+  grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(310px,1fr))", gap: 14, alignItems: "start" },
   card: { background: C.card, border: `1px solid ${C.border}`, borderRadius: 14, padding: 16 },
   title: { margin: "0 0 4px", color: C.white, fontSize: 18, fontWeight: 800 },
   sub: { margin: "0 0 14px", color: C.muted, fontSize: 13, lineHeight: 1.45 },
   label: { display: "block", color: C.muted, fontSize: 11, fontWeight: 700, margin: "10px 0 5px", textTransform: "uppercase", letterSpacing: 0.5 },
-  input: { width: "100%", boxSizing: "border-box", background: C.bg, color: C.white, border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 10px", fontSize: 14 },
-  textarea: { width: "100%", boxSizing: "border-box", minHeight: 82, background: C.bg, color: C.white, border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 10px", fontSize: 14, resize: "vertical" },
+  input: { width: "100%", boxSizing: "border-box", background: C.bg, color: C.white, border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 10px", fontSize: 16 },
+  textarea: { width: "100%", boxSizing: "border-box", minHeight: 82, background: C.bg, color: C.white, border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 10px", fontSize: 16, resize: "vertical" },
   btn: { border: 0, borderRadius: 8, padding: "9px 13px", background: C.teal, color: "#04141A", fontWeight: 800, cursor: "pointer", fontSize: 13 },
   ghost: { border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 11px", background: "transparent", color: C.white, fontWeight: 700, cursor: "pointer", fontSize: 12 },
   danger: { border: `1px solid ${C.danger}`, borderRadius: 8, padding: "8px 11px", background: "transparent", color: C.danger, fontWeight: 700, cursor: "pointer", fontSize: 12 },
