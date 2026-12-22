@@ -2,6 +2,8 @@
 // Ported from the mp-gen operator console. Zero paid APIs.
 const fs = require("fs");
 const path = require("path");
+const dns = require("dns").promises;
+const net = require("net");
 const express = require("express");
 const { meshChat } = require("./campaigns.js");
 
@@ -27,15 +29,113 @@ function findClient(studio, id) {
   return clients.find((c) => c && c.id === id);
 }
 
+function ipv6Hextets(ip) {
+  if (ip.includes("%")) return null;
+  const double = ip.split("::");
+  if (double.length > 2) return null;
+  const left = double[0] ? double[0].split(":") : [];
+  const right = double.length === 2 && double[1] ? double[1].split(":") : [];
+  if (double.length === 1 && left.length !== 8) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 0 || (double.length === 2 && missing < 1)) return null;
+  const parts = [...left, ...Array(missing).fill("0"), ...right];
+  if (parts.length !== 8) return null;
+  const values = parts.map((part) => parseInt(part, 16));
+  if (values.some((value, index) => !Number.isInteger(value) || value < 0 || value > 0xffff || parts[index].length > 4)) return null;
+  return values;
+}
+
+function isPrivateIpv4(ip) {
+  const parts = ip.split(".").map((part) => Number(part));
+  const [a, b, c] = parts;
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 192 && b === 88 && c === 99) ||
+    (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) || a >= 224;
+}
+
+function isPublicIp(ip) {
+  const version = net.isIP(ip);
+  if (version === 4) return !isPrivateIpv4(ip);
+  if (version !== 6) return false;
+  if (ip.includes(".")) {
+    const embedded = ip.split(":").pop();
+    return net.isIPv4(embedded) && !isPrivateIpv4(embedded);
+  }
+  const h = ipv6Hextets(ip.toLowerCase());
+  if (!h) return false;
+  if (h.every((value) => value === 0)) return false;
+  if (h.slice(0, 7).every((value) => value === 0) && h[7] === 1) return false;
+  if (h.slice(0, 5).every((value) => value === 0) && h[5] === 0xffff) {
+    const embedded = `${h[6] >> 8}.${h[6] & 255}.${h[7] >> 8}.${h[7] & 255}`;
+    return !isPrivateIpv4(embedded);
+  }
+  if (h[0] === 0x0064 && h[1] === 0xff9b) {
+    const embedded = `${h[6] >> 8}.${h[6] & 255}.${h[7] >> 8}.${h[7] & 255}`;
+    return !isPrivateIpv4(embedded);
+  }
+  if ((h[0] & 0xff00) === 0xff00) return false;
+  if ((h[0] & 0xfe00) === 0xfc00) return false;
+  if ((h[0] & 0xffc0) === 0xfe80) return false;
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return false;
+  return true;
+}
+
+function auditUrlError() {
+  return new Error("Brand audits only allow public http(s) websites");
+}
+
+async function assertPublicAuditUrl(input) {
+  let url;
+  try {
+    url = new URL(input);
+  } catch {
+    throw auditUrlError();
+  }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw auditUrlError();
+  const host = String(url.hostname || "").replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan") || host.endsWith(".home") || host.endsWith(".corp")) {
+    throw auditUrlError();
+  }
+  if (net.isIP(host)) {
+    if (!isPublicIp(host)) throw auditUrlError();
+    return url;
+  }
+  let addresses;
+  try {
+    addresses = await dns.lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw auditUrlError();
+  }
+  if (!addresses.length || addresses.some((entry) => !isPublicIp(entry.address))) throw auditUrlError();
+  return url;
+}
+
+async function fetchPublicPage(startUrl, headers, signal) {
+  let current = startUrl;
+  for (let redirects = 0; redirects <= 5; redirects += 1) {
+    const validated = await assertPublicAuditUrl(current);
+    const res = await fetch(validated, {
+      signal,
+      headers,
+      redirect: "manual",
+    });
+    if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get("location")) {
+      current = new URL(res.headers.get("location"), validated).toString();
+      continue;
+    }
+    return { res, finalUrl: validated.toString() };
+  }
+  throw new Error("too many redirects");
+}
+
 async function fetchPageText(url, maxChars = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { "User-Agent": UA, Accept: "text/html,*/*;q=0.8" },
-      redirect: "follow",
-    });
+    const page = await fetchPublicPage(url, { "User-Agent": UA, Accept: "text/html,*/*;q=0.8" }, controller.signal);
+    const res = page.res;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const html = await res.text();
     const text = html
@@ -51,7 +151,7 @@ async function fetchPageText(url, maxChars = 12000) {
       .replace(/\s+/g, " ")
       .trim();
     const colors = [...new Set((html.match(/#[0-9a-fA-F]{6}\b/g) || []))].slice(0, 12);
-    return { text: text.slice(0, maxChars), colors, finalUrl: res.url };
+    return { text: text.slice(0, maxChars), colors, finalUrl: page.finalUrl };
   } finally {
     clearTimeout(timer);
   }
@@ -152,4 +252,4 @@ function mountBrandAudit(app) {
   });
 }
 
-module.exports = { mountBrandAudit };
+module.exports = { mountBrandAudit, assertPublicAuditUrl, isPublicIp };

@@ -1,0 +1,39 @@
+/**
+ * @jest-environment node
+ */
+const { assertPublicAuditUrl, isPublicIp } = require("../server/brandAudit");
+
+describe("brand audit public URL guard", () => {
+  test("classifies private, loopback, and non-routable addresses as blocked", () => {
+    for (const ip of [
+      "127.0.0.1",
+      "10.1.2.3",
+      "172.16.0.1",
+      "192.168.1.10",
+      "169.254.1.1",
+      "100.64.0.1",
+      "198.51.100.20",
+      "203.0.113.5",
+      "::1",
+      "fc00::1",
+      "fe80::1",
+      "::ffff:192.168.0.1",
+    ]) {
+      expect(isPublicIp(ip)).toBe(false);
+    }
+    expect(isPublicIp("8.8.8.8")).toBe(true);
+    expect(isPublicIp("2001:4860:4860::8888")).toBe(true);
+  });
+
+  test("rejects loopback and credential-bearing audit URLs", async () => {
+    for (const url of [
+      "http://127.0.0.1/",
+      "https://localhost/",
+      "ftp://example.com/",
+      "https://user:pass@example.com/",
+    ]) {
+      await expect(assertPublicAuditUrl(url)).rejects.toThrow(/public http\(s\) websites/);
+    }
+    await expect(assertPublicAuditUrl("http://8.8.8.8/")).resolves.toBeTruthy();
+  });
+});
