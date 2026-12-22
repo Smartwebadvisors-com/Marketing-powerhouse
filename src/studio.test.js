@@ -154,6 +154,14 @@ describe("studio login and saved records", () => {
     const again = await request(port, "GET", "/api/studio", null, headers);
     expect(JSON.parse(again.body).library[0].text).toBe("Launch day");
 
+    const removed = await request(port, "DELETE", "/api/studio/calendar/camp_camp1_0", null, headers);
+    expect(removed.status).toBe(200);
+    expect(JSON.parse(removed.body).calendar).toHaveLength(0);
+    const staleAfterDelete = await request(port, "PUT", "/api/studio", { calendar: [] }, headers);
+    expect(staleAfterDelete.status).toBe(200);
+    expect(JSON.parse(staleAfterDelete.body).calendar).toHaveLength(0);
+    expect(JSON.parse(staleAfterDelete.body).deletedCampaignCalendarEntryIds).toContain("camp_camp1_0");
+
     const loggedOut = await request(port, "POST", "/api/logout", null, headers);
     expect(loggedOut.headers["set-cookie"][0]).toMatch(/Max-Age=0/);
     const after = await request(port, "GET", "/api/studio", null, { Cookie: cookiePair(loggedOut) });

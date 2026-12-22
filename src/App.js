@@ -1566,7 +1566,13 @@ function CalendarView({ calendar, setCalendar }) {
     setTime("");
   };
 
-  const remove = (id) => setCalendar(calendar.filter((c) => c.id !== id));
+  const remove = (id) => {
+    const entry = calendar.find((c) => c.id === id);
+    setCalendar(calendar.filter((c) => c.id !== id));
+    if (entry && entry._campaignId && typeof fetch === "function") {
+      fetch(`/api/studio/calendar/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+    }
+  };
 
   const visible = monthFilter ? calendar.filter((c) => (c.date || "").startsWith(monthFilter)) : calendar;
 

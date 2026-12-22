@@ -29,6 +29,7 @@ function emptyStudio() {
     library: [],
     approvals: [],
     calendar: [],
+    deletedCampaignCalendarEntryIds: [],
     tracking: [],
     templates: [],
     voice: { samples: "", profile: "" },
@@ -65,6 +66,7 @@ function sanitizeStudio(input) {
     library: asArray(src.library),
     approvals: asArray(src.approvals),
     calendar: asArray(src.calendar),
+    deletedCampaignCalendarEntryIds: asArray(src.deletedCampaignCalendarEntryIds).map(String),
     tracking: asArray(src.tracking),
     templates: asArray(src.templates),
     voice: {
@@ -266,13 +268,29 @@ function mountStudio(app) {
     res.json(readStudio());
   });
 
+  app.delete("/api/studio/calendar/:id", (req, res) => {
+    const studio = readStudio();
+    const id = String(req.params.id || "");
+    const entry = (studio.calendar || []).find((item) => item && String(item.id) === id);
+    studio.calendar = (studio.calendar || []).filter((item) => !(item && String(item.id) === id));
+    if (entry && entry._campaignId) {
+      const deleted = new Set(asArray(studio.deletedCampaignCalendarEntryIds).map(String));
+      deleted.add(id);
+      studio.deletedCampaignCalendarEntryIds = [...deleted].slice(-1000);
+    }
+    res.json(writeStudio(studio));
+  });
+
   app.put("/api/studio", express.json({ limit: "8mb" }), (req, res) => {
     const incoming = req.body && typeof req.body === "object" ? { ...req.body } : {};
-    const generatedEntries = (readStudio().calendar || []).filter((entry) => entry && entry._campaignId);
+    const current = readStudio();
+    const deletedIds = new Set(asArray(current.deletedCampaignCalendarEntryIds).map(String));
+    const generatedEntries = (current.calendar || []).filter((entry) => entry && entry._campaignId && !deletedIds.has(String(entry.id)));
     if (generatedEntries.length) {
       const incomingEntries = Array.isArray(incoming.calendar) ? incoming.calendar : [];
       incoming.calendar = [...incomingEntries.filter((entry) => !(entry && entry._campaignId)), ...generatedEntries];
     }
+    incoming.deletedCampaignCalendarEntryIds = [...deletedIds];
     res.json(writeStudio(incoming));
   });
 }
