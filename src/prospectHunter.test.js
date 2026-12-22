@@ -113,6 +113,7 @@ describe("prospect hunter analysis", () => {
   test("filters directories and duplicate hosts from discovery results", () => {
     const rows = dedupeSearchResults([
       { title: "Yelp listing", url: "https://www.yelp.com/biz/example" },
+      { title: "Find roofers directory", url: "https://roofing-directory.example/list", snippet: "View current contact information in our directory" },
       { title: "ABC Roofing", url: "https://www.abcroofing.com/services" },
       { title: "ABC Roofing careers", url: "https://abcroofing.com/careers" },
     ], 8);

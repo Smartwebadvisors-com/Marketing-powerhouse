@@ -265,6 +265,24 @@ function analyzeHomepage({ html, finalUrl, status }) {
   else positive("Organization or local-business schema detected");
   if (!socialHosts.length) add(8, "medium", "social", "No obvious linked Facebook, Instagram, LinkedIn, YouTube, or TikTok presence detected", "Social media setup/management");
   else positive(`Social profile links detected: ${socialHosts.join(", ")}`);
+  const hasContentHub = /href=["'][^"']*(blog|news|resources|learning-center|articles|guides)/i.test(html);
+  if (!hasContentHub) add(4, "low", "content", "No obvious blog, learning center, resources, or guide content link detected", "Content marketing strategy");
+  else positive("Content/resources link detected");
+  const hasTrustProof = /\breviews?\b|\btestimonials?\b|customer feedback/i.test(text);
+  if (!hasTrustProof) add(4, "low", "conversion", "No obvious reviews or testimonials surfaced on the homepage", "Reputation and trust content");
+  else positive("Reviews/testimonials evidence detected");
+  const ogTags = html.match(/<meta\b[^>]*(?:property|name)=["']og:(title|image|description)["'][^>]*>/gi) || [];
+  if (!ogTags.length) add(3, "low", "social", "No Open Graph social-share metadata detected", "Social sharing optimization");
+  else positive("Open Graph social-share metadata detected");
+  const imgTags = html.match(/<img\b[^>]*>/gi) || [];
+  if (imgTags.length >= 5) {
+    const missingAlt = imgTags.filter((tag) => {
+      const attrs = parseAttrs(tag);
+      return attrs.alt === undefined;
+    }).length;
+    if (missingAlt / imgTags.length >= 0.6) add(5, "medium", "seo", `${missingAlt} of ${imgTags.length} image tags are missing alt attributes`, "Website accessibility/SEO cleanup");
+    else positive(`Image alt attributes present on most images (${imgTags.length - missingAlt}/${imgTags.length})`);
+  }
   if (!hasContactCta) add(12, "high", "conversion", "No obvious phone, email, quote, booking, or contact call-to-action detected", "Conversion-focused website improvement");
   else positive("At least one contact or conversion path detected");
   if (copyrightYear && copyrightYear <= currentYear - 2) add(6, "medium", "website", `Visible copyright appears outdated (${copyrightYear})`, "Website maintenance/modernization");
@@ -350,6 +368,26 @@ async function evaluateWebsite(url) {
   }
 }
 
+function compactBrandText(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+function brandFromEvaluationTitle(title, host) {
+  const hostLabel = compactBrandText(String(host || "").split(".")[0]);
+  if (!hostLabel || hostLabel.length < 5) return "";
+  const parts = cleanText(title, 180).split(/\s+[|—–-]\s+/).map((part) => part.trim()).filter((part) => part.length >= 3 && part.length <= 80);
+  for (const part of parts) {
+    const compact = compactBrandText(part);
+    if (!compact || compact.length < 5) continue;
+    if (compact.includes(hostLabel) || (hostLabel.includes(compact) && compact.length >= 7)) return part;
+  }
+  return "";
+}
+
+function decodeBasicEntities(value) {
+  return String(value || "").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"');
+}
+
 function prospectFromResult(result, geography, industry) {
   const host = hostnameOf(result.url);
   const origin = originOf(result.url);
@@ -365,12 +403,17 @@ function prospectFromResult(result, geography, industry) {
   };
 }
 
+function directoryLikeResult(result) {
+  const text = `${result && result.title || ""} ${result && result.snippet || ""}`.toLowerCase();
+  return /\bdirectory\b|\bfind (a |an )?(roofer|roofers|contractor|contractors|business|businesses)\b|\bcompare (roofers|contractors|businesses)\b|\btop \d+\b|\bbest \d+\b|view current contact information/.test(text);
+}
+
 function dedupeSearchResults(results, limit) {
   const out = [];
   const seen = new Set();
   for (const result of results) {
     const host = hostnameOf(result.url);
-    if (blockedProspectHost(host) || seen.has(host)) continue;
+    if (blockedProspectHost(host) || directoryLikeResult(result) || seen.has(host)) continue;
     seen.add(host);
     out.push(result);
     if (out.length >= limit) break;
@@ -422,10 +465,9 @@ async function huntProspects(input) {
   const maxResults = Math.min(Math.max(Number(input.maxResults) || 6, 2), MAX_PROSPECTS_PER_HUNT);
   if (geography.length < 2) throw Object.assign(new Error("A target geography is required"), { status: 400 });
   const queries = buildProspectQueries({ geography, industry, serviceFocus });
-  const searches = [];
-  for (const query of queries.slice(0, 2)) {
-    searches.push(await executeFleetSearch(query, { limit: Math.min(10, maxResults + 4), engine: "jina" }).catch((err) => ({ query, error: err.message, results: [] })));
-  }
+  const searches = await Promise.all(queries.slice(0, 2).map((query) =>
+    executeFleetSearch(query, { limit: Math.min(10, maxResults + 4), engine: "jina" }).catch((err) => ({ query, error: err.message, results: [] }))
+  ));
   const allResults = searches.flatMap((search) => Array.isArray(search.results) ? search.results : []);
   const candidates = dedupeSearchResults(allResults, maxResults);
   const evaluated = await Promise.all(candidates.map(async (result) => {
@@ -440,6 +482,8 @@ async function huntProspects(input) {
       evaluation = unreachableEvaluation(err);
     }
     const geographyRelevance = assessGeographyRelevance({ geography, result, evaluation, html });
+    const refinedName = brandFromEvaluationTitle(evaluation.title, base.host);
+    if (refinedName) base.businessName = decodeBasicEntities(refinedName);
     return {
       ...base,
       id: id("prospect"),
@@ -573,6 +617,7 @@ module.exports = {
   dedupeSearchResults,
   geographyTerms,
   assessGeographyRelevance,
+  directoryLikeResult,
   blockedProspectHost,
   readProspects,
 };
