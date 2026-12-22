@@ -55,7 +55,7 @@ function storeFile() {
 }
 
 function emptyStore() {
-  return { version: 1, jobs: [] };
+  return { version: 1, jobs: [], templates: [] };
 }
 
 function readStore() {
@@ -64,6 +64,7 @@ function readStore() {
     return {
       version: 1,
       jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [],
+      templates: Array.isArray(parsed.templates) ? parsed.templates : [],
     };
   } catch {
     return emptyStore();
@@ -73,7 +74,10 @@ function readStore() {
 function writeStore(store) {
   fs.mkdirSync(creativeRoot(), { recursive: true });
   const tmp = `${storeFile()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ version: 1, jobs: store.jobs || [] }, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify({ version: 1, jobs: store.jobs || [], templates: store.templates || [] }, null, 2));
+  try {
+    if (fs.existsSync(storeFile())) fs.copyFileSync(storeFile(), `${storeFile()}.bak`);
+  } catch { /* best-effort rotating backup */ }
   fs.renameSync(tmp, storeFile());
 }
 
@@ -319,6 +323,20 @@ function runJobAssets(job, use) {
 function runTextMeasure(job, specRel) {
   const scope = jobScope(job);
   return runPython(path.join(__dirname, "creative_text_measure.py"), [workspacesRoot(), scope.client, scope.job, specRel], 15000);
+}
+
+function runSocialExport(job, source, outputRel, width, height, mode) {
+  const scope = jobScope(job);
+  return runPython(path.join(__dirname, "creative_social_export.py"), [
+    workspacesRoot(), scope.client, scope.job, source.relPath, outputRel, String(width), String(height), mode,
+  ], 30000);
+}
+
+function runPrepareVision(job, source, outputRel) {
+  const scope = jobScope(job);
+  return runPython(path.join(__dirname, "creative_prepare_vision.py"), [
+    workspacesRoot(), scope.client, scope.job, source.relPath, outputRel,
+  ], 20000);
 }
 
 function requireImageFile(job, fileId, label) {
@@ -788,8 +806,234 @@ function validateClientAndCampaign(clientId, campaignId) {
   return { client, campaign: null };
 }
 
+function meshVisionConfig() {
+  return {
+    key: (process.env.FLEET_MESH_KEY || "").trim(),
+    url: (process.env.FLEET_MESH_URL || "http://127.0.0.1:11441").trim().replace(/\/+$/, ""),
+    model: (process.env.FLEET_VISION_MODEL || "gemma3:27b").trim(),
+  };
+}
+
+function extractJsonObject(text) {
+  const raw = String(text || "").trim();
+  try { return JSON.parse(raw); } catch { /* continue */ }
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(raw.slice(start, end + 1)); } catch { /* invalid */ }
+  }
+  return null;
+}
+
+function meshContentText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((part) => part && typeof part === "object" ? String(part.text || "") : String(part || "")).join("\n");
+  }
+  return "";
+}
+
+async function fetchJsonWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    const text = await res.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+    return { res, data, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function visionReviewPrompt(job, file) {
+  const client = findClient(job.clientId) || {};
+  const exactCopy = String(job.brief.exactCopy || "").trim();
+  return [
+    "You are independently grading one commercial marketing image. Assess only what is visibly present.",
+    `Client/context: ${client.businessName || "unknown"}${client.industry ? ` (${client.industry})` : ""}.`,
+    exactCopy ? `Required exact copy: ${exactCopy}. Check spelling, omission, truncation, and legibility.` : "No exact copy was specified; do not require text.",
+    `File label: ${file.label || file.filename}. Dimensions: ${file.width || "?"}x${file.height || "?"}.`,
+    "Score 0-10 each: exact_copy_accuracy, typography_legibility, logo_or_brand_fidelity, composition_and_focal_hierarchy, artifact_or_anatomy_quality, commercial_client_readiness.",
+    "Flag hard blockers for wrong/misspelled required text, distorted logos, unreadable mobile typography, broken anatomy, severe artifacts, or wrong dimensions.",
+    "Return strict JSON only with this shape: {\"scores\":{\"exact_copy_accuracy\":0,\"typography_legibility\":0,\"logo_or_brand_fidelity\":0,\"composition_and_focal_hierarchy\":0,\"artifact_or_anatomy_quality\":0,\"commercial_client_readiness\":0},\"average\":0,\"verdict\":\"pass\",\"hard_blockers\":[],\"issues\":[],\"strengths\":[]}. Verdict must be pass, review, or fail.",
+  ].join("\n");
+}
+
+function backupsRoot() {
+  return process.env.CREATIVE_BACKUP_ROOT || path.join(creativeRoot(), "backups");
+}
+
+function currentGitSha() {
+  try {
+    const head = fs.readFileSync(path.join(__dirname, "..", ".git", "HEAD"), "utf8").trim();
+    if (head.startsWith("ref:")) {
+      const ref = head.slice(4).trim();
+      return fs.readFileSync(path.join(__dirname, "..", ".git", ref), "utf8").trim().slice(0, 12);
+    }
+    return head.slice(0, 12);
+  } catch {
+    return "unknown";
+  }
+}
+
+function hardlinkTree(source, destination) {
+  const stat = fs.lstatSync(source);
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    fs.mkdirSync(destination, { recursive: true });
+    for (const entry of fs.readdirSync(source)) {
+      hardlinkTree(path.join(source, entry), path.join(destination, entry));
+    }
+    return;
+  }
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  try {
+    fs.linkSync(source, destination);
+  } catch {
+    fs.copyFileSync(source, destination);
+  }
+}
+
+function treeStats(root) {
+  let files = 0;
+  let bytes = 0;
+  if (!fs.existsSync(root)) return { files, bytes };
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        files += 1;
+        bytes += entry.size;
+      }
+    }
+  };
+  walk(root);
+  return { files, bytes };
+}
+
+function listBackups() {
+  const root = backupsRoot();
+  try {
+    return fs.readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        const dir = path.join(root, entry.name);
+        let manifest = null;
+        try { manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")); } catch { /* partial */ }
+        return { id: entry.name, path: dir, manifest, createdAt: manifest && manifest.createdAt ? manifest.createdAt : entry.name };
+      })
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  } catch {
+    return [];
+  }
+}
+
+function pruneBackups(keep = 12) {
+  for (const backup of listBackups().slice(keep)) {
+    fs.rmSync(backup.path, { recursive: true, force: true });
+  }
+}
+
+function createBackup(trigger = "manual") {
+  const stamp = now().replace(/[:.]/g, "-");
+  const root = path.join(backupsRoot(), stamp);
+  fs.mkdirSync(root, { recursive: true });
+  const files = [];
+  const copyFile = (source, name) => {
+    if (!fs.existsSync(source)) return;
+    const dest = path.join(root, name);
+    fs.copyFileSync(source, dest);
+    files.push({ name, sha256: sha256File(dest), bytes: fs.statSync(dest).size });
+  };
+  copyFile(process.env.STUDIO_DATA_PATH || path.join(__dirname, "..", "data", "studio.json"), "studio.json");
+  copyFile(path.join(dataDir(), "campaigns.json"), "campaigns.json");
+  copyFile(storeFile(), "creative-store.json");
+  if (fs.existsSync(workspacesRoot())) hardlinkTree(workspacesRoot(), path.join(root, "workspaces"));
+  const stats = treeStats(root);
+  const jobs = readStore().jobs || [];
+  const manifest = {
+    id: stamp,
+    trigger,
+    createdAt: now(),
+    gitSha: currentGitSha(),
+    jobCount: jobs.length,
+    approvedJobCount: jobs.filter((job) => job && job.approvedMasterFileId).length,
+    files,
+    stats,
+    restoreNotes: "Stop Marketing Powerhouse, restore the JSON files to the configured data directory and workspaces to CREATIVE_STUDIO_ROOT/workspaces, then restart. Verify before overwriting current data.",
+  };
+  fs.writeFileSync(path.join(root, "manifest.json"), JSON.stringify(manifest, null, 2));
+  pruneBackups(12);
+  return manifest;
+}
+
+function backupStatus() {
+  const backups = listBackups();
+  const latest = backups[0] || null;
+  return {
+    root: backupsRoot(),
+    count: backups.length,
+    latest: latest ? latest.manifest || { id: latest.id, createdAt: latest.createdAt } : null,
+    retention: 12,
+  };
+}
+
+async function videoLaneStatus() {
+  const base = (process.env.LTX_LANE_URL || "http://127.0.0.1:18204").replace(/\/+$/, "");
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`${base}/system_stats`, { signal: controller.signal }).finally(() => clearTimeout(timer));
+    return { online: res.ok, lane: "ltx-pro6000", url: base, checkedAt: now() };
+  } catch {
+    return { online: false, lane: "ltx-pro6000", url: base, checkedAt: now() };
+  }
+}
+
+function startBackupScheduler() {
+  if (process.env.CREATIVE_AUTO_BACKUP === "0") return;
+  const run = () => {
+    try {
+      const latest = backupStatus().latest;
+      const ageMs = latest && latest.createdAt ? Date.now() - Date.parse(latest.createdAt) : Infinity;
+      if (ageMs > 12 * 60 * 60 * 1000) createBackup("automatic-12h");
+    } catch (err) {
+      console.error("[creativeStudio] automatic backup failed", err && err.message);
+    }
+  };
+  const first = setTimeout(run, 15000);
+  if (first.unref) first.unref();
+  const interval = setInterval(run, 60 * 60 * 1000);
+  if (interval.unref) interval.unref();
+}
+
+function normalizeCreativeTemplate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const name = String(body.name || "").trim();
+  if (!name) throw new Error("Template name is required");
+  return {
+    id: id("ctpl"),
+    clientId: body.clientId ? String(body.clientId) : null,
+    name: name.slice(0, 120),
+    exactCopy: String(body.exactCopy || "").slice(0, 2000),
+    subline: String(body.subline || "").slice(0, 2000),
+    visualPrompt: String(body.visualPrompt || "").slice(0, 4000),
+    objective: String(body.objective || "").slice(0, 1000),
+    style: String(body.style || "").slice(0, 1000),
+    width: intInRange(body.width, 64, 4096, 1200),
+    height: intInRange(body.height, 64, 4096, 628),
+    headlineSize: body.headlineSize === undefined || body.headlineSize === null || body.headlineSize === "" ? null : intInRange(body.headlineSize, 12, 1000, 0),
+    createdAt: now(),
+  };
+}
+
 function mountCreativeStudio(app) {
   const json = express.json({ limit: "24mb" });
+  startBackupScheduler();
 
   app.get("/api/creative/status", (req, res) => {
     const fixtures = JSON.parse(fs.readFileSync(path.join(EVAL_DIR, "fixtures.json"), "utf8"));
@@ -811,7 +1055,7 @@ function mountCreativeStudio(app) {
         printPreflight: true,
         rightsAudit: true,
         fleetGeneration: process.env.CREATIVE_GENERATION_ENABLED !== "0",
-        videoGeneration: false,
+        videoGeneration: true,
         paidProviders: false,
       },
       benchmark: {
@@ -823,6 +1067,87 @@ function mountCreativeStudio(app) {
       },
       python: pythonExecutable(),
     });
+  });
+
+  app.get("/api/creative/backups", (req, res) => {
+    res.json(backupStatus());
+  });
+
+  app.post("/api/creative/backups", json, (req, res) => {
+    try {
+      res.status(201).json({ backup: createBackup("manual-api") });
+    } catch (err) {
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
+    }
+  });
+
+  app.get("/api/creative/system-status", async (req, res) => {
+    const store = readStore();
+    let image = null;
+    try { image = await getImageFleetStatus(); } catch (err) { image = { status: "offline", details: errorMessage(err) }; }
+    const video = await videoLaneStatus();
+    const jobs = store.jobs || [];
+    res.json({
+      server: {
+        uptimeSeconds: Math.round(process.uptime()),
+        node: process.version,
+        memoryRssBytes: process.memoryUsage().rss,
+        gitSha: currentGitSha(),
+      },
+      stores: {
+        jobs: jobs.length,
+        approvedMasters: jobs.filter((job) => job && job.approvedMasterFileId).length,
+        templates: (store.templates || []).length,
+        creativeStoreBytes: fs.existsSync(storeFile()) ? fs.statSync(storeFile()).size : 0,
+      },
+      backups: backupStatus(),
+      lanes: {
+        image: image,
+        video,
+        vision: { configured: Boolean((process.env.FLEET_MESH_KEY || "").trim()), model: (process.env.FLEET_VISION_MODEL || "gemma3:27b").trim() },
+      },
+      rollback: {
+        currentGitSha: currentGitSha(),
+        restorableBackupCount: backupStatus().count,
+        note: "Use the latest backup manifest as the restore checklist; verify before overwriting current data.",
+      },
+      checkedAt: now(),
+    });
+  });
+
+  app.get("/api/creative/templates", (req, res) => {
+    const clientId = String(req.query.clientId || "");
+    const templates = (readStore().templates || []).filter((tpl) => !tpl.clientId || !clientId || tpl.clientId === clientId);
+    res.json({ templates });
+  });
+
+  app.post("/api/creative/templates", json, async (req, res) => {
+    try {
+      const template = normalizeCreativeTemplate(req.body || {});
+      if (template.clientId) validateClientAndCampaign(template.clientId, null);
+      await updateStore((store) => {
+        store.templates = [template, ...(store.templates || [])].slice(0, 100);
+      });
+      res.status(201).json({ template });
+    } catch (err) {
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
+    }
+  });
+
+  app.delete("/api/creative/templates/:templateId", async (req, res) => {
+    try {
+      const templateId = String(req.params.templateId || "");
+      let removed = false;
+      await updateStore((store) => {
+        const before = (store.templates || []).length;
+        store.templates = (store.templates || []).filter((tpl) => tpl && tpl.id !== templateId);
+        removed = store.templates.length !== before;
+      });
+      if (!removed) throw Object.assign(new Error("Creative template not found"), { status: 404 });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
+    }
   });
 
   app.get("/api/creative/jobs", (req, res) => {
@@ -1056,6 +1381,51 @@ function mountCreativeStudio(app) {
     }
   });
 
+  app.post("/api/creative/jobs/:jobId/social-export", json, async (req, res) => {
+    try {
+      const result = await updateStore(async (store) => {
+        const job = findJob(store, String(req.params.jobId || ""));
+        if (!job) throw Object.assign(new Error("Creative job not found"), { status: 404 });
+        const body = req.body || {};
+        const source = requireImageFile(job, body.fileId, "artwork");
+        const width = explicitIntInRange(body.width, 64, 4096, 1080, "Social export width");
+        const height = explicitIntInRange(body.height, 64, 4096, 1080, "Social export height");
+        if (width * height > 16 * 1024 * 1024) throw new Error("Social export cannot exceed 16 megapixels");
+        const mode = String(body.mode || "crop") === "pad" ? "pad" : "crop";
+        ensureJobWorkspace(job);
+        const outputId = id("file");
+        const outputRel = `revisions/social-${outputId}.png`;
+        const report = await runSocialExport(job, source, outputRel, width, height, mode);
+        const file = registerFile(job, {
+          id: outputId,
+          kind: "social-export",
+          label: String(body.label || `${width}×${height} social export`),
+          filename: `${outputId}.png`,
+          relPath: outputRel,
+          mimeType: "image/png",
+          width: report.width,
+          height: report.height,
+          operation: "social-export",
+          parentFileId: source.id,
+          source: "deterministic-social-export",
+          tool: "marketing-powerhouse/creative_social_export.py",
+          rights: {
+            status: source.rights.status,
+            approvedUses: source.rights.approvedUses,
+            expires: source.rights.expires,
+            evidenceFileId: source.rights.evidenceFileId,
+          },
+        });
+        job.revisions.unshift({ id: id("rev"), operation: "social-export", sourceFileId: source.id, outputFileId: file.id, report, createdAt: now() });
+        job.updatedAt = now();
+        return { file, report };
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
+    }
+  });
+
   app.post("/api/creative/jobs/:jobId/rights-audit", json, async (req, res) => {
     try {
       const result = await updateStore(async (store) => {
@@ -1103,6 +1473,75 @@ function mountCreativeStudio(app) {
         return { file };
       });
       res.json(result);
+    } catch (err) {
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
+    }
+  });
+
+  app.post("/api/creative/jobs/:jobId/vision-review", json, async (req, res) => {
+    try {
+      const initialStore = readStore();
+      const initialJob = findJob(initialStore, String(req.params.jobId || ""));
+      if (!initialJob) throw Object.assign(new Error("Creative job not found"), { status: 404 });
+      const file = findFile(initialJob, String((req.body || {}).fileId || ""));
+      if (!file) throw Object.assign(new Error("Vision review file not found"), { status: 404 });
+      if (!String(file.mimeType || "").startsWith("image/")) throw new Error("Vision review requires an image file");
+      const mesh = meshVisionConfig();
+      if (!mesh.key) throw Object.assign(new Error("Fleet vision is unavailable because FLEET_MESH_KEY is not configured"), { status: 503 });
+      ensureJobWorkspace(initialJob);
+      const previewRel = `specs/vision-${file.id}.jpg`;
+      await runPrepareVision(initialJob, file, previewRel);
+      const preview = fs.readFileSync(fullJobPath(initialJob, previewRel));
+      if (preview.length > 2 * 1024 * 1024) throw new Error("Prepared vision preview is too large");
+      const payload = {
+        model: mesh.model,
+        messages: [{ role: "user", content: [
+          { type: "text", text: visionReviewPrompt(initialJob, file) },
+          { type: "image_url", image_url: { url: `data:image/jpeg;base64,${preview.toString("base64")}` } },
+        ] }],
+        temperature: 0.1,
+        max_tokens: 1200,
+        stream: false,
+      };
+      const { res: meshRes, data, text } = await fetchJsonWithTimeout(`${mesh.url}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${mesh.key}` },
+        body: JSON.stringify(payload),
+      }, 180000);
+      if (!meshRes.ok) throw Object.assign(new Error(`Fleet vision mesh HTTP ${meshRes.status}`), { status: 502 });
+      const choice = data && data.choices && data.choices[0];
+      const content = meshContentText(choice && choice.message && choice.message.content);
+      const parsed = extractJsonObject(content);
+      if (!parsed) throw Object.assign(new Error(`Fleet vision returned non-JSON review: ${String(content || text).slice(0, 180)}`), { status: 502 });
+      const scores = parsed.scores && typeof parsed.scores === "object" ? parsed.scores : {};
+      const numericScores = Object.values(scores).map(Number).filter((n) => Number.isFinite(n));
+      const average = Number.isFinite(Number(parsed.average)) ? Number(parsed.average) : (numericScores.length ? numericScores.reduce((a, b) => a + b, 0) / numericScores.length : 0);
+      const verdict = ["pass", "review", "fail"].includes(String(parsed.verdict || "").toLowerCase()) ? String(parsed.verdict).toLowerCase() : "review";
+      const audit = {
+        id: id("audit"),
+        type: "vision-qa",
+        fileId: file.id,
+        fileSha256: file.sha256,
+        lane: data.x_mesh_lane || "fleet-mesh",
+        model: data.model || mesh.model,
+        scores,
+        average: Math.round(average * 10) / 10,
+        verdict,
+        hardBlockers: Array.isArray(parsed.hard_blockers) ? parsed.hard_blockers.map(String).filter(Boolean).slice(0, 20) : [],
+        issues: Array.isArray(parsed.issues) ? parsed.issues.map(String).filter(Boolean).slice(0, 30) : [],
+        strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map(String).filter(Boolean).slice(0, 30) : [],
+        createdAt: now(),
+      };
+      const result = await updateStore((store) => {
+        const job = findJob(store, String(req.params.jobId || ""));
+        if (!job) throw Object.assign(new Error("Creative job not found"), { status: 404 });
+        const current = findFile(job, file.id);
+        if (!current || current.sha256 !== file.sha256) throw Object.assign(new Error("File changed during vision review; rerun QA on the current file"), { status: 409 });
+        job.audits.unshift(audit);
+        job.updatedAt = now();
+        return { visionReview: audit };
+      });
+      res.status(201).json(result);
     } catch (err) {
       res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }

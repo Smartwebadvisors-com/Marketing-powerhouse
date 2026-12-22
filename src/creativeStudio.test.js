@@ -195,6 +195,95 @@ describe("Creative Studio integration", () => {
     expect(res.status).toBe(403);
   });
 
+  test("creates templates, backups, system status, social exports, and fleet vision QA evidence", async () => {
+    const port = server.address().port;
+    const headers = { Cookie: cookie };
+    const create = await request(port, "POST", "/api/creative/jobs", {
+      clientId: "client-a",
+      name: "Enhancement acceptance job",
+      exactCopy: "TEST HEADLINE",
+    }, headers);
+    expect(create.status).toBe(201);
+    const job = JSON.parse(create.body).job;
+
+    const templateSave = await request(port, "POST", "/api/creative/templates", {
+      clientId: "client-a",
+      name: "Local services social",
+      exactCopy: "TEST HEADLINE",
+      visualPrompt: "Professional service scene with clean empty space",
+      width: 1200,
+      height: 628,
+    }, headers);
+    expect(templateSave.status).toBe(201);
+    const template = JSON.parse(templateSave.body).template;
+    const templateList = await request(port, "GET", "/api/creative/templates?clientId=client-a", null, headers);
+    expect(templateList.status).toBe(200);
+    expect(JSON.parse(templateList.body).templates.some((tpl) => tpl.id === template.id)).toBe(true);
+
+    const asset = await request(port, "POST", `/api/creative/jobs/${job.id}/assets`, {
+      kind: "source",
+      filename: "source.png",
+      dataUrl: `data:image/png;base64,${PNG_BASE64}`,
+      rights: { status: "approved", approvedUses: ["marketing-campaign"] },
+    }, headers);
+    expect(asset.status).toBe(201);
+    const source = JSON.parse(asset.body).file;
+
+    const exported = await request(port, "POST", `/api/creative/jobs/${job.id}/social-export`, {
+      fileId: source.id,
+      width: 300,
+      height: 300,
+      mode: "pad",
+    }, headers);
+    expect(exported.status).toBe(201);
+    const social = JSON.parse(exported.body).file;
+    expect(social.kind).toBe("social-export");
+    expect([social.width, social.height]).toEqual([300, 300]);
+    expect(social.rights.status).toBe("approved");
+
+    const originalFetch = global.fetch;
+    process.env.FLEET_MESH_KEY = "vision-test-key";
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      text: async () => JSON.stringify({
+        model: "gemma3:27b",
+        choices: [{ message: { content: JSON.stringify({
+          scores: { exact_copy_accuracy: 9, typography_legibility: 8 },
+          average: 8.5,
+          verdict: "pass",
+          hard_blockers: [],
+          issues: [],
+          strengths: ["Readable exact copy"],
+        }) } }],
+      }),
+    }));
+    try {
+      const vision = await request(port, "POST", `/api/creative/jobs/${job.id}/vision-review`, { fileId: social.id }, headers);
+      expect(vision.status).toBe(201);
+      const review = JSON.parse(vision.body).visionReview;
+      expect(review.average).toBe(8.5);
+      expect(review.verdict).toBe("pass");
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const backup = await request(port, "POST", "/api/creative/backups", {}, headers);
+    expect(backup.status).toBe(201);
+    expect(JSON.parse(backup.body).backup.jobCount).toBeGreaterThanOrEqual(1);
+    const backupList = await request(port, "GET", "/api/creative/backups", null, headers);
+    expect(backupList.status).toBe(200);
+    expect(JSON.parse(backupList.body).count).toBeGreaterThanOrEqual(1);
+
+    const status = await request(port, "GET", "/api/creative/system-status", null, headers);
+    expect(status.status).toBe(200);
+    const system = JSON.parse(status.body);
+    expect(system.stores.templates).toBeGreaterThanOrEqual(1);
+    expect(system.backups.count).toBeGreaterThanOrEqual(1);
+
+    const removed = await request(port, "DELETE", `/api/creative/templates/${template.id}`, null, headers);
+    expect(removed.status).toBe(200);
+  });
+
   test("runs imported image through exact layout, PASS review, approval, campaign attachment, and rights audit", async () => {
     const port = server.address().port;
     const headers = { Cookie: cookie };
