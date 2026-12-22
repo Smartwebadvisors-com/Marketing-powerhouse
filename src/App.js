@@ -3402,6 +3402,7 @@ export default function App() {
   const [blogCalendar, setBlogCalendar] = useLocalState("mp.blogCalendar", []);
   const [images, setImages] = useLocalState("mp.images", []);
   const [imageStudioUrl, setImageStudioUrl] = useState("");
+  const [authRequired, setAuthRequired] = useState(true);
   const [integrations, setIntegrations] = useState(null);
   const [integrationsLoading, setIntegrationsLoading] = useState(false);
   const [imagePrefill, setImagePrefill] = useState(null);
@@ -3483,7 +3484,10 @@ export default function App() {
       try {
         const configRes = await fetch("/api/config");
         const config = configRes.ok ? await configRes.json() : null;
-        if (!cancelled) setImageStudioUrl(typeof config?.imageStudioUrl === "string" ? config.imageStudioUrl : "");
+        if (!cancelled) {
+          setImageStudioUrl(typeof config?.imageStudioUrl === "string" ? config.imageStudioUrl : "");
+          setAuthRequired(config?.authRequired !== false);
+        }
       } catch {
         if (!cancelled) setImageStudioUrl("");
       }
@@ -4143,7 +4147,7 @@ export default function App() {
 
       <main style={styles.main} className="mp-main">
         <div className="mp-top-actions" style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 12 }}>
-          <button style={styles.btnGhost} onClick={signOut}>Sign out</button>
+          {authRequired && <button style={styles.btnGhost} onClick={signOut}>Sign out</button>}
           {showKey ? (
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <input

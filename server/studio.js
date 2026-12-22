@@ -273,7 +273,7 @@ function mountStudio(app) {
   });
 
   app.get("/api/config", (req, res) => {
-    res.json({ imageStudioUrl: (process.env.IMAGE_STUDIO_URL || "").trim() });
+    res.json({ imageStudioUrl: (process.env.IMAGE_STUDIO_URL || "").trim(), authRequired: authRequired() });
   });
 
   app.get("/api/studio", (req, res) => {

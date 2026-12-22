@@ -63,6 +63,7 @@ describe("studio login and saved records", () => {
   const originalPassword = process.env.STUDIO_PASSWORD;
   const originalData = process.env.STUDIO_DATA_PATH;
   const originalImage = process.env.IMAGE_STUDIO_URL;
+  const originalAuth = process.env.STUDIO_AUTH_REQUIRED;
   let server;
   let dataFile;
 
@@ -71,6 +72,7 @@ describe("studio login and saved records", () => {
     process.env.STUDIO_DATA_PATH = dataFile;
     delete process.env.STUDIO_PASSWORD;
     delete process.env.IMAGE_STUDIO_URL;
+    delete process.env.STUDIO_AUTH_REQUIRED;
   });
 
   afterEach(async () => {
@@ -80,6 +82,8 @@ describe("studio login and saved records", () => {
     else process.env.STUDIO_DATA_PATH = originalData;
     if (originalImage === undefined) delete process.env.IMAGE_STUDIO_URL;
     else process.env.IMAGE_STUDIO_URL = originalImage;
+    if (originalAuth === undefined) delete process.env.STUDIO_AUTH_REQUIRED;
+    else process.env.STUDIO_AUTH_REQUIRED = originalAuth;
     if (server) {
       await new Promise((resolve) => server.close(resolve));
       server = null;
@@ -102,6 +106,13 @@ describe("studio login and saved records", () => {
     expect(studio.status).toBe(401);
     const uppercaseApi = await request(port, "GET", "/API/studio");
     expect(uppercaseApi.status).toBe(401);
+
+    process.env.STUDIO_AUTH_REQUIRED = "0";
+    const openStudio = await request(port, "GET", "/api/studio");
+    expect(openStudio.status).toBe(200);
+    const openConfig = await request(port, "GET", "/api/config");
+    expect(JSON.parse(openConfig.body).authRequired).toBe(false);
+    delete process.env.STUDIO_AUTH_REQUIRED;
   });
 
   test("accepts one password, saves the studio, and keeps the API key out of the file", async () => {
@@ -131,7 +142,7 @@ describe("studio login and saved records", () => {
     expect(home.body).toMatch(/id="root"/);
 
     const config = await request(port, "GET", "/api/config", null, headers);
-    expect(JSON.parse(config.body)).toEqual({ imageStudioUrl: "http://127.0.0.1:3999" });
+    expect(JSON.parse(config.body)).toEqual({ imageStudioUrl: "http://127.0.0.1:3999", authRequired: true });
 
     fs.writeFileSync(dataFile, JSON.stringify({
       calendar: [{ id: "camp_camp1_0", _campaignId: "camp1", text: "[Campaign] post", platform: "facebook", date: "2026-01-01", time: "09:00" }],
