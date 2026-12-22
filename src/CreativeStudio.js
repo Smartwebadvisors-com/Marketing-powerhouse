@@ -85,7 +85,7 @@ function CreativeStudio({ client }) {
   const [busy, setBusy] = useState("");
   const [createForm, setCreateForm] = useState({ name: "", campaignId: "", exactCopy: "", visualPrompt: "", objective: "", dimensions: "1200x628" });
   const [uploadKind, setUploadKind] = useState("source");
-  const [layoutForm, setLayoutForm] = useState({ sourceFileId: "", logoFileId: "", fontFileId: "", headline: "", subline: "", width: 1200, height: 628 });
+  const [layoutForm, setLayoutForm] = useState({ sourceFileId: "", logoFileId: "", fontFileId: "", headline: "", subline: "", headlineSize: "", width: 1200, height: 628 });
   const [generateForm, setGenerateForm] = useState({ prompt: "", width: 1200, height: 628, style: "" });
   const [reviewForm, setReviewForm] = useState({ fileId: "", notes: "", rightsApproved: false });
   const [printForm, setPrintForm] = useState({ fileId: "", trimWidthInches: 8, trimHeightInches: 10, ppi: 300, format: "TIFF" });
@@ -394,6 +394,9 @@ function CreativeStudio({ client }) {
             </Field>
             <Field label="Exact subline (optional)">
               <input style={s.input} value={layoutForm.subline} onChange={(e) => setLayoutForm({ ...layoutForm, subline: e.target.value })} />
+            </Field>
+            <Field label="Headline size px (optional)">
+              <input style={s.input} type="number" min="12" value={layoutForm.headlineSize} onChange={(e) => setLayoutForm({ ...layoutForm, headlineSize: e.target.value })} placeholder="Auto" />
             </Field>
             <button style={s.btn} disabled={busy || !layoutForm.sourceFileId || !layoutForm.headline.trim()} onClick={runLayout}>{busy === "layout" ? "Compositing…" : "Create exact layout"}</button>
           </>}

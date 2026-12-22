@@ -358,6 +358,7 @@ function ensureDefaultFont(job) {
 }
 
 function intInRange(value, min, max, fallback) {
+  if (value === undefined || value === null || value === "") return fallback;
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
