@@ -174,24 +174,44 @@ function matchableGeoTerms(terms) {
   });
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function termInNormalizedText(term, normalizedText) {
-  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = escapeRegExp(term);
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(normalizedText);
+}
+
+function ambiguousPostalStateMatch(abbreviation, localTerms, rawText) {
+  const state = escapeRegExp(abbreviation);
+  return localTerms.some((local) => {
+    const place = escapeRegExp(local);
+    const commaPostal = new RegExp(`\\b${place}\\s*,\\s*${state}\\b`, "i");
+    const zipPostal = new RegExp(`\\b${place}\\s+${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+    return commaPostal.test(rawText) || zipPostal.test(rawText);
+  });
 }
 
 function assessGeographyRelevance({ geography, result, evaluation, html }) {
   const terms = geographyTerms(geography);
   if (!terms.length) return { applicable: false, verified: true, matched: [], terms };
   const homepageText = html ? stripHtml(html).slice(0, 12000) : "";
-  const normalized = normalizeGeoText([
+  const evidenceText = [
     result && result.title,
     result && result.snippet,
     result && result.url,
     evaluation && evaluation.title,
     evaluation && evaluation.description,
     homepageText,
-  ].filter(Boolean).join(" "));
+  ].filter(Boolean).join(" ");
+  const normalized = normalizeGeoText(evidenceText);
   const matched = matchableGeoTerms(terms).filter((term) => termInNormalizedText(term, normalized));
+  const localTargets = terms.filter((term) => !isStateTerm(term));
+  for (const term of terms) {
+    if (!STATE_ABBR_TO_NAME[term] || !AMBIGUOUS_STATE_ABBREVIATIONS.has(term) || !terms.includes(STATE_ABBR_TO_NAME[term])) continue;
+    if (!matched.includes(term) && ambiguousPostalStateMatch(term, localTargets, evidenceText)) matched.push(term);
+  }
   const matchedState = matched.filter(isStateTerm);
   const matchedLocal = matched.filter((term) => !isStateTerm(term));
   const hasStateTarget = terms.some(isStateTerm);

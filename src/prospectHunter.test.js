@@ -126,6 +126,15 @@ describe("prospect hunter analysis", () => {
       html: "<html><body>quality care or service in Portland</body></html>",
     });
     expect(ordinaryOrDoesNotProveOregon.verified).toBe(false);
+
+    const postalAddress = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Portland Dental", snippet: "123 Main St, Portland, OR 97205", url: "https://example.com" },
+      evaluation: { title: "Portland Dental", description: "123 Main St, Portland, OR 97205" },
+      html: "<html><body>123 Main St, Portland, OR 97205</body></html>",
+    });
+    expect(postalAddress.verified).toBe(true);
+    expect(postalAddress.matchedState).toContain("or");
   });
 
   test("filters directories and duplicate hosts from discovery results", () => {
