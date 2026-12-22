@@ -183,6 +183,24 @@ describe("Creative Studio integration", () => {
     }, headers);
     expect(approve.status).toBe(200);
 
+    const failReview = await request(port, "POST", `/api/creative/jobs/${job.id}/review`, {
+      fileId: laidOut.id,
+      status: "FAIL",
+      blockingDefects: ["test blocking defect"],
+    }, headers);
+    expect(failReview.status).toBe(201);
+    const failedAttach = await request(port, "POST", `/api/creative/jobs/${job.id}/attach`, {
+      campaignId: "camp-a",
+      fileId: laidOut.id,
+    }, headers);
+    expect(failedAttach.status).toBe(409);
+    const repairedReview = await request(port, "POST", `/api/creative/jobs/${job.id}/review`, {
+      fileId: laidOut.id,
+      status: "PASS",
+      notes: "Operator re-reviewed and cleared the test defect.",
+    }, headers);
+    expect(repairedReview.status).toBe(201);
+
     const attach = await request(port, "POST", `/api/creative/jobs/${job.id}/attach`, {
       campaignId: "camp-a",
       fileId: laidOut.id,

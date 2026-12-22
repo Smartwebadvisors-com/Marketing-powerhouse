@@ -1103,6 +1103,10 @@ function mountCreativeStudio(app) {
         if (campaign.clientId !== job.clientId) throw Object.assign(new Error("Campaign does not belong to this creative job client"), { status: 403 });
         const file = findFile(job, String(body.fileId || job.approvedMasterFileId || ""));
         if (!file || job.approvedMasterFileId !== file.id) throw Object.assign(new Error("An approved master is required before campaign attachment"), { status: 409 });
+        const review = (job.reviews || []).find((item) => item.fileId === file.id && item.fileSha256 === file.sha256);
+        if (!review || review.status !== "PASS" || review.blockingDefects.length) {
+          throw Object.assign(new Error("A current PASS review with no blocking defects is required before campaign attachment"), { status: 409 });
+        }
         const summary = campaignAssetSummary(job, file);
         job.campaignId = campaignId;
         job.campaignAttachment = summary;
