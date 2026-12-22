@@ -252,4 +252,4 @@ function mountBrandAudit(app) {
   });
 }
 
-module.exports = { mountBrandAudit, assertPublicAuditUrl, isPublicIp };
+module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp };

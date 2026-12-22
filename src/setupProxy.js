@@ -4,6 +4,7 @@ const { mountImageFleet } = require("../server/imageFleet");
 const { mountFleetSearch } = require("../server/fleetSearch");
 const { mountGhl } = require("../server/ghl");
 const { mountIntegrations } = require("../server/integrations");
+const { mountProspectHunter } = require("../server/prospectHunter");
 
 module.exports = function setupProxy(app) {
   app.set("trust proxy", 1);
@@ -13,4 +14,5 @@ module.exports = function setupProxy(app) {
   mountFleetSearch(app);
   mountGhl(app);
   mountIntegrations(app);
+  mountProspectHunter(app);
 };

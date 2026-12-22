@@ -5,6 +5,7 @@ import { imageStudioLink, studioSnapshot, studioSyncPlan } from "./studioSync";
 import { GhlPublishPanel, ImageGenerationStudio, IntegrationsStatusBar } from "./FleetIntegrations";
 import { VideoStudio, CampaignBuilder as FleetCampaignBuilder, ClientUploads, FleetDashboard } from "./FleetAdditions";
 import CreativeStudio from "./CreativeStudio";
+import ProspectHunter from "./ProspectHunter";
 import {
   audienceReadPrompt,
   AUDIENCE_READ_SYSTEM,
@@ -52,6 +53,7 @@ const SECONDARY_SECTIONS = [
   { id: "bulk", label: "Bulk Generate", icon: "⎘", group: "Create" },
   { id: "repurpose", label: "Repurpose", icon: "♻", group: "Create" },
   { id: "powerhouse", label: "Powerhouse Workflows", icon: "✦", group: "Create" },
+  { id: "prospect-hunter", label: "Prospect Hunter", shortLabel: "Prospects", icon: "◎", group: "Campaigns" },
   { id: "campaign", label: "Campaign Plan", shortLabel: "Campaigns", icon: "◈", group: "Campaigns" },
   { id: "brand-analysis", label: "Brand Analysis", shortLabel: "Brand Analysis", icon: "◎", group: "Campaigns" },
   { id: "library", label: "Saved Library", icon: "❑", group: "Media" },
@@ -3809,6 +3811,7 @@ export default function App() {
         </div>
       );
       case "creative-studio": return <CreativeStudio client={activeClient} clients={clients} onNavigate={navigateTo} />;
+      case "prospect-hunter": return <ProspectHunter onNavigate={navigateTo} />;
       case "video-studio": return <VideoStudio client={activeClient} images={images} />;
       case "blog": return <BlogStudio apiKey={apiKey} activeClient={activeClient} clients={clients} blogs={blogs} setBlogs={setBlogs} library={library} setLibrary={wrappedSetLibrary} blogCalendar={blogCalendar} setBlogCalendar={setBlogCalendar} voice={voice} />;
       case "quality": return <QualityScore apiKey={apiKey} />;

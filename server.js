@@ -11,6 +11,7 @@ const { mountCampaigns } = require('./server/campaigns');
 const { mountUploads, mountUploadsDelete } = require('./server/uploads');
 const { mountBrandAudit } = require('./server/brandAudit');
 const { mountCreativeStudio } = require('./server/creativeStudio');
+const { mountProspectHunter } = require('./server/prospectHunter');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -27,6 +28,7 @@ mountUploads(app);
 mountUploadsDelete(app);
 mountBrandAudit(app);
 mountCreativeStudio(app);
+mountProspectHunter(app);
 
 app.use(express.static(path.join(__dirname, 'build')));
 

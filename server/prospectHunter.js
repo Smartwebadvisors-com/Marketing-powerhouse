@@ -1,0 +1,482 @@
+// Prospect Hunter: user-triggered, evidence-backed local business discovery and website evaluation.
+// Uses the existing self-hosted fleet search hub; no paid search or crawling APIs.
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const express = require("express");
+const { executeFleetSearch, getSearchStatus } = require("./fleetSearch");
+const { fetchPublicPage } = require("./brandAudit");
+
+const UA = "Mozilla/5.0 (compatible; MarketingPowerhouse-ProspectHunter/1.0)";
+const MAX_PROSPECTS_PER_HUNT = 8;
+const BLOCKED_HOST_PARTS = [
+  "google.", "bing.", "yahoo.", "facebook.", "instagram.", "linkedin.", "youtube.", "tiktok.", "pinterest.",
+  "yelp.", "yellowpages.", "bbb.", "angi.", "thumbtack.", "nextdoor.", "tripadvisor.", "mapquest.",
+  "chamberofcommerce.", "wikipedia.", "reddit.", "indeed.", "glassdoor.", "craigslist.", "amazon.",
+  "apple.", "bing.com", "duckduckgo.", "startpage.", "mojeek.", "qwant.", "x.com", "twitter.",
+];
+
+function dataDir() {
+  const studioData = process.env.STUDIO_DATA_PATH || path.join(__dirname, "..", "data", "studio.json");
+  return path.dirname(studioData);
+}
+
+function prospectsFile() {
+  return path.join(dataDir(), "prospects.json");
+}
+
+function emptyProspectStore() {
+  return { version: 1, hunts: [], prospects: [] };
+}
+
+function readProspects() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(prospectsFile(), "utf8"));
+    return {
+      version: 1,
+      hunts: Array.isArray(parsed.hunts) ? parsed.hunts : [],
+      prospects: Array.isArray(parsed.prospects) ? parsed.prospects : [],
+    };
+  } catch {
+    return emptyProspectStore();
+  }
+}
+
+function writeProspects(store) {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  const file = prospectsFile();
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({
+    version: 1,
+    hunts: (store.hunts || []).slice(0, 30),
+    prospects: (store.prospects || []).slice(0, 150),
+  }, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+function id(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
+}
+
+function now() {
+  return new Date().toISOString();
+}
+
+function cleanText(value, max = 500) {
+  return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function hostnameOf(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  } catch {
+    return "";
+  }
+}
+
+function originOf(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    return `${url.protocol}//${url.host}`;
+  } catch {
+    return "";
+  }
+}
+
+function blockedProspectHost(host) {
+  return !host || BLOCKED_HOST_PARTS.some((part) => host.includes(part));
+}
+
+function inferBusinessName(result, host) {
+  const title = cleanText(result.title, 160);
+  const withoutSeparators = title.split(/\s+[|—–-]\s+/)[0].trim();
+  if (withoutSeparators && withoutSeparators.length >= 3 && !/^(home|welcome|official site)$/i.test(withoutSeparators)) return withoutSeparators.slice(0, 100);
+  return host.split(".")[0].replace(/[-_]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()).slice(0, 100);
+}
+
+function buildProspectQueries({ geography, industry, serviceFocus }) {
+  const geo = cleanText(geography, 120);
+  const ind = cleanText(industry, 90);
+  const focus = cleanText(serviceFocus, 80);
+  const subject = ind || "small business";
+  const queries = [`${subject} in ${geo}`, `${subject} near ${geo}`];
+  if (focus && focus !== "all") queries.push(`${subject} ${geo} ${focus}`);
+  return [...new Set(queries)].slice(0, 3);
+}
+
+function extractTag(html, tag) {
+  const match = html.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"));
+  return match ? cleanText(match[1].replace(/<[^>]+>/g, " "), 500) : "";
+}
+
+function parseAttrs(tagText) {
+  const attrs = {};
+  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)'|[^\s>]+)/g;
+  let match;
+  while ((match = re.exec(tagText))) {
+    attrs[match[1].toLowerCase()] = match[3] !== undefined ? match[3] : (match[4] !== undefined ? match[4] : match[2]);
+  }
+  return attrs;
+}
+
+function metaContent(html, key, value) {
+  const tags = html.match(/<meta\b[^>]*>/gi) || [];
+  for (const tag of tags) {
+    const attrs = parseAttrs(tag);
+    if (String(attrs[key] || "").toLowerCase() === value.toLowerCase()) return cleanText(attrs.content || "", 500);
+  }
+  return "";
+}
+
+function stripHtml(html) {
+  return cleanText(html
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"'), 20000);
+}
+
+function analyzeHomepage({ html, finalUrl, status }) {
+  const lower = html.toLowerCase();
+  const title = extractTag(html, "title");
+  const description = metaContent(html, "name", "description") || metaContent(html, "property", "og:description");
+  const h1Count = (html.match(/<h1\b/gi) || []).length;
+  const viewport = metaContent(html, "name", "viewport") || (/<meta\b[^>]*name=["']viewport["'][^>]*>/i.test(html) ? "present" : "");
+  const text = stripHtml(html);
+  const socialHosts = ["facebook.com", "instagram.com", "linkedin.com", "youtube.com", "tiktok.com"].filter((host) => lower.includes(host));
+  const hasPhone = /href=["']tel:/i.test(html) || /\(\d{3}\)\s*\d{3}[-\s]\d{4}|\d{3}[-.]\d{3}[-.]\d{4}/.test(text);
+  const hasEmail = /href=["']mailto:/i.test(html);
+  const hasContactCta = hasPhone || hasEmail || /contact us|get a quote|request (a )?(quote|estimate)|book now|schedule/i.test(text);
+  const hasLocalSchema = /application\/ld\+json/i.test(html) && /localbusiness|organization|professional service/i.test(html);
+  const yearMatches = [...html.matchAll(/(?:©|&copy;|copyright)?\s*(20\d{2})/g)].map((m) => Number(m[1])).filter((y) => y >= 2000 && y <= new Date().getFullYear());
+  const copyrightYear = yearMatches.length ? Math.max(...yearMatches) : null;
+  const currentYear = new Date().getFullYear();
+  const secure = String(finalUrl || "").startsWith("https://");
+  const issues = [];
+  const recommendations = new Set();
+  const evidence = [];
+  let score = 18;
+
+  const add = (weight, severity, category, finding, recommendation) => {
+    score += weight;
+    issues.push({ severity, category, finding });
+    if (recommendation) recommendations.add(recommendation);
+  };
+  const positive = (item) => evidence.push(item);
+
+  if (!secure) add(18, "high", "website", "Site does not resolve cleanly to HTTPS", "Website modernization");
+  else positive("HTTPS is available");
+  if (!viewport) add(14, "high", "website", "No mobile viewport meta tag was detected", "Mobile website repair");
+  else positive("Mobile viewport tag is present");
+  if (!title) add(12, "high", "seo", "Missing page title", "SEO optimization");
+  else if (title.length < 18) add(7, "medium", "seo", `Page title is very short (${title.length} characters)`, "SEO optimization");
+  else if (title.length > 65) add(5, "medium", "seo", `Page title is likely too long (${title.length} characters)`, "SEO optimization");
+  else positive(`Title present: “${title.slice(0, 80)}”`);
+  if (!description) add(12, "high", "seo", "Missing meta description", "SEO optimization");
+  else positive("Meta description is present");
+  if (h1Count === 0) add(8, "medium", "seo", "No H1 heading detected", "SEO/content structure");
+  else if (h1Count > 1) add(4, "low", "seo", `${h1Count} H1 headings detected`, "SEO/content structure");
+  else positive("Exactly one H1 heading detected");
+  if (text.length < 600) add(10, "medium", "content", `Very thin readable homepage copy (${text.length} characters extracted)`, "Website content development");
+  else positive(`Readable homepage text extracted (${text.length} characters)`);
+  if (!hasLocalSchema) add(8, "medium", "seo", "No obvious LocalBusiness/Organization schema detected", "Local SEO/schema implementation");
+  else positive("Organization or local-business schema detected");
+  if (!socialHosts.length) add(8, "medium", "social", "No obvious linked Facebook, Instagram, LinkedIn, YouTube, or TikTok presence detected", "Social media setup/management");
+  else positive(`Social profile links detected: ${socialHosts.join(", ")}`);
+  if (!hasContactCta) add(12, "high", "conversion", "No obvious phone, email, quote, booking, or contact call-to-action detected", "Conversion-focused website improvement");
+  else positive("At least one contact or conversion path detected");
+  if (copyrightYear && copyrightYear <= currentYear - 2) add(6, "medium", "website", `Visible copyright appears outdated (${copyrightYear})`, "Website maintenance/modernization");
+
+  score = Math.max(0, Math.min(100, Math.round(score)));
+  return {
+    finalUrl,
+    httpStatus: status,
+    title,
+    description,
+    textLength: text.length,
+    socialHosts,
+    hasPhone,
+    hasEmail,
+    hasContactCta,
+    hasLocalSchema,
+    viewport: Boolean(viewport),
+    secure,
+    copyrightYear,
+    issues,
+    evidence,
+    recommendedServices: [...recommendations],
+    opportunityScore: score,
+    priority: score >= 75 ? "hot" : score >= 50 ? "warm" : "watch",
+  };
+}
+
+function unreachableEvaluation(error) {
+  return {
+    finalUrl: "",
+    httpStatus: null,
+    title: "",
+    description: "",
+    textLength: 0,
+    socialHosts: [],
+    hasPhone: false,
+    hasEmail: false,
+    hasContactCta: false,
+    hasLocalSchema: false,
+    viewport: false,
+    secure: false,
+    copyrightYear: null,
+    issues: [{ severity: "medium", category: "access", finding: `Website could not be evaluated: ${cleanText(error && error.message, 140) || "unreachable"}` }],
+    evidence: [],
+    recommendedServices: ["Website audit and repair"],
+    opportunityScore: 45,
+    priority: "watch",
+  };
+}
+
+async function readLimitedText(res, maxBytes = 800000) {
+  if (!res.body || typeof res.body.getReader !== "function") return String(await res.text()).slice(0, maxBytes);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const part = await reader.read();
+    if (part.done) break;
+    const value = part.value || new Uint8Array();
+    total += value.byteLength;
+    chunks.push(decoder.decode(value, { stream: true }));
+    if (total >= maxBytes) {
+      try { await reader.cancel(); } catch { /* best effort */ }
+      break;
+    }
+  }
+  chunks.push(decoder.decode());
+  return chunks.join("").slice(0, maxBytes);
+}
+
+async function evaluateWebsite(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14000);
+  try {
+    const page = await fetchPublicPage(url, { "User-Agent": UA, Accept: "text/html,*/*;q=0.8" }, controller.signal);
+    const res = page.res;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const html = await readLimitedText(res, 800000);
+    return analyzeHomepage({ html, finalUrl: page.finalUrl, status: res.status });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function prospectFromResult(result, geography, industry) {
+  const host = hostnameOf(result.url);
+  const origin = originOf(result.url);
+  return {
+    host,
+    website: origin || result.url,
+    businessName: inferBusinessName(result, host),
+    sourceTitle: cleanText(result.title, 180),
+    sourceSnippet: cleanText(result.snippet, 420),
+    searchEngine: result.engine || "fleet-search",
+    geography,
+    industry: industry || "",
+  };
+}
+
+function dedupeSearchResults(results, limit) {
+  const out = [];
+  const seen = new Set();
+  for (const result of results) {
+    const host = hostnameOf(result.url);
+    if (blockedProspectHost(host) || seen.has(host)) continue;
+    seen.add(host);
+    out.push(result);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function outreachAngleFor(prospect, evaluation) {
+  const issues = evaluation && Array.isArray(evaluation.issues) ? evaluation.issues.slice(0, 2).map((issue) => issue.finding) : [];
+  const services = evaluation && Array.isArray(evaluation.recommendedServices) ? evaluation.recommendedServices.slice(0, 2) : [];
+  if (!issues.length) return `Mention that the public website was reviewed and offer a focused marketing audit for ${prospect.businessName}.`;
+  return `Reference specific public evidence rather than a generic pitch: ${issues.join("; ")}. Offer ${services.join(" and ") || "a marketing audit"} as the first low-friction service.`;
+}
+
+function mergeProspect(existing, incoming) {
+  if (!existing) return incoming;
+  return {
+    ...existing,
+    ...incoming,
+    evaluationCount: (existing.evaluationCount || 0) + 1,
+    previousScores: [...(existing.previousScores || []), ...(existing.opportunityScore ? [existing.opportunityScore] : [])].slice(-8),
+  };
+}
+
+function readStudioClients() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(process.env.STUDIO_DATA_PATH || path.join(__dirname, "..", "data", "studio.json"), "utf8"));
+    return { raw, clients: Array.isArray(raw.clients) ? raw.clients : [] };
+  } catch {
+    return { raw: {}, clients: [] };
+  }
+}
+
+function writeStudioClients(raw) {
+  const file = process.env.STUDIO_DATA_PATH || path.join(__dirname, "..", "data", "studio.json");
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(raw, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+function publicProspect(p) {
+  return p;
+}
+
+async function huntProspects(input) {
+  const geography = cleanText(input.geography, 120);
+  const industry = cleanText(input.industry, 90);
+  const serviceFocus = cleanText(input.serviceFocus, 80) || "all";
+  const maxResults = Math.min(Math.max(Number(input.maxResults) || 6, 2), MAX_PROSPECTS_PER_HUNT);
+  if (geography.length < 2) throw Object.assign(new Error("A target geography is required"), { status: 400 });
+  const queries = buildProspectQueries({ geography, industry, serviceFocus });
+  const searches = [];
+  for (const query of queries.slice(0, 2)) {
+    searches.push(await executeFleetSearch(query, { limit: Math.min(10, maxResults + 4) }).catch((err) => ({ query, error: err.message, results: [] })));
+  }
+  const allResults = searches.flatMap((search) => Array.isArray(search.results) ? search.results : []);
+  const candidates = dedupeSearchResults(allResults, maxResults);
+  const evaluated = await Promise.all(candidates.map(async (result) => {
+    const base = prospectFromResult(result, geography, industry);
+    let evaluation;
+    try {
+      evaluation = await evaluateWebsite(base.website);
+    } catch (err) {
+      evaluation = unreachableEvaluation(err);
+    }
+    return {
+      ...base,
+      id: id("prospect"),
+      evaluation,
+      opportunityScore: evaluation.opportunityScore,
+      priority: evaluation.priority,
+      recommendedServices: evaluation.recommendedServices,
+      outreachAngle: outreachAngleFor(base, evaluation),
+      createdAt: now(),
+      updatedAt: now(),
+    };
+  }));
+  evaluated.sort((a, b) => b.opportunityScore - a.opportunityScore);
+  const hunt = {
+    id: id("hunt"),
+    geography,
+    industry,
+    serviceFocus,
+    queries,
+    maxResults,
+    search: searches.map((search) => ({ query: search.query, count: search.count || (search.results || []).length, engineUsed: search.engineUsed || null, warning: search.warning || search.error || null })),
+    resultCount: evaluated.length,
+    createdAt: now(),
+  };
+  const store = readProspects();
+  for (const incoming of evaluated) {
+    const idx = store.prospects.findIndex((p) => p && p.host === incoming.host);
+    if (idx >= 0) {
+      const merged = mergeProspect(store.prospects[idx], incoming);
+      merged.id = store.prospects[idx].id;
+      store.prospects[idx] = merged;
+    } else {
+      store.prospects.unshift(incoming);
+    }
+  }
+  store.prospects.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+  store.hunts.unshift(hunt);
+  writeProspects(store);
+  return { hunt, prospects: evaluated, totalStored: store.prospects.length };
+}
+
+function mountProspectHunter(app) {
+  app.get("/api/prospects/status", async (req, res) => {
+    const search = await getSearchStatus();
+    const store = readProspects();
+    res.json({
+      search,
+      hunts: store.hunts.length,
+      prospects: store.prospects.length,
+      maxProspectsPerHunt: MAX_PROSPECTS_PER_HUNT,
+      policy: "User-triggered discovery only; maximum 8 public homepages per hunt, no recursive crawling, no paid search APIs.",
+    });
+  });
+
+  app.get("/api/prospects", (req, res) => {
+    const store = readProspects();
+    res.json({ hunts: store.hunts, prospects: store.prospects.map(publicProspect) });
+  });
+
+  app.post("/api/prospects/hunt", express.json({ limit: "128kb" }), async (req, res) => {
+    try {
+      const result = await huntProspects(req.body || {});
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(err.status || 502).json({ error: String(err && err.message || err).slice(0, 300) });
+    }
+  });
+
+  app.delete("/api/prospects/:id", (req, res) => {
+    const store = readProspects();
+    const before = store.prospects.length;
+    store.prospects = store.prospects.filter((p) => p && p.id !== req.params.id);
+    if (store.prospects.length === before) {
+      res.status(404).json({ error: "Prospect not found" });
+      return;
+    }
+    writeProspects(store);
+    res.json({ ok: true, prospects: store.prospects.length });
+  });
+
+  app.post("/api/prospects/:id/create-client", express.json({ limit: "32kb" }), (req, res) => {
+    const store = readProspects();
+    const prospect = store.prospects.find((p) => p && p.id === req.params.id);
+    if (!prospect) {
+      res.status(404).json({ error: "Prospect not found" });
+      return;
+    }
+    const studio = readStudioClients();
+    const existing = studio.clients.find((client) => hostnameOf(client.website || "") === prospect.host);
+    if (existing) {
+      res.json({ client: existing, existing: true });
+      return;
+    }
+    const client = {
+      id: id("client"),
+      businessName: prospect.businessName,
+      website: prospect.website,
+      industry: prospect.industry || "",
+      targetGeography: prospect.geography || "",
+      facts: [
+        `Prospect Hunter opportunity score ${prospect.opportunityScore}/100 (${prospect.priority}) as of ${prospect.updatedAt}.`,
+        ...(prospect.evaluation && Array.isArray(prospect.evaluation.issues) ? prospect.evaluation.issues.slice(0, 5).map((issue) => `Observed website issue: ${issue.finding}`) : []),
+      ],
+      createdAt: now(),
+      updatedAt: now(),
+      archived: false,
+    };
+    studio.raw.clients = [client, ...studio.clients];
+    writeStudioClients(studio.raw);
+    res.status(201).json({ client, existing: false });
+  });
+}
+
+module.exports = {
+  mountProspectHunter,
+  huntProspects,
+  buildProspectQueries,
+  analyzeHomepage,
+  dedupeSearchResults,
+  blockedProspectHost,
+  readProspects,
+};
