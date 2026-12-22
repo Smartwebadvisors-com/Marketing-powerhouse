@@ -6,6 +6,7 @@ const dns = require("dns").promises;
 const net = require("net");
 const http = require("http");
 const https = require("https");
+const zlib = require("zlib");
 const express = require("express");
 const { meshChat } = require("./campaigns.js");
 
@@ -132,12 +133,21 @@ function pinnedLookup(addresses) {
   };
 }
 
+function decodedBodyStream(message) {
+  const encoding = String(message.headers && message.headers["content-encoding"] || "").toLowerCase().trim();
+  if (encoding === "gzip" || encoding === "x-gzip") return message.pipe(zlib.createGunzip());
+  if (encoding === "deflate") return message.pipe(zlib.createInflate());
+  if (encoding === "br") return message.pipe(zlib.createBrotliDecompress());
+  return message;
+}
+
 class PublicHttpResponse {
   constructor(message) {
     this.status = message.statusCode || 0;
     this.statusText = message.statusMessage || "";
     this.ok = this.status >= 200 && this.status < 300;
     this._message = message;
+    this._stream = decodedBodyStream(message);
     this.headers = {
       get: (name) => {
         const value = message.headers[String(name || "").toLowerCase()];
@@ -148,20 +158,22 @@ class PublicHttpResponse {
   }
 
   async text() {
-    let body = "";
-    for await (const chunk of this._message) body += chunk.toString("utf8");
-    return body;
+    const chunks = [];
+    for await (const chunk of this._stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    return Buffer.concat(chunks).toString("utf8");
   }
 
   get body() {
+    const stream = this._stream;
     const message = this._message;
     return {
       getReader: () => {
-        const iterator = message[Symbol.asyncIterator]();
+        const iterator = stream[Symbol.asyncIterator]();
         return {
           read: () => iterator.next(),
           cancel: async () => {
-            message.destroy();
+            stream.destroy();
+            if (stream !== message) message.destroy();
           },
         };
       },
@@ -329,4 +341,4 @@ function mountBrandAudit(app) {
   });
 }
 
-module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp, pinnedLookup };
+module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp, pinnedLookup, PublicHttpResponse };

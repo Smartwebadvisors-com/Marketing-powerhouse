@@ -1,7 +1,9 @@
 /**
  * @jest-environment node
  */
-const { assertPublicAuditUrl, isPublicIp, pinnedLookup } = require("../server/brandAudit");
+const zlib = require("zlib");
+const { Readable } = require("stream");
+const { assertPublicAuditUrl, isPublicIp, pinnedLookup, PublicHttpResponse } = require("../server/brandAudit");
 
 describe("brand audit public URL guard", () => {
   test("classifies private, loopback, and non-routable addresses as blocked", () => {
@@ -48,5 +50,24 @@ describe("brand audit public URL guard", () => {
       expect(family).toBe(4);
       done();
     });
+  });
+
+  test("decodes compressed response bodies", async () => {
+    const html = "<html><body>Compressed brand evidence</body></html>";
+    const message = Readable.from([zlib.gzipSync(Buffer.from(html, "utf8"))]);
+    message.statusCode = 200;
+    message.statusMessage = "OK";
+    message.headers = { "content-encoding": "gzip" };
+    await expect(new PublicHttpResponse(message).text()).resolves.toBe(html);
+  });
+
+  test("preserves utf8 characters split across response chunks", async () => {
+    const bytes = Buffer.from("Café — reliable roofing", "utf8");
+    const splitAt = bytes.indexOf(Buffer.from("é", "utf8")[0]) + 1;
+    const message = Readable.from([bytes.subarray(0, splitAt), bytes.subarray(splitAt)]);
+    message.statusCode = 200;
+    message.statusMessage = "OK";
+    message.headers = {};
+    await expect(new PublicHttpResponse(message).text()).resolves.toBe("Café — reliable roofing");
   });
 });
