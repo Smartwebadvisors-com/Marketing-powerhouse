@@ -166,6 +166,7 @@ function geographyTerms(geography) {
     const trailingState = splitTrailingState(last);
     if (trailingState) {
       addStateTerms(terms, trailingState.state);
+      if (trailingState.remainder) terms.add(normalized);
       pieces = [...pieces.slice(0, -1), trailingState.remainder].filter(Boolean);
     } else if (US_STATES[normalized]) {
       addStateTerms(terms, normalized);
@@ -185,7 +186,7 @@ function geographyTerms(geography) {
       continue;
     }
     const first = tokens[0];
-    if (first.length >= 4 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
+    if (first.length >= 3 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
   }
   return [...terms].filter((term) => term.length >= 2).slice(0, 10);
 }
@@ -210,8 +211,15 @@ function termInNormalizedText(term, normalizedText) {
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(normalizedText);
 }
 
-function ambiguousPostalStateMatch(abbreviation, localTerms, rawText) {
+function stateAbbreviationEvidenceMatch(abbreviation, localTerms, rawText) {
   const state = escapeRegExp(abbreviation);
+  if (!AMBIGUOUS_STATE_ABBREVIATIONS.has(abbreviation)) {
+    const upper = escapeRegExp(abbreviation.toUpperCase());
+    const standalone = new RegExp(`(^|[^A-Za-z0-9])(${upper})(?![A-Za-z0-9])`, "g");
+    for (const match of rawText.matchAll(standalone)) {
+      if (match[1] !== ".") return true;
+    }
+  }
   return localTerms.some((local) => {
     const place = escapeRegExp(local);
     const commaPostal = new RegExp(`\\b${place}\\s*,\\s*(${state})\\b`, "gi");
@@ -230,17 +238,16 @@ function assessGeographyRelevance({ geography, result, evaluation, html }) {
   const evidenceText = [
     result && result.title,
     result && result.snippet,
-    result && result.url,
     evaluation && evaluation.title,
     evaluation && evaluation.description,
     homepageText,
   ].filter(Boolean).join(" ");
   const normalized = normalizeGeoText(evidenceText);
-  const matched = matchableGeoTerms(terms).filter((term) => termInNormalizedText(term, normalized));
+  const matched = matchableGeoTerms(terms).filter((term) => !STATE_ABBR_TO_NAME[term] && termInNormalizedText(term, normalized));
   const localTargets = terms.filter((term) => !isStateTerm(term));
   for (const term of terms) {
-    if (!STATE_ABBR_TO_NAME[term] || !AMBIGUOUS_STATE_ABBREVIATIONS.has(term) || !terms.includes(STATE_ABBR_TO_NAME[term])) continue;
-    if (!matched.includes(term) && ambiguousPostalStateMatch(term, localTargets, evidenceText)) matched.push(term);
+    if (!STATE_ABBR_TO_NAME[term] || matched.includes(term)) continue;
+    if (stateAbbreviationEvidenceMatch(term, localTargets, evidenceText)) matched.push(term);
   }
   const matchedState = matched.filter(isStateTerm);
   const matchedLocal = matched.filter((term) => !isStateTerm(term));

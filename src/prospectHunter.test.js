@@ -170,6 +170,38 @@ describe("prospect hunter analysis", () => {
       html: "<html><body>456 Broad St, Columbus, OH 43215</body></html>",
     });
     expect(partialCity.verified).toBe(false);
+
+    const regionalStateOnly = assessGeographyRelevance({
+      geography: "Northern California",
+      result: { title: "California Dental", snippet: "Serving California", url: "https://example.com" },
+      evaluation: { title: "California Dental", description: "Serving California" },
+      html: "<html><body>Serving California</body></html>",
+    });
+    expect(regionalStateOnly.verified).toBe(false);
+
+    const regionalMatch = assessGeographyRelevance({
+      geography: "Northern California",
+      result: { title: "North State Dental", snippet: "Serving Northern California", url: "https://example.com" },
+      evaluation: { title: "North State Dental", description: "Serving Northern California" },
+      html: "<html><body>Serving Northern California</body></html>",
+    });
+    expect(regionalMatch.verified).toBe(true);
+
+    const shortCityStateOnly = assessGeographyRelevance({
+      geography: "Ely Nevada",
+      result: { title: "Nevada Dental", snippet: "Serving Nevada", url: "https://example.com" },
+      evaluation: { title: "Nevada Dental", description: "Serving Nevada" },
+      html: "<html><body>Serving Nevada</body></html>",
+    });
+    expect(shortCityStateOnly.verified).toBe(false);
+
+    const canadianDomain = assessGeographyRelevance({
+      geography: "California",
+      result: { title: "Canadian Dental", snippet: "Dental practice", url: "https://example.ca" },
+      evaluation: { title: "Canadian Dental", description: "Dental practice" },
+      html: "<html><body>Dental practice</body></html>",
+    });
+    expect(canadianDomain.verified).toBe(false);
   });
 
   test("filters directories and duplicate hosts from discovery results", () => {
