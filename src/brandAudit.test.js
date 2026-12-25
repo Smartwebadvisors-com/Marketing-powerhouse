@@ -97,4 +97,11 @@ describe("brand audit public URL guard", () => {
     expect(text).toBe("Roofing in Bethlehem");
     expect(text).not.toMatch(/trackingKeyword|not visible copy/);
   });
+
+  test("preserves visible copy after commented or whitespace-closed scripts", () => {
+    const commented = htmlToVisibleText("<div>Before</div><!-- <script>var hidden = true; --><div>After</div>");
+    expect(commented).toBe("Before After");
+    const whitespaceClosed = htmlToVisibleText("<div>Before</div><script>var hidden = true;</script ><div>After</div>");
+    expect(whitespaceClosed).toBe("Before After");
+  });
 });
