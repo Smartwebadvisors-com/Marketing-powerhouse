@@ -234,6 +234,38 @@ describe("prospect hunter analysis", () => {
       html: "<html><body>Appointments available in 10001</body></html>",
     });
     expect(ordinaryInBeforeZip.verified).toBe(false);
+
+    const abbreviatedCityPostal = assessGeographyRelevance({
+      geography: "St. Louis, MO",
+      result: { title: "St Louis Dental", snippet: "210 Market St, St. Louis, MO 63101", url: "https://example.com" },
+      evaluation: { title: "St Louis Dental", description: "210 Market St, St. Louis, MO 63101" },
+      html: "<html><body>210 Market St, St. Louis, MO 63101</body></html>",
+    });
+    expect(abbreviatedCityPostal.verified).toBe(true);
+
+    const compactCommaPostal = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Portland Dental", snippet: "123 Main St, Portland,OR 97205", url: "https://example.com" },
+      evaluation: { title: "Portland Dental", description: "123 Main St, Portland,OR 97205" },
+      html: "<html><body>123 Main St, Portland,OR 97205</body></html>",
+    });
+    expect(compactCommaPostal.verified).toBe(true);
+
+    const uppercaseConjunction = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "PORTLAND OR BANGOR Dental", snippet: "PORTLAND OR BANGOR", url: "https://example.com" },
+      evaluation: { title: "PORTLAND OR BANGOR Dental", description: "PORTLAND OR BANGOR" },
+      html: "<html><body>PORTLAND OR BANGOR</body></html>",
+    });
+    expect(uppercaseConjunction.verified).toBe(false);
+
+    const statewideAmbiguousLowercaseZip = assessGeographyRelevance({
+      geography: "Indiana",
+      result: { title: "Indianapolis Dental", snippet: "Dental practice", url: "https://example.com" },
+      evaluation: { title: "Indianapolis Dental", description: "200 Meridian St, Indianapolis, in 46204" },
+      html: "<html><body>200 Meridian St, Indianapolis, in 46204</body></html>",
+    });
+    expect(statewideAmbiguousLowercaseZip.verified).toBe(true);
   });
 
   test("filters directories and duplicate hosts from discovery results", () => {

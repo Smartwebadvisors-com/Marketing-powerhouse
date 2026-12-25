@@ -211,6 +211,10 @@ function termInNormalizedText(term, normalizedText) {
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(normalizedText);
 }
 
+function flexiblePlacePattern(place) {
+  return String(place).split(" ").filter(Boolean).map(escapeRegExp).join("[\\s.-]+");
+}
+
 function stateAbbreviationEvidenceMatch(abbreviation, localTerms, rawText) {
   const state = escapeRegExp(abbreviation);
   const upper = escapeRegExp(abbreviation.toUpperCase());
@@ -222,18 +226,23 @@ function stateAbbreviationEvidenceMatch(abbreviation, localTerms, rawText) {
       }
       const zipState = new RegExp(`\\b${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
       if (zipState.test(rawText)) return true;
+    } else {
+      const commaZipState = new RegExp(`,\\s*${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+      if (commaZipState.test(rawText)) return true;
     }
     const upperZip = new RegExp(`\\b${upper}\\s+\\d{5}(?:-\\d{4})?\\b`);
     if (upperZip.test(rawText)) return true;
     return false;
   }
   return localTerms.some((local) => {
-    const place = escapeRegExp(local);
-    const adjacentPostal = new RegExp(`\\b${place}\\s*,?\\s+(${state})\\b`, "gi");
+    const place = flexiblePlacePattern(local);
+    const adjacentPostal = new RegExp(`\\b${place}(\\s*,\\s*|\\s+)(${state})\\b`, "gi");
     for (const match of rawText.matchAll(adjacentPostal)) {
-      if (match[1] === abbreviation.toUpperCase()) return true;
+      const uppercaseState = match[2] === abbreviation.toUpperCase();
+      const commaSeparated = match[1].includes(",");
+      if (uppercaseState && (!AMBIGUOUS_STATE_ABBREVIATIONS.has(abbreviation) || commaSeparated)) return true;
     }
-    const zipPostal = new RegExp(`\\b${place}\\s*,?\\s+${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+    const zipPostal = new RegExp(`\\b${place}(?:\\s*,\\s*|\\s+)${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
     return zipPostal.test(rawText);
   });
 }
