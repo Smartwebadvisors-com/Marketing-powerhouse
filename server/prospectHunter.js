@@ -220,6 +220,8 @@ function stateAbbreviationEvidenceMatch(abbreviation, localTerms, rawText) {
       if (match[1] !== ".") return true;
     }
   }
+  const zipState = new RegExp(`\\b${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+  if (zipState.test(rawText)) return true;
   return localTerms.some((local) => {
     const place = escapeRegExp(local);
     const commaPostal = new RegExp(`\\b${place}\\s*,\\s*(${state})\\b`, "gi");

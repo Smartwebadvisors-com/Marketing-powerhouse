@@ -202,6 +202,14 @@ describe("prospect hunter analysis", () => {
       html: "<html><body>Dental practice</body></html>",
     });
     expect(canadianDomain.verified).toBe(false);
+
+    const statewideLowercaseZip = assessGeographyRelevance({
+      geography: "California",
+      result: { title: "Los Angeles Dental", snippet: "Dental practice", url: "https://example.com" },
+      evaluation: { title: "Los Angeles Dental", description: "123 Main St, Los Angeles, ca 90001" },
+      html: "<html><body>123 Main St, Los Angeles, ca 90001</body></html>",
+    });
+    expect(statewideLowercaseZip.verified).toBe(true);
   });
 
   test("filters directories and duplicate hosts from discovery results", () => {
