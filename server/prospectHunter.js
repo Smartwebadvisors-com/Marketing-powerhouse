@@ -213,24 +213,46 @@ function termInNormalizedText(term, normalizedText) {
 
 function stateAbbreviationEvidenceMatch(abbreviation, localTerms, rawText) {
   const state = escapeRegExp(abbreviation);
-  if (!AMBIGUOUS_STATE_ABBREVIATIONS.has(abbreviation)) {
-    const upper = escapeRegExp(abbreviation.toUpperCase());
-    const standalone = new RegExp(`(^|[^A-Za-z0-9])(${upper})(?![A-Za-z0-9])`, "g");
-    for (const match of rawText.matchAll(standalone)) {
-      if (match[1] !== ".") return true;
+  const upper = escapeRegExp(abbreviation.toUpperCase());
+  if (!localTerms.length) {
+    if (!AMBIGUOUS_STATE_ABBREVIATIONS.has(abbreviation)) {
+      const standalone = new RegExp(`(^|[^A-Za-z0-9])(${upper})(?![A-Za-z0-9])`, "g");
+      for (const match of rawText.matchAll(standalone)) {
+        if (match[1] !== ".") return true;
+      }
+      const zipState = new RegExp(`\\b${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+      if (zipState.test(rawText)) return true;
     }
+    const upperZip = new RegExp(`\\b${upper}\\s+\\d{5}(?:-\\d{4})?\\b`);
+    if (upperZip.test(rawText)) return true;
+    return false;
   }
-  const zipState = new RegExp(`\\b${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
-  if (zipState.test(rawText)) return true;
   return localTerms.some((local) => {
     const place = escapeRegExp(local);
-    const commaPostal = new RegExp(`\\b${place}\\s*,\\s*(${state})\\b`, "gi");
-    for (const match of rawText.matchAll(commaPostal)) {
+    const adjacentPostal = new RegExp(`\\b${place}\\s*,?\\s+(${state})\\b`, "gi");
+    for (const match of rawText.matchAll(adjacentPostal)) {
       if (match[1] === abbreviation.toUpperCase()) return true;
     }
     const zipPostal = new RegExp(`\\b${place}\\s*,?\\s+${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
     return zipPostal.test(rawText);
   });
+}
+
+function termPositions(term, normalizedText) {
+  const escaped = escapeRegExp(term);
+  const regex = new RegExp(`(^|[^a-z0-9])${escaped}(?=[^a-z0-9]|$)`, "gi");
+  const positions = [];
+  for (const match of normalizedText.matchAll(regex)) {
+    const start = match.index + match[1].length;
+    positions.push({ start, end: start + term.length });
+  }
+  return positions;
+}
+
+function termsWithin(first, second, normalizedText, maxDistance = 80) {
+  const firstPositions = termPositions(first, normalizedText);
+  const secondPositions = termPositions(second, normalizedText);
+  return firstPositions.some((a) => secondPositions.some((b) => Math.max(a.start - b.end, b.start - a.end, 0) <= maxDistance));
 }
 
 function assessGeographyRelevance({ geography, result, evaluation, html }) {
@@ -256,7 +278,7 @@ function assessGeographyRelevance({ geography, result, evaluation, html }) {
   const hasStateTarget = terms.some(isStateTerm);
   const hasLocalTarget = terms.some((term) => !isStateTerm(term));
   const verified = hasStateTarget && hasLocalTarget
-    ? matchedState.length > 0 && matchedLocal.length > 0
+    ? matchedLocal.some((local) => matchedState.some((state) => termsWithin(local, state, normalized)))
     : matched.length > 0;
   return { applicable: true, verified, matched, matchedState, matchedLocal, terms };
 }

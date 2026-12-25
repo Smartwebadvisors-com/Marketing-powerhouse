@@ -210,6 +210,30 @@ describe("prospect hunter analysis", () => {
       html: "<html><body>123 Main St, Los Angeles, ca 90001</body></html>",
     });
     expect(statewideLowercaseZip.verified).toBe(true);
+
+    const separateAddresses = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Portland Dental", snippet: "Portland, Maine office", url: "https://example.com" },
+      evaluation: { title: "Portland Dental", description: "Portland, Maine office and 900 Bend Ave, Bend, OR 97701" },
+      html: "<html><body>Portland, Maine office and 900 Bend Ave, Bend, OR 97701</body></html>",
+    });
+    expect(separateAddresses.verified).toBe(false);
+
+    const distantFullStateAddress = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Dental Practice", snippet: "", url: "https://example.com" },
+      evaluation: { title: "Dental Practice", description: `Portland, Maine office. ${"x".repeat(100)} Bend, Oregon office.` },
+      html: "",
+    });
+    expect(distantFullStateAddress.verified).toBe(false);
+
+    const ordinaryInBeforeZip = assessGeographyRelevance({
+      geography: "Indiana",
+      result: { title: "New York Dental", snippet: "Appointments available in 10001", url: "https://example.com" },
+      evaluation: { title: "New York Dental", description: "Appointments available in 10001" },
+      html: "<html><body>Appointments available in 10001</body></html>",
+    });
+    expect(ordinaryInBeforeZip.verified).toBe(false);
   });
 
   test("filters directories and duplicate hosts from discovery results", () => {
