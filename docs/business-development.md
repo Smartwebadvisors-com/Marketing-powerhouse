@@ -27,7 +27,7 @@ Evidence and caution:
 - Fictional interested-reply simulation that cancels remaining open tasks for that prospect and creates a requested-review task.
 - Complimentary review preview following the supplied one-page structure, with dated evidence and a plain statement that public information cannot establish lost sales, profitability or response speed. Download is editable text in this milestone.
 - CSV export with spreadsheet-formula defusing.
-- Authenticated same-origin `/api/bizdev` persistence using the existing signed studio session. The business-development API verifies the operator session independently, so it stays closed even when the rest of Larry's studio is running passwordless. Data defaults to `data/business-development.json`; local demo fallback uses browser storage when the API is unavailable or authentication is disabled.
+- Authenticated same-origin `/api/bizdev` persistence using the existing signed studio session. The business-development API verifies the operator session independently, so it stays closed even when the rest of Larry's studio is running passwordless. Data defaults to `data/business-development.json`; local demo fallback uses browser storage when the API is unavailable or authentication is disabled. On reconnect, offline records are merged with the server queue by stable IDs/timestamps before the offline cache is cleared. CSV imports are preflighted against a 20 MB client persistence guard; oversized files are rejected with instructions instead of being accepted only in memory.
 - Store migration from flat version-zero data into a versioned operator workspace. A timestamped backup is written before every server-side update.
 
 ## What is simulated or manual
@@ -99,13 +99,13 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# 11 passed, 11 total; 62 passed, 62 total
+# 11 passed, 11 total; 66 passed, 66 total
 
 npm run build
 # Compiled successfully
 ```
 
-The test suite covers demo seed shape, normalization, duplicate/shared-domain detection, suppression blocking, transparent missing-evidence scoring, CSV formula defense, complimentary-review citations, authenticated persistence, migration, hidden/default-off feature flag, pause control, setup copy, approval invalidation and approval-without-send behavior.
+The test suite covers demo seed shape, normalization, duplicate/shared-domain detection, suppression blocking, transparent missing-evidence scoring, CSV formula defense and persistence-size guarding, offline/server merge behavior, complimentary-review citations, authenticated persistence, migration, hidden/default-off feature flag, pause control, setup copy, approval invalidation and approval-without-send behavior.
 
 ## UI demo verification
 
