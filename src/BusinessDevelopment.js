@@ -180,6 +180,7 @@ export default function BusinessDevelopment() {
 
   const pauseAll = () => update((draft) => {
     draft.paused = !draft.paused;
+    draft.pausedAt = isoNow();
     draft.activities.unshift({ id: uid("act"), organizationId: "", type: draft.paused ? "paused" : "resumed", note: draft.paused ? "Pause all enabled" : "Pause all cleared", at: isoNow() });
   }, state.paused ? "Business development resumed." : "All business development work is paused.");
 
@@ -199,6 +200,7 @@ export default function BusinessDevelopment() {
         connectionStatus: serverStatus,
       };
       draft.setupComplete = Boolean(String(form.get("territory") || "").trim());
+      draft.setupUpdatedAt = isoNow();
       draft.mode = draft.setupComplete ? "manual" : "demo";
       draft.activities.unshift({ id: uid("act"), organizationId: "", type: "setup", note: "Setup wizard saved; live discovery remains off.", at: isoNow() });
     }, "Setup saved. Live discovery remains off.");

@@ -135,3 +135,48 @@ test('fresh offline demo copies do not replace edited server prospects or drafts
   expect(merged.organizations.find((org) => org.id === server.organizations[0].id).status).toBe('rejected');
   expect(merged.drafts.find((draft) => draft.id === server.drafts[0].id).body).toBe('Larry’s edited copy');
 });
+
+test('offline-approved setup wins first sync to an uninitialized server', () => {
+  const server = seedDemoState();
+  server.setup = { ...server.setup, territory: '', industries: [], desiredCustomer: '', service: '' };
+  server.setupComplete = false;
+  server.mode = 'demo';
+  const local = seedDemoState();
+  local.setup = { ...local.setup, territory: 'Approved County' };
+  local.setupComplete = true;
+  local.mode = 'manual';
+  local.setupUpdatedAt = '2026-01-03T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.setup.territory).toBe('Approved County');
+  expect(merged.setupComplete).toBe(true);
+  expect(merged.mode).toBe('manual');
+});
+
+test('newer cleared territory carries incomplete setup state through sync', () => {
+  const server = seedDemoState();
+  server.setup = { ...server.setup, territory: 'Approved County' };
+  server.setupComplete = true;
+  server.mode = 'manual';
+  server.setupUpdatedAt = '2026-01-01T00:00:00.000Z';
+  const local = seedDemoState();
+  local.setup = { ...local.setup, territory: '' };
+  local.setupComplete = false;
+  local.mode = 'demo';
+  local.setupUpdatedAt = '2026-01-02T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.setup.territory).toBe('');
+  expect(merged.setupComplete).toBe(false);
+  expect(merged.mode).toBe('demo');
+});
+
+test('newer explicit resume wins over an older paused copy', () => {
+  const server = seedDemoState();
+  server.paused = true;
+  server.pausedAt = '2026-01-01T00:00:00.000Z';
+  const local = seedDemoState();
+  local.paused = false;
+  local.pausedAt = '2026-01-02T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.paused).toBe(false);
+  expect(merged.pausedAt).toBe(local.pausedAt);
+});

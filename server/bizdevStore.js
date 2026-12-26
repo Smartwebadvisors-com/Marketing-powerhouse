@@ -14,7 +14,9 @@ function emptyState() {
     version: VERSION,
     mode: "demo",
     paused: false,
+    pausedAt: "",
     setupComplete: false,
+    setupUpdatedAt: "",
     updatedAt: "",
     setup: {
       brand: "Smart Web Advisors",
@@ -61,7 +63,9 @@ function sanitizeState(input) {
     version: VERSION,
     mode: ["demo", "manual"].includes(src.mode) ? src.mode : base.mode,
     paused: bool(src.paused),
+    pausedAt: str(src.pausedAt),
     setupComplete: bool(src.setupComplete),
+    setupUpdatedAt: str(src.setupUpdatedAt),
     updatedAt: str(src.updatedAt),
     setup: {
       brand: str(setup.brand, base.setup.brand),

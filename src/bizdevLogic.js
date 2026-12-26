@@ -164,12 +164,25 @@ function mergeRecordLists(collection, serverList, localList) {
   return merged;
 }
 
-function chooseSetup(server, local, newer) {
+function chooseSettingsSource(server, local, newer) {
+  const serverSetupTime = timeValue(server.setupUpdatedAt);
+  const localSetupTime = timeValue(local.setupUpdatedAt);
+  if (serverSetupTime || localSetupTime) return localSetupTime > serverSetupTime ? local : server;
   const serverCanonical = isCanonicalDemoSetup(server.setup);
   const localCanonical = isCanonicalDemoSetup(local.setup);
-  if (localCanonical && !serverCanonical) return { ...(server.setup || {}) };
-  if (serverCanonical && !localCanonical) return { ...(local.setup || {}) };
-  return { ...(newer.setup || {}) };
+  if (localCanonical && !serverCanonical) return server;
+  if (serverCanonical && !localCanonical) return local;
+  return newer;
+}
+
+function choosePaused(server, local) {
+  const serverTime = timeValue(server.pausedAt);
+  const localTime = timeValue(local.pausedAt);
+  if (serverTime || localTime) {
+    const source = localTime > serverTime ? local : server;
+    return { paused: Boolean(source.paused), pausedAt: source.pausedAt || "" };
+  }
+  return { paused: Boolean(server.paused) || Boolean(local.paused), pausedAt: "" };
 }
 
 export function mergeWorkspaceStates(serverState, localState) {
@@ -179,13 +192,17 @@ export function mergeWorkspaceStates(serverState, localState) {
   const localTime = timeValue(local.updatedAt);
   const newer = localTime >= serverTime ? local : server;
   const older = newer === local ? server : local;
+  const settingsSource = chooseSettingsSource(server, local, newer);
+  const pauseState = choosePaused(server, local);
   const merged = {
     ...older,
     ...newer,
-    setup: chooseSetup(server, local, newer),
-    paused: Boolean(server.paused) || Boolean(local.paused),
-    setupComplete: Boolean(server.setupComplete) || Boolean(local.setupComplete),
-    mode: server.mode === "manual" || local.mode === "manual" ? "manual" : newer.mode,
+    setup: { ...(settingsSource.setup || {}) },
+    setupComplete: Boolean(settingsSource.setupComplete),
+    mode: settingsSource.mode || newer.mode,
+    setupUpdatedAt: settingsSource.setupUpdatedAt || "",
+    paused: pauseState.paused,
+    pausedAt: pauseState.pausedAt,
   };
   MERGE_COLLECTIONS.forEach((key) => {
     merged[key] = mergeRecordLists(key, server[key], local[key]);
@@ -199,7 +216,9 @@ export function emptyBizdevState() {
     version: BIZDEV_VERSION,
     mode: "demo",
     paused: false,
+    pausedAt: "",
     setupComplete: false,
+    setupUpdatedAt: "",
     updatedAt: isoNow(),
     setup: {
       brand: "Smart Web Advisors",
