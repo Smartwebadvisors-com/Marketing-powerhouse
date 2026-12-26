@@ -1,0 +1,131 @@
+# Smart Web Advisors AI Business Development Assistant — Milestone 1
+
+## Repository and deployment match
+
+**Repository used:** `Smartwebadvisors-com/Marketing-powerhouse`. The review branch is based on `origin/baseline/live-2026-12-21` (`4e96c8a`), the preserved live-app baseline, rather than the much older `origin/main` (`5300f91`).
+
+Evidence and caution:
+
+- The build kit names Marketing Powerhouse as preferred host.
+- Prior deployment records in this workspace identify Larry's Marketing Powerhouse as the React/Express app served through `larry-powerhouse.p2psites.com`, backed by `/home/lanebot/larry_fleet/src/Marketing-powerhouse` on the fleet host.
+- The user-supplied project identifier is `Larry-MarketingPowerhouse.P2PSites.com`. That exact host could not be content-verified from this VM because Cloudflare returned error 1010 to both that name and the previously recorded `larry-powerhouse.p2psites.com`. No DNS or production record was changed.
+- The repository has a remote `baseline/live-2026-12-21` branch containing production-only Creative Studio/fleet additions not present on `main`. The repository match is strong, but the canonical branch is unclear: `main` is the default branch while the deployment records match the live baseline. This Milestone 1 branch therefore uses the live baseline and targets it for review, so the diff does not include the unrelated production catch-up payload. The branch-baseline governance gap still needs Larry/reviewer confirmation before any merge or deployment.
+- `.github/workflows/ci.yml` runs on pull requests and pushes to `main` only. Pushing this feature branch does not deploy. The separate `swa-tool` repository documents Hostinger auto-deploy for that repository only and was treated as read-only.
+
+## What is working in this milestone
+
+- Default-off Business Development navigation flag. Enable locally with `?bizdev=1` or `REACT_APP_BUSINESS_DEV=1`; it remains hidden otherwise.
+- Demo mode with fictional `.example` records covering contractor, restaurant, professional firm, referral, duplicate/shared-domain branches, opt-out, missing evidence and inbound assessment request.
+- Setup wizard for brand, approved territory, industries, desired customer, service, time zone, research cap and exclusions. Live discovery is not implemented and remains off.
+- Today, Prospects, Drafts, Assessments and Results views. Interested/requested-review records sort first. Every prospect shows one recommended next step, reason, owner and date.
+- Prominent Pause all control and explicit Demo banner.
+- Manual URL, referral and inbound inquiry entry. First source and referral partner are preserved.
+- UTF-8 CSV import with header mapping, preview, row errors, duplicate review, suppressed-row labeling, batch history and undo that preserves earlier history/suppressions.
+- Normalization for domain, email and phone. Shared domains are flagged as possible branches and never auto-merged.
+- Transparent scoring: service fit 25, observed opportunity 30, contactability 20, market relevance 15, freshness/confidence 10. Components display zero/half/full anchors, reasons and evidence IDs. Missing evidence receives no unsupported points. Exclusions and suppressions block regardless of score.
+- Draft email creation with concise deterministic copy, warm-referral variant, Edit/Approve/Skip/Ask-for-more-evidence/Never-contact actions. Approving a draft writes a local immutable approval snapshot and never sends. Editing invalidates approval.
+- Fictional interested-reply simulation that cancels remaining open tasks for that prospect and creates a requested-review task.
+- Complimentary review preview following the supplied one-page structure, with dated evidence and a plain statement that public information cannot establish lost sales, profitability or response speed. Download is editable text in this milestone.
+- CSV export with spreadsheet-formula defusing.
+- Authenticated same-origin `/api/bizdev` persistence using the existing signed studio session. The business-development API verifies the operator session independently, so it stays closed even when the rest of Larry's studio is running passwordless. Data defaults to `data/business-development.json`; local demo fallback uses browser storage when the API is unavailable or authentication is disabled.
+- Store migration from flat version-zero data into a versioned operator workspace. A timestamped backup is written before every server-side update.
+
+## What is simulated or manual
+
+- All businesses, observations, replies and evidence are fictional/manual. No crawler, public business search, email provider, CRM, calendar or payment provider is connected.
+- Complimentary review output is deterministic text, not DOCX. The Word documents were read and used as structural references only; proprietary documents were not committed.
+- The existing studio login is a shared operator password, not per-user tenant isolation. Server data is restricted to authenticated operators, but true multi-account isolation remains a production gap.
+- No live outreach is possible in this milestone.
+
+## Reuse matrix
+
+| Source | Version/commit inspected | Working interface or pattern | Reused? | Evidence | Gap / fallback |
+| --- | --- | --- | --- | --- | --- |
+| `Marketing-powerhouse` | live baseline `4e96c8a`; default `main` `5300f91` also inspected | React 19 + Express, `server/studio.js` auth and JSON persistence, existing plugin/fleet workflows | Yes | tests/build below | Default main is stale relative to the live baseline; merge governance requires review |
+| `src/plugin-bundle.json` | bundle `0.9.19`, marketplace commit `a6d720ae…` | quality/campaign/prospecting instruction bundle | Reference only | existing Powerhouse workflow tests pass | User kit observed installed package `0.9.22`; repository bundle is `0.9.19`, so no direct integration claimed |
+| `swa-plugin-marketplace` | `b5410e3` | downloadable plugin ZIPs; Marketing Powerhouse ZIP is also `0.9.19` | Instructions/reference only | inspected inventory and archives | Archives are not web APIs; no unreviewed archive executed |
+| Email Conversion Architect | `0.2.1+bundle.7785…` | concise invitation/copy guidance | Conceptual only | inspected archive metadata | Not a runtime API |
+| Inbox Ready Email Architect | `0.3.1+bundle.0db1…` | email review guidance | Conceptual only | inspected archive metadata | Not a runtime API |
+| Directconnect | `613d540` | Supabase user-scoped contacts, statuses, source filtering | Patterns only | inspected `src/pages/Contacts.tsx` | Separate CRM/users/records; no migration or second CRM |
+| cited | `b8f6cf7` | SSRF-safe public scan concept, dated scan facts and scoring | Not used in M1 | inspected README and `src/lib/scan/analyze.ts` | Optional provider interface belongs to M2; no visibility score used as revenue-loss evidence |
+| swa-tool | `1346aca` | auto-deploy warning/reference | No | inspected README | Treated read-only; no deployment trigger used |
+| Business Growth Advisor runtime | user kit says `0.9.0` local Python JSON interface | Not present in this repository | No | not found locally in inspected host repo | Manual handoff gap remains |
+
+## Migration and rollback
+
+Migration is automatic when the server reads older flat JSON without a `version` field: it becomes `version: 1` under `workspaces.operator` and unknown future writes are sanitized into the known collections.
+
+Every PUT writes `data/business-development.json.backup-<timestamp>` before replacing the current file. To roll back:
+
+```sh
+node scripts/bizdev-rollback.cjs /path/to/business-development.json.backup-<timestamp>
+```
+
+The script first writes a `before-rollback` safety copy. Rollback does not delete any suppression already needed for legal/operator safety; review suppressions after restoring old data.
+
+## Five-minute fictional demo script
+
+1. Open the studio with `?bizdev=1` and choose **Business Development**.
+2. In **Today**, point out the demo banner and Pause all control. The inbound `.example` request appears first.
+3. Open one prospect and inspect the dated source URL, observed fact, possible implication, owner question and transparent score reasons.
+4. Open **Drafts**, edit a subject, show approval invalidation, then approve the exact copy. State clearly: approval caused zero sends.
+5. Return to **Prospects**, reject one weak prospect and use Never contact on the opt-out demo record.
+6. Simulate an interested reply on one candidate; show that it moves into the requested-review path and remaining tasks are cancelled.
+7. Generate a complimentary review and download the editable text preview.
+8. Open **Import**, show CSV mapping/preview/duplicate review/undo. Reimport does not merge branches or erase suppression.
+9. Open **Results** and explain that demo activity is excluded from production totals and no live sends exist.
+
+## Plain-English setup and daily use
+
+Setup: open Business Development, choose Setup, type the territory Larry is allowed to work in, the industries he wants, the service he wants to sell, and any companies to avoid. Save. Until territory is approved, the app stays in demo/manual mode and discovery remains off.
+
+Daily: open Today, review only the small list, read why each business is there, edit or approve a draft, skip weak fits, prepare requested reviews first, then stop. There is no dialer, cold texting, social DM automation, or required phone task.
+
+## Provider capability and cost matrix
+
+| Capability | M1 status | Cost control |
+| --- | --- | --- |
+| Public business search | Not connected | Milestone 2 requires provider terms, cap, quota and operator-approved territory |
+| Firecrawl/equivalent retrieval | Not connected | URL/manual evidence fallback; request/page/runtime caps required |
+| Email sending | Not connected | Local drafts only; provider sandbox and test-recipient allowlist required later |
+| CRM sync | Not connected | CSV first; no workflows or tags by default |
+| AI generation | Not used for M1 demo | Deterministic fallback means demo requires no credentials or paid calls |
+| DOCX generation | Manual gap | Text preview now; editable DOCX in M2 |
+| Calendar booking | Manual | Handoff/manual confirmation first |
+
+## Test evidence
+
+Commands run in this branch:
+
+```sh
+CI=true npm test -- --watchAll=false --runInBand
+# 10 passed, 10 total; 57 passed, 57 total
+
+npm run build
+# Compiled successfully
+```
+
+The test suite covers demo seed shape, normalization, duplicate/shared-domain detection, suppression blocking, transparent missing-evidence scoring, CSV formula defense, complimentary-review citations, authenticated persistence, migration, hidden/default-off feature flag, pause control, setup copy, approval invalidation and approval-without-send behavior.
+
+## UI demo verification
+
+A browser-driven local demo was recorded against the unauthenticated `/api/bizdev` fallback. It verified the five fictional candidates, requested-review ordering, source/evidence/score display, draft approval invalidation with immutable approval history, zero-send approval behavior, rejection, simulated interested reply, complimentary review generation, pause controls, and desktop/tablet/mobile responsiveness (1440px, 768px and 390px). No horizontal overflow was found; measured controls and inputs met the 44px/16px responsive checks.
+
+## Remaining decisions and revised estimate
+
+Decisions needed before Milestone 2:
+
+1. Confirm whether `origin/main` or `baseline/live-2026-12-21` is the canonical long-term target. Current evidence says the live app is closer to the baseline branch, so this PR uses that baseline.
+2. Confirm the exact public hostname/project identifier and whether `Larry-MarketingPowerhouse.P2PSites.com` is intended as a new static site, a portal alias, or the existing React app.
+3. Choose the approved public business search provider and retrieval provider after terms/quota review.
+4. Decide whether authentication should become per-operator accounts before real private prospect data is stored.
+5. Decide how DOCX generation should run locally without a new subscription.
+
+Revised effort estimate after inspecting the host and completing the first vertical slice:
+
+- Milestone 1 remaining hardening and hostname/authentication confirmation: 0.5–1 focused session.
+- Milestone 2 research evidence, inbound form, review DOCX and assessment workflow: 3–5 focused sessions.
+- Milestone 3 supervised mailbox/outbox automation with compliance and reconciliation: 4–7 focused sessions.
+- Production hardening (true accounts, tenant isolation, deployment reconciliation, migration rehearsal): 2–4 focused sessions.
+
+These are implementation sessions, not calendar promises, and exclude waiting on provider approval, DNS or account access.

@@ -327,3 +327,14 @@ test('ImageGenerationStudio shows Upload & Enhance controls, previews uploaded i
   expect(screen.getByTestId('enhance-download-link')).toHaveAttribute('href', '/api/image/file/img_enh_1');
   expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'img_enh_1', operation: 'upscale' }));
 });
+
+test('business development is hidden unless the default-off flag is enabled', () => {
+  render(<App />);
+  expect(screen.queryByText('Business Development')).not.toBeInTheDocument();
+});
+
+test('business development navigation appears when the local flag is enabled', () => {
+  localStorage.setItem('mp.feature.bizdev', '1');
+  render(<App />);
+  expect(screen.getByText('Business Development')).toBeInTheDocument();
+});

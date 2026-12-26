@@ -1,0 +1,81 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import BusinessDevelopment from './BusinessDevelopment';
+
+function mockFetch() {
+  global.fetch = jest.fn((url, options = {}) => {
+    if (String(url).includes('/api/bizdev') && (!options.method || options.method === 'GET')) {
+      return Promise.resolve({ ok: false, status: 401, json: async () => ({ error: 'offline' }) });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  });
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  mockFetch();
+});
+
+test('shows the fictional demo queue with requested reviews first and pause control', async () => {
+  render(<BusinessDevelopment />);
+  expect(await screen.findByRole('heading', { name: /review queue/i })).toBeInTheDocument();
+  expect(screen.getByText(/Demo mode: every business uses fictional/i)).toBeInTheDocument();
+  expect(screen.getAllByText(/\.example/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Requested review \/ interested reply/i).length).toBeGreaterThan(0);
+  expect(screen.getByRole('button', { name: /pause all/i })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /pause all/i }));
+  expect(await screen.findByText(/Paused: draft and research actions are disabled/i)).toBeInTheDocument();
+});
+
+test('editing approved copy invalidates approval and approval causes no send', async () => {
+  render(<BusinessDevelopment />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Drafts' }));
+  const approveButtons = await screen.findAllByRole('button', { name: /approve draft/i });
+  fireEvent.click(approveButtons[0]);
+  expect(await screen.findByText(/Draft approved as copy only\. Approval never sends email/i)).toBeInTheDocument();
+  expect(screen.getAllByText(/approval valid for this exact copy/i).length).toBeGreaterThan(0);
+  const subject = screen.getAllByLabelText(/subject/i)[0];
+  fireEvent.change(subject, { target: { value: 'Changed subject' } });
+  await waitFor(() => expect(screen.getAllByText(/approval not valid/i).length).toBeGreaterThan(0));
+  await waitFor(() => expect(global.fetch.mock.calls.filter(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT').length).toBeGreaterThan(0));
+});
+
+test('setup wizard keeps live discovery off until territory approval is entered', async () => {
+  render(<BusinessDevelopment />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Setup' }));
+  expect(screen.getByText(/Required before any live discovery/i)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/approved territory/i), { target: { value: 'Demo County' } });
+  fireEvent.click(screen.getByRole('button', { name: /save setup/i }));
+  expect(await screen.findByText(/Setup saved\. Live discovery remains off/i)).toBeInTheDocument();
+});
+
+test('rejecting and simulating interest mutate the visible prospect state', async () => {
+  render(<BusinessDevelopment />);
+  expect(await screen.findByText('Harbor Law Firm')).toBeInTheDocument();
+  const harborHeading = screen.getByText('Harbor Law Firm');
+  const harborCard = harborHeading.closest('article');
+  fireEvent.click(Array.from(harborCard.querySelectorAll('button')).find((button) => button.textContent === 'Skip'));
+  expect(await screen.findByText('Harbor Law Firm rejected.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText('Harbor Law Firm')).not.toBeInTheDocument());
+
+  const blueHeading = screen.getByText('Blue Lantern Cafe');
+  const blueCard = blueHeading.closest('article');
+  fireEvent.click(Array.from(blueCard.querySelectorAll('button')).find((button) => button.textContent === 'Simulate interested reply'));
+  expect(await screen.findByText(/Interested reply simulated/i)).toBeInTheDocument();
+  await waitFor(() => {
+    const updatedCard = screen.getByText('Blue Lantern Cafe').closest('article');
+    expect(updatedCard.textContent).toMatch(/Requested review \/ interested reply/);
+    expect(updatedCard.textContent).toMatch(/Prepare the requested complimentary review/);
+  });
+});
+
+test('shows the evidence source URL and pause disables prospect actions', async () => {
+  render(<BusinessDevelopment />);
+  expect((await screen.findAllByText('Evidence source')).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/https:\/\/.*\.example/).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole('button', { name: /pause all/i }));
+  await screen.findByText(/Paused: draft and research actions are disabled/i);
+  const card = screen.getByText('Blue Lantern Cafe').closest('article');
+  for (const label of ['Create draft', 'Simulate interested reply', 'Generate review', 'Skip', 'Never contact']) {
+    expect(Array.from(card.querySelectorAll('button')).find((button) => button.textContent === label)).toBeDisabled();
+  }
+});

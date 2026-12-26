@@ -92,6 +92,7 @@ describe("fleet integrations backend", () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mp-fleet-"));
     process.env.STUDIO_DATA_PATH = path.join(tmpDir, "studio.json");
     process.env.STUDIO_PASSWORD = "test-password";
+    process.env.STUDIO_AUTH_REQUIRED = "1";
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.FLEET_MESH_KEY;
     delete process.env.FLEET_SEARCH_KEY;

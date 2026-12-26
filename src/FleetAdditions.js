@@ -112,11 +112,11 @@ export function FleetDashboard({ onNavigate }) {
 
       {data && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 10, marginBottom: 14 }}>
-          <Stat label="Posts generated" value={data.posts} sub={`${data.fabrication.clean} verified clean`} />
-          <Stat label="Awaiting review" value={data.review.draft} sub="across all campaigns" />
-          <Stat label="Approved" value={data.review.approved} sub={`${data.review.published} published`} />
-          <Stat label="Videos" value={data.videos} sub={`${data.images} images`} />
-          <Stat label="Campaigns" value={data.campaigns} sub={data.fabrication.flagged ? `⚠ ${data.fabrication.flagged} flagged` : "none flagged"} />
+          <Stat label="Posts generated" value={data.posts} sub={`${data.fabrication?.clean ?? 0} verified clean`} />
+          <Stat label="Awaiting review" value={data.review?.draft ?? 0} sub="across all campaigns" />
+          <Stat label="Approved" value={data.review?.approved ?? 0} sub={`${data.review?.published ?? 0} published`} />
+          <Stat label="Videos" value={data.videos} sub={`${data.images ?? 0} images`} />
+          <Stat label="Campaigns" value={data.campaigns} sub={data.fabrication?.flagged ? `⚠ ${data.fabrication?.flagged} flagged` : "none flagged"} />
         </div>
       )}
 
