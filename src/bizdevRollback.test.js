@@ -1,0 +1,36 @@
+/**
+ * @jest-environment node
+ */
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { mergeCurrentSuppressions, rollbackDataFile } = require("../scripts/bizdev-rollback.cjs");
+
+test("rollback preserves opt-outs recorded after the backup", () => {
+  const backup = {
+    version: 1,
+    workspaces: { operator: { suppressions: [{ id: "old", email: "old@example.com", reason: "opt-out" }] } },
+  };
+  const current = {
+    version: 1,
+    workspaces: { operator: { suppressions: [
+      { id: "old", email: "old@example.com", reason: "opt-out" },
+      { id: "new", phone: "5550101", reason: "never-contact" },
+    ] } },
+  };
+  const merged = mergeCurrentSuppressions(JSON.parse(JSON.stringify(backup)), current);
+  expect(merged.workspaces.operator.suppressions).toHaveLength(2);
+  expect(merged.workspaces.operator.suppressions.map((s) => s.id)).toEqual(["old", "new"]);
+});
+
+test("rollbackDataFile writes a safety copy and merged suppression list", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bizdev-rollback-"));
+  const file = path.join(dir, "business-development.json");
+  const backup = path.join(dir, "backup.json");
+  fs.writeFileSync(backup, JSON.stringify({ workspaces: { operator: { suppressions: [] } } }));
+  fs.writeFileSync(file, JSON.stringify({ workspaces: { operator: { suppressions: [{ id: "newer", email: "newer@example.com" }] } } }));
+  const result = rollbackDataFile(file, backup);
+  const restored = JSON.parse(fs.readFileSync(file, "utf8"));
+  expect(restored.workspaces.operator.suppressions[0].id).toBe("newer");
+  expect(fs.existsSync(result.safety)).toBe(true);
+});
