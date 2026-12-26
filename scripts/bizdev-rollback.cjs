@@ -143,6 +143,7 @@ function rollbackDataFile(file, backup) {
     merged = mergeCurrentSuppressions(backupData, { workspaces: { operator: { suppressions: salvaged } } });
     const workspace = operatorWorkspace(merged);
     workspace.paused = true;
+    workspace.pausedAt = new Date().toISOString();
     if (workspace.setup && typeof workspace.setup === "object") workspace.setup.connectionStatus = "Needs attention";
     warnings.push(salvaged.length
       ? `Active file was malformed; salvaged ${salvaged.length} suppression key(s) and paused the restored queue for operator review.`

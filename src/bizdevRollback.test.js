@@ -45,6 +45,7 @@ test("rollbackDataFile restores a valid backup when the active file is malformed
   const restored = JSON.parse(fs.readFileSync(file, "utf8"));
   expect(restored.workspaces.operator.suppressions.map((item) => item.id)).toEqual(expect.arrayContaining(["backup-sup", "post-backup-optout"]));
   expect(restored.workspaces.operator.paused).toBe(true);
+  expect(Date.parse(restored.workspaces.operator.pausedAt)).toBeGreaterThan(0);
   expect(result.warnings[0]).toMatch(/malformed/);
   expect(fs.readFileSync(result.safety, "utf8")).toContain("post-backup-optout");
 });
