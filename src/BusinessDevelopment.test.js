@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import BusinessDevelopment from './BusinessDevelopment';
+import { seedDemoState } from './bizdevLogic';
 
 function mockFetch() {
   global.fetch = jest.fn((url, options = {}) => {
@@ -36,7 +37,7 @@ test('editing approved copy invalidates approval and approval causes no send', a
   const subject = screen.getAllByLabelText(/subject/i)[0];
   fireEvent.change(subject, { target: { value: 'Changed subject' } });
   await waitFor(() => expect(screen.getAllByText(/approval not valid/i).length).toBeGreaterThan(0));
-  await waitFor(() => expect(global.fetch.mock.calls.filter(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT').length).toBeGreaterThan(0));
+  expect(global.fetch.mock.calls.filter(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT')).toHaveLength(0);
 });
 
 test('setup wizard keeps live discovery off until territory approval is entered', async () => {
@@ -78,4 +79,19 @@ test('shows the evidence source URL and pause disables prospect actions', async 
   for (const label of ['Create draft', 'Simulate interested reply', 'Generate review', 'Skip', 'Never contact']) {
     expect(Array.from(card.querySelectorAll('button')).find((button) => button.textContent === label)).toBeDisabled();
   }
+});
+
+test('server-connected records sync to the API without exposure in the offline demo cache', async () => {
+  const serverState = { ...seedDemoState(), mode: 'manual' };
+  global.fetch = jest.fn((url, options = {}) => {
+    if (String(url).includes('/api/bizdev') && (!options.method || options.method === 'GET')) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => serverState });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => serverState });
+  });
+  localStorage.setItem('mp.bizdev.demo', JSON.stringify(seedDemoState()));
+  render(<BusinessDevelopment />);
+  expect(await screen.findByRole('heading', { name: /review queue/i })).toBeInTheDocument();
+  await waitFor(() => expect(global.fetch.mock.calls.some(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT')).toBe(true));
+  expect(localStorage.getItem('mp.bizdev.demo')).toBeNull();
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   complimentaryReview,
   exportCsv,
@@ -55,17 +55,22 @@ export default function BusinessDevelopment() {
   const [csv, setCsv] = useState(null);
   const [mapping, setMapping] = useState({ name: "name", website: "website", email: "email", phone: "phone", industry: "industry", serviceArea: "serviceArea", referralPartner: "referralPartner" });
   const [selectedAssessmentOrg, setSelectedAssessmentOrg] = useState("");
+  const [serverSynced, setServerSynced] = useState(false);
+  const stateRef = useRef(null);
+  const syncRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       let next = null;
       let status = "Manual";
+      let synced = false;
       try {
         const res = await fetch("/api/bizdev");
         if (res.ok) {
           next = await res.json();
           status = "Connected";
+          synced = true;
         }
       } catch {
         next = null;
@@ -77,29 +82,49 @@ export default function BusinessDevelopment() {
       }
       if (!next.organizations.length) next = seedDemoState();
       if (!cancelled) {
+        setServerSynced(synced);
+        syncRef.current = synced;
         setState(next);
-        setServerStatus(next.mode === "demo" && status === "Connected" ? "Demo" : status);
+        stateRef.current = next;
+        setServerStatus(status);
       }
     })();
     return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
+    stateRef.current = state;
+    syncRef.current = serverSynced;
+  }, [state, serverSynced]);
+
+  const persistState = (snapshot, synced) => {
+    if (!snapshot) return;
+    if (!synced) {
+      localStorage.setItem("mp.bizdev.demo", JSON.stringify(snapshot));
+      return;
+    }
+    localStorage.removeItem("mp.bizdev.demo");
+    fetch("/api/bizdev", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(snapshot),
+    }).then((res) => {
+      if (res.ok) setServerStatus("Connected");
+      else if (res.status === 401) setServerStatus("Manual");
+      else setServerStatus("Needs attention");
+    }).catch(() => setServerStatus("Needs attention"));
+  };
+
+  useEffect(() => {
     if (!state) return undefined;
-    const handle = setTimeout(() => {
-      localStorage.setItem("mp.bizdev.demo", JSON.stringify(state));
-      fetch("/api/bizdev", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(state),
-      }).then((res) => {
-        if (res.ok) setServerStatus(state.mode === "demo" ? "Demo" : "Connected");
-        else if (res.status === 401) setServerStatus("Manual");
-        else setServerStatus("Needs attention");
-      }).catch(() => setServerStatus("Manual"));
-    }, 250);
+    const handle = setTimeout(() => persistState(state, serverSynced), 250);
     return () => clearTimeout(handle);
-  }, [state]);
+  }, [state, serverSynced]);
+
+  useEffect(() => () => {
+    persistState(stateRef.current, syncRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const duplicates = useMemo(() => (state ? findDuplicateGroups(state) : []), [state]);
   const ranked = useMemo(() => {
