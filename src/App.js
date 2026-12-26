@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import PowerhouseWorkspace from './PowerhouseWorkspace';
+import BusinessDevelopment from './BusinessDevelopment';
 import { coreInstructions } from './powerhouse';
 import { imageStudioLink, studioSnapshot, studioSyncPlan } from "./studioSync";
 import { GhlPublishPanel, ImageGenerationStudio, IntegrationsStatusBar } from "./FleetIntegrations";
@@ -50,6 +51,7 @@ const SECONDARY_SECTIONS = [
   { id: "bulk", label: "Bulk Generate", icon: "⎘", group: "Create" },
   { id: "repurpose", label: "Repurpose", icon: "♻", group: "Create" },
   { id: "powerhouse", label: "Powerhouse Workflows", icon: "✦", group: "Create" },
+  { id: "bizdev", label: "Business Development", shortLabel: "Biz Dev", icon: "◇", group: "Campaigns" },
   { id: "campaign", label: "Campaign Plan", shortLabel: "Campaigns", icon: "◈", group: "Campaigns" },
   { id: "brand-analysis", label: "Brand Analysis", shortLabel: "Brand Analysis", icon: "◎", group: "Campaigns" },
   { id: "library", label: "Saved Library", icon: "❑", group: "Media" },
@@ -71,8 +73,6 @@ const SECONDARY_SECTIONS = [
   { id: "abtester", label: "A/B Tester", icon: "⇄", group: "Analytics" },
   { id: "reviewer", label: "AI Reviewer", icon: "◉", group: "Analytics" },
 ];
-
-const SECTIONS = [...PRIMARY_SECTIONS, ...SECONDARY_SECTIONS];
 
 const DASHBOARD_QUICK_ACTIONS = [
   {
@@ -138,6 +138,20 @@ const PLATFORMS = ["Instagram", "Facebook", "LinkedIn", "TikTok", "YouTube Short
 const BRAND_VOICES = ["Professional", "Witty", "Bold", "Educational", "Inspirational", "Casual", "Authoritative", "Friendly", "Luxury"];
 const GOALS = ["Awareness", "Engagement", "Lead Generation", "Sales", "Retention", "Recruiting", "Community Growth"];
 const INDUSTRIES = ["", "Retail", "SaaS", "Hospitality", "Healthcare", "Real Estate", "Professional Services", "Fitness", "Food & Beverage", "Education", "Finance", "Beauty", "Home Services", "Nonprofit", "Other"];
+
+function bizdevFlagEnabled() {
+  if (process.env.REACT_APP_BUSINESS_DEV === "1") return true;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("bizdev") === "1") {
+      localStorage.setItem("mp.feature.bizdev", "1");
+      return true;
+    }
+    return localStorage.getItem("mp.feature.bizdev") === "1";
+  } catch {
+    return false;
+  }
+}
 
 function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -3391,6 +3405,7 @@ export default function App() {
   const [integrationsLoading, setIntegrationsLoading] = useState(false);
   const [imagePrefill, setImagePrefill] = useState(null);
   const [syncReady, setSyncReady] = useState(false);
+  const [bizdevEnabled] = useState(() => bizdevFlagEnabled());
 
   const mergeImageLists = (primary, secondary) => {
     const map = new Map();
@@ -3592,7 +3607,8 @@ export default function App() {
     navigateTo("clients");
   };
 
-  const secondaryGroups = SECONDARY_SECTIONS.reduce((acc, s) => {
+  const visibleSecondarySections = SECONDARY_SECTIONS.filter((s) => s.id !== "bizdev" || bizdevEnabled);
+  const secondaryGroups = visibleSecondarySections.reduce((acc, s) => {
     (acc[s.group] = acc[s.group] || []).push(s);
     return acc;
   }, {});
@@ -3773,6 +3789,7 @@ export default function App() {
             }}
           />
         );
+      case "bizdev": return bizdevEnabled ? <BusinessDevelopment /> : <Dashboard library={library} images={images} clients={clients} setActive={navigateTo} onNewClient={openNewClientModal} />;
       case "brief": return <ContentBrief apiKey={apiKey} brief={brief} setBrief={setBrief} client={activeClient} voice={voice} />;
       case "generator": return <Generator apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} ghlStatus={integrations?.ghl} onRefreshIntegrations={refreshIntegrations} />;
       case "bulk": return <BulkGenerate apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} />;

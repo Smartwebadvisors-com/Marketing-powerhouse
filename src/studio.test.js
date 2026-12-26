@@ -63,6 +63,7 @@ describe("studio login and saved records", () => {
   const originalPassword = process.env.STUDIO_PASSWORD;
   const originalData = process.env.STUDIO_DATA_PATH;
   const originalImage = process.env.IMAGE_STUDIO_URL;
+  const originalAuthRequired = process.env.STUDIO_AUTH_REQUIRED;
   let server;
   let dataFile;
 
@@ -71,6 +72,7 @@ describe("studio login and saved records", () => {
     process.env.STUDIO_DATA_PATH = dataFile;
     delete process.env.STUDIO_PASSWORD;
     delete process.env.IMAGE_STUDIO_URL;
+    process.env.STUDIO_AUTH_REQUIRED = "1";
   });
 
   afterEach(async () => {
@@ -80,6 +82,8 @@ describe("studio login and saved records", () => {
     else process.env.STUDIO_DATA_PATH = originalData;
     if (originalImage === undefined) delete process.env.IMAGE_STUDIO_URL;
     else process.env.IMAGE_STUDIO_URL = originalImage;
+    if (originalAuthRequired === undefined) delete process.env.STUDIO_AUTH_REQUIRED;
+    else process.env.STUDIO_AUTH_REQUIRED = originalAuthRequired;
     if (server) {
       await new Promise((resolve) => server.close(resolve));
       server = null;

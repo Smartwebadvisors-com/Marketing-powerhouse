@@ -1,0 +1,182 @@
+import {
+  complimentaryReview,
+  exportCsv,
+  findDuplicateGroups,
+  isSuppressed,
+  normalizeDomain,
+  normalizeEmail,
+  normalizePhone,
+  mergeWorkspaceStates,
+  parseCsv,
+  recommendedNext,
+  scoreOrganization,
+  seedDemoState,
+  workspaceFitsServerLimit,
+  workspaceSizeBytes,
+} from './bizdevLogic';
+
+test('demo seed uses fictional example domains and puts inbound review first', () => {
+  const state = seedDemoState();
+  expect(state.organizations.length).toBeGreaterThanOrEqual(8);
+  expect(state.organizations.every((org) => org.domain.endsWith('.example'))).toBe(true);
+  const inbound = state.organizations.find((org) => org.reviewRequested);
+  expect(recommendedNext(state, inbound).step).toMatch(/complimentary review/i);
+  expect(state.mode).toBe('demo');
+});
+
+test('normalizes domains email and phone without merging branches', () => {
+  expect(normalizeDomain('https://WWW.Example.COM/path?q=1')).toBe('example.com');
+  expect(normalizeEmail(' Owner@Example.COM ')).toBe('owner@example.com');
+  expect(normalizePhone('1 (555) 010-2233')).toBe('5550102233');
+  const state = seedDemoState();
+  const groups = findDuplicateGroups(state);
+  expect(groups.some((group) => group.type === 'shared-domain')).toBe(true);
+  expect(groups.some((group) => group.note.includes('never auto-merge'))).toBe(true);
+});
+
+test('transparent score gives no unsupported points for missing evidence', () => {
+  const state = seedDemoState();
+  const missing = state.organizations.find((org) => org.id === 'quietmissingevidence');
+  const score = scoreOrganization(state, missing);
+  expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(0);
+  expect(score.components.find((c) => c.key === 'freshnessConfidence').points).toBe(0);
+  expect(score.components.every((c) => c.reason && ['zero', 'half', 'full'].includes(c.anchor))).toBe(true);
+});
+
+test('suppression blocks sending regardless of score and survives state recalculation', () => {
+  const state = seedDemoState();
+  const opted = state.organizations.find((org) => org.id === 'mapleoptout');
+  expect(isSuppressed(state, opted)).toBe(true);
+  expect(scoreOrganization(state, opted).blocked).toBe(true);
+  expect(recommendedNext(state, opted).step).toMatch(/do not contact/i);
+});
+
+test('csv parser preserves utf8 and export defuses spreadsheet formulas', () => {
+  const parsed = parseCsv('\uFEFFname,email\nCafé Démo,owner@café.example\n');
+  expect(parsed.records[0].raw.name).toBe('Café Démo');
+  const state = seedDemoState();
+  state.organizations[0].name = '=HYPERLINK("https://bad.example")';
+  expect(exportCsv(state)).toContain("'=HYPERLINK");
+});
+
+test('complimentary review cites evidence and avoids unsupported loss claims', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const review = complimentaryReview(state, org);
+  expect(review.title).toContain(org.name);
+  expect(review.sections.join('\n')).toMatch(/What we reviewed/);
+  expect(review.sections.join('\n')).toMatch(/cannot establish lost sales/i);
+});
+
+test('csv import preserves plus-prefixed email addresses while export still defuses formulas', () => {
+  const parsed = parseCsv('name,email\nPlus Co,+owner@plus.example\n');
+  expect(parsed.records[0].raw.email).toBe('+owner@plus.example');
+});
+
+test('phone-only suppression blocks drafting and scoring', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const contact = state.contacts.find((item) => item.organizationId === org.id);
+  contact.email = '';
+  contact.phone = '5550101';
+  state.suppressions.push({ id: 'sup_phone', phone: '5550101', reason: 'never-contact', createdAt: new Date().toISOString() });
+  expect(isSuppressed(state, org)).toBe(true);
+  expect(scoreOrganization(state, org).blocked).toBe(true);
+});
+
+test('workspace sync merge keeps offline additions, newer edits and suppressions', () => {
+  const server = seedDemoState();
+  server.organizations = server.organizations.slice(0, 1);
+  server.contacts = [];
+  server.suppressions = [];
+  server.updatedAt = '2026-01-01T00:00:00.000Z';
+  const local = seedDemoState();
+  const kept = server.organizations[0];
+  local.organizations = [{ ...kept, status: 'rejected', updatedAt: '2026-01-02T00:00:00.000Z' }, { id: 'offline-new', name: 'Offline Prospect', domain: 'offline.example', createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z' }];
+  local.suppressions = [{ id: 'offline-sup', email: 'offline@example.com', createdAt: '2026-01-02T00:00:00.000Z' }];
+  local.updatedAt = '2026-01-02T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.organizations.some((org) => org.id === 'offline-new')).toBe(true);
+  expect(merged.organizations.find((org) => org.id === kept.id).status).toBe('rejected');
+  expect(merged.suppressions.some((sup) => sup.id === 'offline-sup')).toBe(true);
+});
+
+test('workspace size guard rejects imports too large for durable server persistence', () => {
+  const small = seedDemoState();
+  expect(workspaceFitsServerLimit(small)).toBe(true);
+  const large = { organizations: [{ id: 'x'.repeat(20 * 1024 * 1024) }] };
+  expect(workspaceSizeBytes(large)).toBeGreaterThan(20 * 1024 * 1024);
+  expect(workspaceFitsServerLimit(large)).toBe(false);
+});
+
+test('fresh offline demo cache does not replace approved server settings or pause state', () => {
+  const server = seedDemoState();
+  server.mode = 'manual';
+  server.paused = true;
+  server.setup = { ...server.setup, territory: 'Approved County', connectionStatus: 'Connected' };
+  server.setupComplete = true;
+  server.updatedAt = '2026-01-01T00:00:00.000Z';
+  const untouchedOfflineDemo = seedDemoState();
+  untouchedOfflineDemo.updatedAt = '2027-01-01T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, untouchedOfflineDemo);
+  expect(merged.paused).toBe(true);
+  expect(merged.setup.territory).toBe('Approved County');
+  expect(merged.mode).toBe('manual');
+});
+
+test('fresh offline demo copies do not replace edited server prospects or drafts', () => {
+  const server = seedDemoState();
+  server.mode = 'manual';
+  server.organizations[0] = { ...server.organizations[0], status: 'rejected', updatedAt: '2026-01-01T00:00:00.000Z' };
+  server.drafts[0] = { ...server.drafts[0], body: 'Larry’s edited copy', updatedAt: '2026-01-01T00:00:00.000Z' };
+  const untouchedOfflineDemo = seedDemoState();
+  untouchedOfflineDemo.updatedAt = '2027-01-01T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, untouchedOfflineDemo);
+  expect(merged.organizations.find((org) => org.id === server.organizations[0].id).status).toBe('rejected');
+  expect(merged.drafts.find((draft) => draft.id === server.drafts[0].id).body).toBe('Larry’s edited copy');
+});
+
+test('offline-approved setup wins first sync to an uninitialized server', () => {
+  const server = seedDemoState();
+  server.setup = { ...server.setup, territory: '', industries: [], desiredCustomer: '', service: '' };
+  server.setupComplete = false;
+  server.mode = 'demo';
+  const local = seedDemoState();
+  local.setup = { ...local.setup, territory: 'Approved County' };
+  local.setupComplete = true;
+  local.mode = 'manual';
+  local.setupUpdatedAt = '2026-01-03T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.setup.territory).toBe('Approved County');
+  expect(merged.setupComplete).toBe(true);
+  expect(merged.mode).toBe('manual');
+});
+
+test('newer cleared territory carries incomplete setup state through sync', () => {
+  const server = seedDemoState();
+  server.setup = { ...server.setup, territory: 'Approved County' };
+  server.setupComplete = true;
+  server.mode = 'manual';
+  server.setupUpdatedAt = '2026-01-01T00:00:00.000Z';
+  const local = seedDemoState();
+  local.setup = { ...local.setup, territory: '' };
+  local.setupComplete = false;
+  local.mode = 'demo';
+  local.setupUpdatedAt = '2026-01-02T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.setup.territory).toBe('');
+  expect(merged.setupComplete).toBe(false);
+  expect(merged.mode).toBe('demo');
+});
+
+test('newer explicit resume wins over an older paused copy', () => {
+  const server = seedDemoState();
+  server.paused = true;
+  server.pausedAt = '2026-01-01T00:00:00.000Z';
+  const local = seedDemoState();
+  local.paused = false;
+  local.pausedAt = '2026-01-02T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.paused).toBe(false);
+  expect(merged.pausedAt).toBe(local.pausedAt);
+});
