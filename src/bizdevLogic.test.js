@@ -108,3 +108,30 @@ test('workspace size guard rejects imports too large for durable server persiste
   expect(workspaceSizeBytes(large)).toBeGreaterThan(20 * 1024 * 1024);
   expect(workspaceFitsServerLimit(large)).toBe(false);
 });
+
+test('fresh offline demo cache does not replace approved server settings or pause state', () => {
+  const server = seedDemoState();
+  server.mode = 'manual';
+  server.paused = true;
+  server.setup = { ...server.setup, territory: 'Approved County', connectionStatus: 'Connected' };
+  server.setupComplete = true;
+  server.updatedAt = '2026-01-01T00:00:00.000Z';
+  const untouchedOfflineDemo = seedDemoState();
+  untouchedOfflineDemo.updatedAt = '2027-01-01T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, untouchedOfflineDemo);
+  expect(merged.paused).toBe(true);
+  expect(merged.setup.territory).toBe('Approved County');
+  expect(merged.mode).toBe('manual');
+});
+
+test('fresh offline demo copies do not replace edited server prospects or drafts', () => {
+  const server = seedDemoState();
+  server.mode = 'manual';
+  server.organizations[0] = { ...server.organizations[0], status: 'rejected', updatedAt: '2026-01-01T00:00:00.000Z' };
+  server.drafts[0] = { ...server.drafts[0], body: 'Larry’s edited copy', updatedAt: '2026-01-01T00:00:00.000Z' };
+  const untouchedOfflineDemo = seedDemoState();
+  untouchedOfflineDemo.updatedAt = '2027-01-01T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, untouchedOfflineDemo);
+  expect(merged.organizations.find((org) => org.id === server.organizations[0].id).status).toBe('rejected');
+  expect(merged.drafts.find((draft) => draft.id === server.drafts[0].id).body).toBe('Larry’s edited copy');
+});

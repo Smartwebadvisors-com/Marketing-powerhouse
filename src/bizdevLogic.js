@@ -95,7 +95,48 @@ function stableRecordKey(item, index) {
   return `key:${[item.organizationId, item.draftId, item.email, item.domain, item.phone, item.type, item.title].filter(Boolean).join("|") || index}`;
 }
 
-function mergeRecordLists(serverList, localList) {
+const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches"];
+const TIMESTAMP_KEYS = new Set(["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"]);
+let canonicalSeedCache = null;
+
+function stableMergeValue(value) {
+  if (Array.isArray(value)) return value.map(stableMergeValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().filter((key) => !TIMESTAMP_KEYS.has(key) && key !== "revision").map((key) => [key, stableMergeValue(value[key])]));
+  }
+  return value;
+}
+
+function canonicalSeedMap() {
+  if (canonicalSeedCache) return canonicalSeedCache;
+  const seed = seedDemoState();
+  canonicalSeedCache = new Map();
+  MERGE_COLLECTIONS.forEach((collection) => {
+    (seed[collection] || []).forEach((item) => {
+      if (item && item.id) canonicalSeedCache.set(`${collection}:${item.id}`, JSON.stringify(stableMergeValue(item)));
+    });
+  });
+  return canonicalSeedCache;
+}
+
+function isCanonicalSeedRecord(collection, item) {
+  if (!item || !item.id) return false;
+  return canonicalSeedMap().get(`${collection}:${item.id}`) === JSON.stringify(stableMergeValue(item));
+}
+
+function sameMeaningfulSetup(setup, canonical) {
+  const a = setup && typeof setup === "object" ? setup : {};
+  const b = canonical && typeof canonical === "object" ? canonical : {};
+  return ["brand", "territory", "desiredCustomer", "service", "timeZone", "excludedCompanies"].every((key) => String(a[key] || "") === String(b[key] || ""))
+    && JSON.stringify(a.industries || []) === JSON.stringify(b.industries || [])
+    && Number(a.researchCap || 5) === Number(b.researchCap || 5);
+}
+
+function isCanonicalDemoSetup(setup) {
+  return sameMeaningfulSetup(setup, seedDemoState().setup);
+}
+
+function mergeRecordLists(collection, serverList, localList) {
   const merged = [];
   const positions = new Map();
   const add = (item, index, preferLocal) => {
@@ -107,6 +148,13 @@ function mergeRecordLists(serverList, localList) {
     }
     const position = positions.get(key);
     const existing = merged[position];
+    const existingCanonical = isCanonicalSeedRecord(collection, existing);
+    const nextCanonical = isCanonicalSeedRecord(collection, item);
+    if (nextCanonical && !existingCanonical) return;
+    if (!nextCanonical && existingCanonical) {
+      merged[position] = item;
+      return;
+    }
     const existingTime = recordTime(existing);
     const nextTime = recordTime(item);
     if (nextTime > existingTime || (nextTime === existingTime && preferLocal)) merged[position] = item;
@@ -116,6 +164,14 @@ function mergeRecordLists(serverList, localList) {
   return merged;
 }
 
+function chooseSetup(server, local, newer) {
+  const serverCanonical = isCanonicalDemoSetup(server.setup);
+  const localCanonical = isCanonicalDemoSetup(local.setup);
+  if (localCanonical && !serverCanonical) return { ...(server.setup || {}) };
+  if (serverCanonical && !localCanonical) return { ...(local.setup || {}) };
+  return { ...(newer.setup || {}) };
+}
+
 export function mergeWorkspaceStates(serverState, localState) {
   const server = serverState && typeof serverState === "object" ? serverState : {};
   const local = localState && typeof localState === "object" ? localState : {};
@@ -123,14 +179,16 @@ export function mergeWorkspaceStates(serverState, localState) {
   const localTime = timeValue(local.updatedAt);
   const newer = localTime >= serverTime ? local : server;
   const older = newer === local ? server : local;
-  const collections = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches"];
   const merged = {
     ...older,
     ...newer,
-    setup: { ...(older.setup || {}), ...(newer.setup || {}) },
+    setup: chooseSetup(server, local, newer),
+    paused: Boolean(server.paused) || Boolean(local.paused),
+    setupComplete: Boolean(server.setupComplete) || Boolean(local.setupComplete),
+    mode: server.mode === "manual" || local.mode === "manual" ? "manual" : newer.mode,
   };
-  collections.forEach((key) => {
-    merged[key] = mergeRecordLists(server[key], local[key]);
+  MERGE_COLLECTIONS.forEach((key) => {
+    merged[key] = mergeRecordLists(key, server[key], local[key]);
   });
   merged.updatedAt = new Date(Math.max(serverTime, localTime, Date.now())).toISOString();
   return merged;
