@@ -64,7 +64,7 @@ export function parseCsv(text) {
     headers,
     records: rows.slice(1).map((values, index) => ({
       rowNumber: index + 2,
-      raw: Object.fromEntries(headers.map((h, i) => [h, safeCsvCell(values[i] || "")])),
+      raw: Object.fromEntries(headers.map((h, i) => [h, values[i] || ""])),
     })),
   };
 }
@@ -267,7 +267,8 @@ export function isSuppressed(state, org, contacts = null) {
   const domain = normalizeDomain(org.domain || org.website);
   const contactList = contacts || state.contacts.filter((c) => c.organizationId === org.id);
   const emails = contactList.map((c) => normalizeEmail(c.email));
-  return state.suppressions.some((s) => (s.domain && normalizeDomain(s.domain) === domain) || (s.email && emails.includes(normalizeEmail(s.email))));
+  const phones = contactList.map((c) => normalizePhone(c.phone));
+  return org.status === "suppressed" || state.suppressions.some((s) => (s.domain && normalizeDomain(s.domain) === domain) || (s.email && emails.includes(normalizeEmail(s.email))) || (s.phone && phones.includes(normalizePhone(s.phone))));
 }
 
 export function findDuplicateGroups(state) {

@@ -336,7 +336,7 @@ export default function BusinessDevelopment() {
     const current = draft.organizations.find((item) => item.id === org.id);
     if (!current) return;
     const contacts = draft.contacts.filter((c) => c.organizationId === org.id);
-    draft.suppressions.push({ id: uid("sup"), email: contacts[0]?.email || "", domain: normalizeDomain(org.domain), reason: "never-contact", createdAt: isoNow(), source: "operator action" });
+    draft.suppressions.push({ id: uid("sup"), email: contacts[0]?.email || "", phone: contacts[0]?.phone || "", domain: normalizeDomain(org.domain), reason: "never-contact", createdAt: isoNow(), source: "operator action" });
     current.status = "suppressed";
     current.updatedAt = isoNow();
     addActivity(draft, org.id, "suppressed", "Never contact selected; minimal suppression retained");

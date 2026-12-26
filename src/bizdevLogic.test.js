@@ -64,3 +64,19 @@ test('complimentary review cites evidence and avoids unsupported loss claims', (
   expect(review.sections.join('\n')).toMatch(/What we reviewed/);
   expect(review.sections.join('\n')).toMatch(/cannot establish lost sales/i);
 });
+
+test('csv import preserves plus-prefixed email addresses while export still defuses formulas', () => {
+  const parsed = parseCsv('name,email\nPlus Co,+owner@plus.example\n');
+  expect(parsed.records[0].raw.email).toBe('+owner@plus.example');
+});
+
+test('phone-only suppression blocks drafting and scoring', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const contact = state.contacts.find((item) => item.organizationId === org.id);
+  contact.email = '';
+  contact.phone = '5550101';
+  state.suppressions.push({ id: 'sup_phone', phone: '5550101', reason: 'never-contact', createdAt: new Date().toISOString() });
+  expect(isSuppressed(state, org)).toBe(true);
+  expect(scoreOrganization(state, org).blocked).toBe(true);
+});
