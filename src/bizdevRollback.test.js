@@ -40,9 +40,11 @@ test("rollbackDataFile restores a valid backup when the active file is malformed
   const file = path.join(dir, "business-development.json");
   const backup = path.join(dir, "backup.json");
   fs.writeFileSync(backup, JSON.stringify({ workspaces: { operator: { suppressions: [{ id: "backup-sup" }] } } }));
-  fs.writeFileSync(file, "{ damaged json");
+  fs.writeFileSync(file, "{\"workspaces\": {\"operator\": {\"suppressions\": [{\"id\": \"post-backup-optout\", \"email\": \"newer@example.com\", \"reason\": \"opt-out\"}] damaged");
   const result = rollbackDataFile(file, backup);
   const restored = JSON.parse(fs.readFileSync(file, "utf8"));
-  expect(restored.workspaces.operator.suppressions[0].id).toBe("backup-sup");
-  expect(fs.readFileSync(result.safety, "utf8")).toBe("{ damaged json");
+  expect(restored.workspaces.operator.suppressions.map((item) => item.id)).toEqual(expect.arrayContaining(["backup-sup", "post-backup-optout"]));
+  expect(restored.workspaces.operator.paused).toBe(true);
+  expect(result.warnings[0]).toMatch(/malformed/);
+  expect(fs.readFileSync(result.safety, "utf8")).toContain("post-backup-optout");
 });
