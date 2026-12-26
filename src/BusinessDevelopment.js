@@ -12,6 +12,8 @@ import {
   recommendedNext,
   scoreOrganization,
   seedDemoState,
+  workspaceFitsServerLimit,
+  workspaceSizeBytes,
   uid,
   isoNow,
 } from "./bizdevLogic";
@@ -45,6 +47,26 @@ function downloadText(filename, text, type = "text/plain") {
 
 function Field({ label, children, hint }) {
   return <label className="bd-field"><span>{label}</span>{children}{hint ? <small>{hint}</small> : null}</label>;
+}
+
+function addImportRows(draft, valid, totalRows, fileName) {
+  const batch = { id: uid("batch"), fileName, createdAt: isoNow(), organizationIds: [], contactIds: [], skipped: totalRows - valid.length, undone: false };
+  valid.forEach((row) => {
+    const id = uid("org");
+    batch.organizationIds.push(id);
+    draft.organizations.unshift({
+      id, name: row.name, alternateNames: [], industry: row.industry, branch: "Main", serviceArea: row.serviceArea,
+      website: row.domain ? `https://${row.domain}` : "", domain: row.domain, source: "csv-import", firstSource: "csv-import", referralPartner: row.referralPartner,
+      status: row.suppressed ? "suppressed" : "new", inbound: false, interested: false, reviewRequested: false, createdAt: isoNow(), updatedAt: isoNow(), importBatchId: batch.id,
+    });
+    if (row.email || row.phone) {
+      const cid = uid("ct");
+      batch.contactIds.push(cid);
+      draft.contacts.push({ id: cid, organizationId: id, name: "Imported contact", email: row.email, phone: row.phone, role: "unknown", createdAt: isoNow(), importBatchId: batch.id });
+    }
+  });
+  draft.importBatches.unshift(batch);
+  draft.activities.unshift({ id: uid("act"), organizationId: "", type: "csv-import", note: `${batch.organizationIds.length} rows imported; ${batch.skipped} skipped for review`, at: isoNow() });
 }
 
 export default function BusinessDevelopment() {
@@ -273,25 +295,15 @@ export default function BusinessDevelopment() {
       setNotice("No valid new rows to import.");
       return;
     }
-    update((draft) => {
-      const batch = { id: uid("batch"), fileName: csv.fileName, createdAt: isoNow(), organizationIds: [], contactIds: [], skipped: csvPreview.length - valid.length, undone: false };
-      valid.forEach((row) => {
-        const id = uid("org");
-        batch.organizationIds.push(id);
-        draft.organizations.unshift({
-          id, name: row.name, alternateNames: [], industry: row.industry, branch: "Main", serviceArea: row.serviceArea,
-          website: row.domain ? `https://${row.domain}` : "", domain: row.domain, source: "csv-import", firstSource: "csv-import", referralPartner: row.referralPartner,
-          status: row.suppressed ? "suppressed" : "new", inbound: false, interested: false, reviewRequested: false, createdAt: isoNow(), updatedAt: isoNow(), importBatchId: batch.id,
-        });
-        if (row.email || row.phone) {
-          const cid = uid("ct");
-          batch.contactIds.push(cid);
-          draft.contacts.push({ id: cid, organizationId: id, name: "Imported contact", email: row.email, phone: row.phone, role: "unknown", createdAt: isoNow(), importBatchId: batch.id });
-        }
-      });
-      draft.importBatches.unshift(batch);
-      draft.activities.unshift({ id: uid("act"), organizationId: "", type: "csv-import", note: `${batch.organizationIds.length} rows imported; ${batch.skipped} skipped for review`, at: isoNow() });
-    }, `${valid.length} rows imported. Duplicates and errors were skipped, not merged.`);
+    const prospective = clone(state);
+    addImportRows(prospective, valid, csvPreview.length, csv.fileName);
+    prospective.updatedAt = isoNow();
+    if (!workspaceFitsServerLimit(prospective)) {
+      setNotice(`This import would make the workspace ${Math.ceil(workspaceSizeBytes(prospective) / (1024 * 1024))} MB, above the 20 MB persistence limit. Split the CSV and import it in smaller parts; nothing was imported.`);
+      return;
+    }
+    setState(prospective);
+    setNotice(`${valid.length} rows imported. Duplicates and errors were skipped, not merged.`);
     setCsv(null);
   };
 

@@ -1,4 +1,14 @@
 export const BIZDEV_VERSION = 1;
+export const BIZDEV_SERVER_LIMIT_BYTES = 25 * 1024 * 1024;
+export const BIZDEV_CLIENT_LIMIT_BYTES = 20 * 1024 * 1024;
+
+export function workspaceSizeBytes(state) {
+  return new Blob([JSON.stringify(state || {})]).size;
+}
+
+export function workspaceFitsServerLimit(state) {
+  return workspaceSizeBytes(state) <= BIZDEV_CLIENT_LIMIT_BYTES;
+}
 
 export function uid(prefix = "bd") {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;

@@ -155,7 +155,7 @@ function mountBizdev(app) {
     res.json(readStore().workspaces.operator);
   });
 
-  app.put("/api/bizdev", express.json({ limit: "2mb" }), (req, res) => {
+  app.put("/api/bizdev", express.json({ limit: "25mb" }), (req, res) => {
     const store = readStore();
     store.workspaces.operator = sanitizeState(req.body);
     res.json(writeStore(store).workspaces.operator);

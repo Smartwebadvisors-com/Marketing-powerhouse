@@ -11,6 +11,8 @@ import {
   recommendedNext,
   scoreOrganization,
   seedDemoState,
+  workspaceFitsServerLimit,
+  workspaceSizeBytes,
 } from './bizdevLogic';
 
 test('demo seed uses fictional example domains and puts inbound review first', () => {
@@ -97,4 +99,12 @@ test('workspace sync merge keeps offline additions, newer edits and suppressions
   expect(merged.organizations.some((org) => org.id === 'offline-new')).toBe(true);
   expect(merged.organizations.find((org) => org.id === kept.id).status).toBe('rejected');
   expect(merged.suppressions.some((sup) => sup.id === 'offline-sup')).toBe(true);
+});
+
+test('workspace size guard rejects imports too large for durable server persistence', () => {
+  const small = seedDemoState();
+  expect(workspaceFitsServerLimit(small)).toBe(true);
+  const large = { organizations: [{ id: 'x'.repeat(20 * 1024 * 1024) }] };
+  expect(workspaceSizeBytes(large)).toBeGreaterThan(20 * 1024 * 1024);
+  expect(workspaceFitsServerLimit(large)).toBe(false);
 });
