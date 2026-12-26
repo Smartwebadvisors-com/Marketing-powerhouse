@@ -61,7 +61,7 @@ Every PUT writes `data/business-development.json.backup-<timestamp>` before repl
 node scripts/bizdev-rollback.cjs /path/to/business-development.json.backup-<timestamp>
 ```
 
-The script first writes a `before-rollback` safety copy. Rollback does not delete any suppression already needed for legal/operator safety; review suppressions after restoring old data.
+The script first writes a `before-rollback` safety copy, then unions suppression records from the active file into the restored backup so newer opt-outs continue to block drafting. Review restored records after rollback; suppressions are intentionally fail-closed.
 
 ## Five-minute fictional demo script
 
@@ -99,7 +99,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# 10 passed, 10 total; 57 passed, 57 total
+# 11 passed, 11 total; 62 passed, 62 total
 
 npm run build
 # Compiled successfully
