@@ -43,9 +43,14 @@ function rollbackDataFile(file, backup) {
   if (!fs.existsSync(file)) throw new Error(`Current data file not found: ${file}`);
   const safety = `${file}.before-rollback-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   fs.copyFileSync(file, safety);
-  const current = JSON.parse(fs.readFileSync(file, "utf8"));
+  let current = null;
+  try {
+    current = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    current = null;
+  }
   const backupData = JSON.parse(fs.readFileSync(resolved, "utf8"));
-  const merged = mergeCurrentSuppressions(backupData, current);
+  const merged = current ? mergeCurrentSuppressions(backupData, current) : backupData;
   fs.writeFileSync(file, JSON.stringify(merged, null, 2));
   return { safety, suppressions: operatorWorkspace(merged).suppressions.length };
 }

@@ -34,3 +34,15 @@ test("rollbackDataFile writes a safety copy and merged suppression list", () => 
   expect(restored.workspaces.operator.suppressions[0].id).toBe("newer");
   expect(fs.existsSync(result.safety)).toBe(true);
 });
+
+test("rollbackDataFile restores a valid backup when the active file is malformed", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bizdev-rollback-damaged-"));
+  const file = path.join(dir, "business-development.json");
+  const backup = path.join(dir, "backup.json");
+  fs.writeFileSync(backup, JSON.stringify({ workspaces: { operator: { suppressions: [{ id: "backup-sup" }] } } }));
+  fs.writeFileSync(file, "{ damaged json");
+  const result = rollbackDataFile(file, backup);
+  const restored = JSON.parse(fs.readFileSync(file, "utf8"));
+  expect(restored.workspaces.operator.suppressions[0].id).toBe("backup-sup");
+  expect(fs.readFileSync(result.safety, "utf8")).toBe("{ damaged json");
+});
