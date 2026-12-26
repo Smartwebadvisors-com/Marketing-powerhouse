@@ -4,6 +4,7 @@ import {
   exportCsv,
   findDuplicateGroups,
   makeDraft,
+  mergeWorkspaceStates,
   normalizeDomain,
   normalizeEmail,
   normalizePhone,
@@ -65,19 +66,26 @@ export default function BusinessDevelopment() {
       let next = null;
       let status = "Manual";
       let synced = false;
+      let cached = null;
+      try {
+        const rawLocal = localStorage.getItem("mp.bizdev.demo");
+        cached = rawLocal ? JSON.parse(rawLocal) : null;
+      } catch {
+        cached = null;
+      }
       try {
         const res = await fetch("/api/bizdev");
         if (res.ok) {
           next = await res.json();
           status = "Connected";
           synced = true;
+          if (cached && Array.isArray(cached.organizations)) next = mergeWorkspaceStates(next, cached);
         }
       } catch {
         next = null;
       }
       if (!next || !Array.isArray(next.organizations)) {
-        const local = localStorage.getItem("mp.bizdev.demo");
-        next = local ? JSON.parse(local) : seedDemoState();
+        next = cached || seedDemoState();
         status = next.mode === "demo" ? "Demo" : "Manual";
       }
       if (!next.organizations.length) next = seedDemoState();
@@ -103,14 +111,15 @@ export default function BusinessDevelopment() {
       localStorage.setItem("mp.bizdev.demo", JSON.stringify(snapshot));
       return;
     }
-    localStorage.removeItem("mp.bizdev.demo");
     fetch("/api/bizdev", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(snapshot),
     }).then((res) => {
-      if (res.ok) setServerStatus("Connected");
-      else if (res.status === 401) setServerStatus("Manual");
+      if (res.ok) {
+        localStorage.removeItem("mp.bizdev.demo");
+        setServerStatus("Connected");
+      } else if (res.status === 401) setServerStatus("Manual");
       else setServerStatus("Needs attention");
     }).catch(() => setServerStatus("Needs attention"));
   };
@@ -137,6 +146,7 @@ export default function BusinessDevelopment() {
     setState((current) => {
       const next = clone(current);
       fn(next);
+      next.updatedAt = isoNow();
       return next;
     });
     if (message) setNotice(message);

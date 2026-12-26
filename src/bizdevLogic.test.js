@@ -6,6 +6,7 @@ import {
   normalizeDomain,
   normalizeEmail,
   normalizePhone,
+  mergeWorkspaceStates,
   parseCsv,
   recommendedNext,
   scoreOrganization,
@@ -79,4 +80,21 @@ test('phone-only suppression blocks drafting and scoring', () => {
   state.suppressions.push({ id: 'sup_phone', phone: '5550101', reason: 'never-contact', createdAt: new Date().toISOString() });
   expect(isSuppressed(state, org)).toBe(true);
   expect(scoreOrganization(state, org).blocked).toBe(true);
+});
+
+test('workspace sync merge keeps offline additions, newer edits and suppressions', () => {
+  const server = seedDemoState();
+  server.organizations = server.organizations.slice(0, 1);
+  server.contacts = [];
+  server.suppressions = [];
+  server.updatedAt = '2026-01-01T00:00:00.000Z';
+  const local = seedDemoState();
+  const kept = server.organizations[0];
+  local.organizations = [{ ...kept, status: 'rejected', updatedAt: '2026-01-02T00:00:00.000Z' }, { id: 'offline-new', name: 'Offline Prospect', domain: 'offline.example', createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z' }];
+  local.suppressions = [{ id: 'offline-sup', email: 'offline@example.com', createdAt: '2026-01-02T00:00:00.000Z' }];
+  local.updatedAt = '2026-01-02T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.organizations.some((org) => org.id === 'offline-new')).toBe(true);
+  expect(merged.organizations.find((org) => org.id === kept.id).status).toBe('rejected');
+  expect(merged.suppressions.some((sup) => sup.id === 'offline-sup')).toBe(true);
 });

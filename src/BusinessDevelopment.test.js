@@ -95,3 +95,23 @@ test('server-connected records sync to the API without exposure in the offline d
   await waitFor(() => expect(global.fetch.mock.calls.some(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT')).toBe(true));
   expect(localStorage.getItem('mp.bizdev.demo')).toBeNull();
 });
+
+test('reconnecting merges offline prospects into the server queue before clearing the cache', async () => {
+  const serverState = { ...seedDemoState(), mode: 'manual', organizations: [], contacts: [] };
+  const offlineState = seedDemoState();
+  offlineState.mode = 'manual';
+  offlineState.organizations.unshift({ id: 'offline-only', name: 'Offline Only Co', domain: 'offline-only.example', industry: 'Contractor', branch: 'Main', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  global.fetch = jest.fn((url, options = {}) => {
+    if (String(url).includes('/api/bizdev') && (!options.method || options.method === 'GET')) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => serverState });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => serverState });
+  });
+  localStorage.setItem('mp.bizdev.demo', JSON.stringify(offlineState));
+  render(<BusinessDevelopment />);
+  expect(await screen.findByRole('heading', { name: /review queue/i })).toBeInTheDocument();
+  await waitFor(() => expect(global.fetch.mock.calls.some(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT')).toBe(true));
+  const put = global.fetch.mock.calls.find(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT');
+  expect(put[1].body).toContain('offline-only');
+  await waitFor(() => expect(localStorage.getItem('mp.bizdev.demo')).toBeNull());
+});

@@ -15,6 +15,7 @@ function emptyState() {
     mode: "demo",
     paused: false,
     setupComplete: false,
+    updatedAt: "",
     setup: {
       brand: "Smart Web Advisors",
       territory: "",
@@ -61,6 +62,7 @@ function sanitizeState(input) {
     mode: ["demo", "manual"].includes(src.mode) ? src.mode : base.mode,
     paused: bool(src.paused),
     setupComplete: bool(src.setupComplete),
+    updatedAt: str(src.updatedAt),
     setup: {
       brand: str(setup.brand, base.setup.brand),
       territory: str(setup.territory),

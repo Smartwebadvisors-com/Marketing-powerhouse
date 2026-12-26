@@ -69,12 +69,70 @@ export function parseCsv(text) {
   };
 }
 
+function timeValue(value) {
+  const time = Date.parse(value || "");
+  return Number.isFinite(time) ? time : 0;
+}
+
+function recordTime(item) {
+  if (!item || typeof item !== "object") return 0;
+  return Math.max(...["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"].map((key) => timeValue(item[key])));
+}
+
+function stableRecordKey(item, index) {
+  if (!item || typeof item !== "object") return `row:${index}`;
+  if (item.id) return `id:${item.id}`;
+  return `key:${[item.organizationId, item.draftId, item.email, item.domain, item.phone, item.type, item.title].filter(Boolean).join("|") || index}`;
+}
+
+function mergeRecordLists(serverList, localList) {
+  const merged = [];
+  const positions = new Map();
+  const add = (item, index, preferLocal) => {
+    const key = stableRecordKey(item, index);
+    if (!positions.has(key)) {
+      positions.set(key, merged.length);
+      merged.push(item);
+      return;
+    }
+    const position = positions.get(key);
+    const existing = merged[position];
+    const existingTime = recordTime(existing);
+    const nextTime = recordTime(item);
+    if (nextTime > existingTime || (nextTime === existingTime && preferLocal)) merged[position] = item;
+  };
+  (Array.isArray(serverList) ? serverList : []).forEach((item, index) => add(item, index, false));
+  (Array.isArray(localList) ? localList : []).forEach((item, index) => add(item, index, true));
+  return merged;
+}
+
+export function mergeWorkspaceStates(serverState, localState) {
+  const server = serverState && typeof serverState === "object" ? serverState : {};
+  const local = localState && typeof localState === "object" ? localState : {};
+  const serverTime = timeValue(server.updatedAt);
+  const localTime = timeValue(local.updatedAt);
+  const newer = localTime >= serverTime ? local : server;
+  const older = newer === local ? server : local;
+  const collections = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches"];
+  const merged = {
+    ...older,
+    ...newer,
+    setup: { ...(older.setup || {}), ...(newer.setup || {}) },
+  };
+  collections.forEach((key) => {
+    merged[key] = mergeRecordLists(server[key], local[key]);
+  });
+  merged.updatedAt = new Date(Math.max(serverTime, localTime, Date.now())).toISOString();
+  return merged;
+}
+
 export function emptyBizdevState() {
   return {
     version: BIZDEV_VERSION,
     mode: "demo",
     paused: false,
     setupComplete: false,
+    updatedAt: isoNow(),
     setup: {
       brand: "Smart Web Advisors",
       territory: "",
