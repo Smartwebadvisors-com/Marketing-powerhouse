@@ -95,17 +95,28 @@ function salvageSuppressions(text) {
     });
     searchFrom = keyIndex + '"suppressions"'.length;
   }
-  const scalarSection = text.slice(Math.max(0, text.indexOf('"suppressions"')), Math.min(text.length, text.indexOf('"suppressions"') + 20000));
-  const scalarPatterns = [
-    ["email", /"email"\s*:\s*"([^"]+)"/g],
-    ["domain", /"domain"\s*:\s*"([^"]+)"/g],
-    ["phone", /"phone"\s*:\s*"([^"]+)"/g],
-  ];
-  scalarPatterns.forEach(([field, pattern]) => {
-    for (const match of scalarSection.matchAll(pattern)) {
-      add({ id: `salvaged_${field}_${match[1].replace(/[^a-z0-9]+/gi, "_")}`, [field]: match[1] });
+  const firstSuppressionKey = text.indexOf('"suppressions"');
+  if (firstSuppressionKey !== -1) {
+    const arrayStart = text.indexOf("[", firstSuppressionKey);
+    if (arrayStart !== -1) {
+      const arrayEnd = text.indexOf("]", arrayStart);
+      const nextCollection = text.slice(arrayStart + 1).search(/\n\s*"(assessments|outcomes|importBatches|organizations|contacts|evidence|activities|drafts|approvals|tasks)"\s*:/);
+      const candidates = [text.length, arrayStart + 20000];
+      if (arrayEnd !== -1) candidates.push(arrayEnd + 1);
+      if (nextCollection !== -1) candidates.push(arrayStart + 1 + nextCollection);
+      const scalarSection = text.slice(arrayStart, Math.min(...candidates));
+      const scalarPatterns = [
+        ["email", /"email"\s*:\s*"([^"]+)"/g],
+        ["domain", /"domain"\s*:\s*"([^"]+)"/g],
+        ["phone", /"phone"\s*:\s*"([^"]+)"/g],
+      ];
+      scalarPatterns.forEach(([field, pattern]) => {
+        for (const match of scalarSection.matchAll(pattern)) {
+          add({ id: `salvaged_${field}_${match[1].replace(/[^a-z0-9]+/gi, "_")}`, [field]: match[1] });
+        }
+      });
     }
-  });
+  }
   return salvaged;
 }
 

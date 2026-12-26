@@ -4,7 +4,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { mergeCurrentSuppressions, rollbackDataFile } = require("../scripts/bizdev-rollback.cjs");
+const { mergeCurrentSuppressions, rollbackDataFile, salvageSuppressions } = require("../scripts/bizdev-rollback.cjs");
 
 test("rollback preserves opt-outs recorded after the backup", () => {
   const backup = {
@@ -47,4 +47,14 @@ test("rollbackDataFile restores a valid backup when the active file is malformed
   expect(restored.workspaces.operator.paused).toBe(true);
   expect(result.warnings[0]).toMatch(/malformed/);
   expect(fs.readFileSync(result.safety, "utf8")).toContain("post-backup-optout");
+});
+
+test("salvage does not treat prospects as opt-outs when damage occurs before suppressions", () => {
+  const damagedBeforeSuppressions = JSON.stringify({
+    workspaces: { operator: {
+      organizations: [{ id: "org1", domain: "ordinary.example" }],
+      contacts: [{ id: "ct1", email: "owner@ordinary.example", phone: "5550101" }],
+    } },
+  }).slice(0, 120);
+  expect(salvageSuppressions(damagedBeforeSuppressions)).toEqual([]);
 });
