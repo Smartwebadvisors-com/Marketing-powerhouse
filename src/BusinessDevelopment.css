@@ -81,7 +81,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .bd-selected { border-color: #00d4b0; box-shadow: 0 0 0 2px rgba(0,212,176,.2), 0 12px 28px rgba(0,0,0,.18); }
 .bd-file-link { display: inline-flex; align-items: center; min-height: 44px; border-radius: 9px; padding: 10px 13px; background: #00d4b0; color: #04141a; font-weight: 800; text-decoration: none; white-space: nowrap; }
 .bd-file-link:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(0,0,0,.24); }
-.bd-check { display: flex; gap: 10px; align-items: center; color: #dce7fa; margin: 10px 0 14px; line-height: 1.45; }
+.bd-check { display: flex; gap: 10px; align-items: center; min-height: 44px; color: #dce7fa; margin: 10px 0 14px; line-height: 1.45; padding: 4px 0; }
 .bd-check input { width: 20px; height: 20px; accent-color: #00d4b0; flex: 0 0 auto; }
 .bd-honeypot { position: absolute !important; left: -10000px !important; width: 1px !important; height: 1px !important; opacity: 0 !important; }
 .bd-paid-form { border-color: #31527a; }

@@ -5,7 +5,14 @@ const MAX_BYTES = 300 * 1024;
 const MAX_REDIRECTS = 2;
 const TIMEOUT_MS = 8000;
 
-function privateIp(ip) {
+function normalizeHost(host) {
+  return String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+function privateIp(value) {
+  let ip = normalizeHost(value);
+  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) ip = mapped[1];
   if (net.isIPv4(ip)) {
     const parts = ip.split(".").map(Number);
     return parts[0] === 10 || parts[0] === 127 || parts[0] === 0 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168) || (parts[0] === 169 && parts[1] === 254);
@@ -23,15 +30,16 @@ function parsePublicUrl(value) {
   }
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only public http and https URLs are allowed.");
   if (url.username || url.password) throw new Error("URLs with embedded credentials are not allowed.");
-  const host = url.hostname.toLowerCase();
+  const host = normalizeHost(url.hostname);
   if (["localhost", "localhost.localdomain"].includes(host) || host.endsWith(".local") || host.endsWith(".internal")) throw new Error("Private hostnames are not allowed.");
   if (net.isIP(host) && privateIp(host)) throw new Error("Private network destinations are not allowed.");
   return url;
 }
 
-async function assertPublicHost(url, lookup = dns.lookup) {
-  const host = url.hostname;
-  if (net.isIP(host)) return;
+async function resolvePublicAddresses(url, lookup = dns.lookup) {
+  const host = normalizeHost(url.hostname);
+  const literalFamily = net.isIP(host);
+  if (literalFamily) return [{ address: host, family: literalFamily }];
   let addresses;
   try {
     addresses = await lookup(host, { all: true, verbatim: true });
@@ -39,6 +47,37 @@ async function assertPublicHost(url, lookup = dns.lookup) {
     throw new Error(`Could not resolve public host: ${error.code || error.message}`);
   }
   if (!addresses.length || addresses.some((entry) => privateIp(entry.address))) throw new Error("DNS resolves to a private or unavailable network address.");
+  return addresses.map((entry) => ({ address: entry.address, family: entry.family }));
+}
+
+async function assertPublicHost(url, lookup = dns.lookup) {
+  await resolvePublicAddresses(url, lookup);
+}
+
+function pinnedLookup(url, addresses) {
+  const expectedHost = normalizeHost(url.hostname);
+  return (hostname, options, callback) => {
+    if (String(hostname).toLowerCase() !== expectedHost.toLowerCase()) {
+      callback(new Error("Refusing to connect to an unpinned research hostname"));
+      return;
+    }
+    const rows = addresses.map((entry) => ({ address: entry.address, family: entry.family }));
+    if (options && options.all) callback(null, rows);
+    else callback(null, rows[0].address, rows[0].family);
+  };
+}
+
+function pinnedDispatcher(url, addresses) {
+  const { Agent } = require("undici");
+  return new Agent({ connect: { lookup: pinnedLookup(url, addresses) } });
+}
+
+async function closeDispatcher(dispatcher) {
+  try {
+    await dispatcher.close();
+  } catch {
+    // Best effort only; failed fetches still close on process teardown.
+  }
 }
 
 function htmlToText(html) {
@@ -87,43 +126,45 @@ async function fetchLimited(url, options = {}) {
   let current = parsePublicUrl(url);
   const redirects = [];
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    await assertPublicHost(current, lookup);
+    const addresses = await resolvePublicAddresses(current, lookup);
+    const dispatcher = options.fetchImpl ? null : pinnedDispatcher(current, addresses);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs || TIMEOUT_MS);
-    let response;
     try {
-      response = await fetchImpl(current, { redirect: "manual", signal: controller.signal, headers: { "user-agent": "SmartWebAdvisorsAssessmentResearch/0.1 (+operator-initiated; contact owner for questions)", accept: "text/html,text/plain;q=0.8" } });
+      const response = await fetchImpl(current, { redirect: "manual", signal: controller.signal, dispatcher, headers: { "user-agent": "SmartWebAdvisorsAssessmentResearch/0.1 (+operator-initiated; contact owner for questions)", accept: "text/html,text/plain;q=0.8" } });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.get("location");
+        if (!location) throw new Error(`Redirect response ${response.status} had no location.`);
+        redirects.push({ from: current.toString(), status: response.status, location });
+        if (response.body?.cancel) await response.body.cancel().catch(() => {});
+        current = parsePublicUrl(new URL(location, current).toString());
+        continue;
+      }
+      const type = response.headers.get("content-type") || "";
+      if (!/text\/html|text\/plain|application\/xhtml/i.test(type)) throw new Error(`Unsupported content type for public evidence: ${type || "unknown"}`);
+      const reader = response.body?.getReader ? response.body.getReader() : null;
+      let bytes;
+      if (reader) {
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_BYTES) throw new Error("Public page exceeded the 300 KB evidence retrieval limit.");
+          chunks.push(value);
+        }
+        bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+      } else {
+        const text = await response.text();
+        if (Buffer.byteLength(text) > MAX_BYTES) throw new Error("Public page exceeded the 300 KB evidence retrieval limit.");
+        bytes = Buffer.from(text);
+      }
+      return { url: current.toString(), redirects, status: response.status, contentType: type, text: bytes.toString("utf8"), bytes: bytes.length, retrievedAt: new Date().toISOString() };
     } finally {
       clearTimeout(timer);
+      if (dispatcher) await closeDispatcher(dispatcher);
     }
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get("location");
-      if (!location) throw new Error(`Redirect response ${response.status} had no location.`);
-      redirects.push({ from: current.toString(), status: response.status, location });
-      current = parsePublicUrl(new URL(location, current).toString());
-      continue;
-    }
-    const type = response.headers.get("content-type") || "";
-    if (!/text\/html|text\/plain|application\/xhtml/i.test(type)) throw new Error(`Unsupported content type for public evidence: ${type || "unknown"}`);
-    const reader = response.body?.getReader ? response.body.getReader() : null;
-    let bytes;
-    if (reader) {
-      const chunks = [];
-      let total = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.byteLength;
-        if (total > MAX_BYTES) throw new Error("Public page exceeded the 300 KB evidence retrieval limit.");
-        chunks.push(value);
-      }
-      bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
-    } else {
-      const text = await response.text();
-      if (Buffer.byteLength(text) > MAX_BYTES) throw new Error("Public page exceeded the 300 KB evidence retrieval limit.");
-      bytes = Buffer.from(text);
-    }
-    return { url: current.toString(), redirects, status: response.status, contentType: type, text: bytes.toString("utf8"), bytes: bytes.length, retrievedAt: new Date().toISOString() };
   }
   throw new Error("Too many redirects while retrieving public evidence.");
 }
@@ -134,4 +175,4 @@ function researchQuotaOk(state, cap = 10) {
   return { ok: count < cap, count, cap };
 }
 
-module.exports = { MAX_BYTES, analyzeRetrievedText, assertPublicHost, fetchLimited, htmlToText, parsePublicUrl, privateIp, researchQuotaOk };
+module.exports = { MAX_BYTES, analyzeRetrievedText, assertPublicHost, fetchLimited, htmlToText, parsePublicUrl, pinnedDispatcher, pinnedLookup, privateIp, researchQuotaOk, resolvePublicAddresses };

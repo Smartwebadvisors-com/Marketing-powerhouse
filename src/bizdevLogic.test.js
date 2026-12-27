@@ -202,12 +202,24 @@ test('inbound review request is intent only and setup assumptions stay unconfirm
   expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(0);
 });
 
+test('owner-reported booking difficulty asks for evidence instead of recommending the fix', () => {
+  const state = seedDemoState();
+  const org = { ...state.organizations[0], id: 'owner-report-only', name: 'Owner Report Only Co' };
+  state.organizations.push(org);
+  state.evidence.push({ id: 'ev_owner_report', organizationId: org.id, sourceUrl: 'inbound-form', retrievedAt: new Date().toISOString(), observedAt: new Date().toISOString(), fact: 'The owner says the booking form is hard to find.', implication: 'This is owner-reported context, not independent evidence.', ownerQuestion: 'Can you share the page or a screenshot?', extractionStatus: 'owner-reported', confidence: 'medium', gaps: 'Not independently verified.' });
+  const review = complimentaryReview(state, org);
+  expect(review.opportunities).toHaveLength(0);
+  expect(review.action.title).toMatch(/confirm the decision|collect missing evidence/i);
+  expect(review.sections.join('\n')).not.toMatch(/move the.*booking form/i);
+});
+
 test('solid rock evidence separates explanation strength from buried estimate opportunity', () => {
   const state = seedDemoState();
   const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
   const review = complimentaryReview(state, org);
   expect(review.strengths[0].text).toMatch(/clearly explains remodeling services/i);
   expect(review.opportunities[0].observation).toMatch(/contact step is below several long sections/i);
+  expect(review.opportunities[0].observation).not.toMatch(/the the/i);
   expect(review.action.description).toMatch(/Request a Remodeling Estimate/i);
   expect(review.action.description).toMatch(/near the top/i);
   expect(review.action.measure).toMatch(/30 days/i);

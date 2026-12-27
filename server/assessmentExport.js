@@ -38,6 +38,7 @@ function clientPayload(assessment) {
     walkthrough: source.walkthrough && typeof source.walkthrough === "object" ? source.walkthrough : null,
     conflicts: Array.isArray(source.conflicts) ? source.conflicts : [],
     sections: Array.isArray(source.sections) ? source.sections.map(clean).filter(Boolean) : [],
+    previewEdited: source.previewEdited === true,
   };
 }
 
@@ -59,7 +60,10 @@ function docxChildren(data) {
     new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 180 }, children: [new TextRun({ text: data.title, bold: true, size: 32 })] }),
     para(`Prepared for ${data.preparedFor} — ${data.branch}. Prepared ${String(data.preparedAt).slice(0, 10) || "date unavailable"}. Status: ${data.status}.`),
   ];
-  if (data.type === "complimentary") {
+  if (data.previewEdited) {
+    children.push(heading("Edited client preview"));
+    data.sections.forEach((section) => children.push(para(section)));
+  } else if (data.type === "complimentary") {
     children.push(heading("What already works"));
     children.push(para(data.strengths[0]?.text || "Unavailable — no verified strength has been recorded."));
     children.push(heading("Opportunities to discuss"));
@@ -175,7 +179,10 @@ function buildPdfBuffer(assessment) {
     doc.moveDown(0.5);
     const writeHeading = (text) => pdfWriteHeading(doc, text);
     const writeBullet = (text) => pdfWriteText(doc, `• ${text}`, { indent: 12 });
-    if (data.type === "complimentary") {
+    if (data.previewEdited) {
+      writeHeading("Edited client preview");
+      data.sections.forEach((section) => pdfWriteText(doc, section));
+    } else if (data.type === "complimentary") {
       writeHeading("What already works");
       pdfWriteText(doc, data.strengths[0]?.text || "Unavailable — no verified strength has been recorded.");
       writeHeading("Opportunities to discuss");

@@ -15,6 +15,7 @@ function dataPath() {
 function emptyState() {
   return {
     version: VERSION,
+    revision: 1,
     mode: "demo",
     paused: false,
     pausedAt: "",
@@ -74,6 +75,7 @@ function sanitizeState(input) {
   const setup = src.setup && typeof src.setup === "object" ? src.setup : {};
   return {
     version: VERSION,
+    revision: Math.max(1, Number(src.revision) || 1),
     mode: ["demo", "manual"].includes(src.mode) ? src.mode : base.mode,
     paused: bool(src.paused),
     pausedAt: str(src.pausedAt),
@@ -145,6 +147,7 @@ function writeStore(store) {
   const file = dataPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const clean = migrateStore(store);
+  clean.workspaces.operator.revision = Math.max(1, Number(clean.workspaces.operator.revision) || 1) + 1;
   if (fs.existsSync(file)) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     fs.copyFileSync(file, `${file}.backup-${stamp}`);
@@ -220,6 +223,12 @@ function mountBizdev(app) {
 
   app.put("/api/bizdev", express.json({ limit: "25mb" }), (req, res) => {
     const store = readStore();
+    const current = store.workspaces.operator;
+    const suppliedRevision = Math.max(0, Number(req.body?.revision) || 0);
+    if (suppliedRevision !== Math.max(1, Number(current.revision) || 1)) {
+      res.status(409).json({ error: "Workspace changed on the server. Merge the current workspace before saving.", workspace: current });
+      return;
+    }
     store.workspaces.operator = sanitizeState(req.body);
     res.json(writeStore(store).workspaces.operator);
   });
@@ -337,7 +346,7 @@ function mountBizdev(app) {
         organizationId: org.id,
         sourceUrl: url,
         retrievedAt: new Date().toISOString(),
-        observedAt: new Date().toISOString(),
+        observedAt: "",
         fact: "Public retrieval unavailable.",
         implication: "Use manual screenshots, copied page text or owner-supplied evidence before drawing conclusions.",
         ownerQuestion: "Can you provide the missing page text, screenshot or measurement evidence?",
@@ -478,24 +487,26 @@ function mountPublicBizdev(app) {
     const store = readStore();
     const workspace = store.workspaces.operator;
     const domain = normalizeDomain(req.body.website || "");
-    let org = workspace.organizations.find((item) => (domain && normalizeDomain(item.domain || item.website) === domain) || workspace.contacts.some((contact) => contact.organizationId === item.id && normalizeEmail(contact.email) === email));
-    const now = new Date().toISOString();
-    let duplicate = Boolean(org);
-    if (!org) {
-      org = {
-        id: uid("org"), name: String(req.body.business).trim(), alternateNames: [], industry: String(req.body.industry || "Unknown"), branch: "Main",
-        serviceArea: String(req.body.serviceArea || workspace.setup.territory || "Unknown"), website: domain ? `https://${domain}` : "", domain,
-        source: "inbound", firstSource: "inbound", referralPartner: "", status: "interested", inbound: true, interested: true, reviewRequested: true,
-        createdAt: now, updatedAt: now,
-      };
-      workspace.organizations.unshift(org);
-    } else {
-      org.inbound = true;
-      org.interested = true;
-      org.reviewRequested = true;
-      org.status = "interested";
-      org.updatedAt = now;
+    const challengeText = String(req.body.mainChallenge).trim().slice(0, 500);
+    const exactPriorSubmission = workspace.organizations.find((candidate) => candidate.source === "inbound"
+      && String(candidate.name || "").trim().toLowerCase() === String(req.body.business).trim().toLowerCase()
+      && normalizeDomain(candidate.domain || candidate.website) === domain
+      && workspace.contacts.some((contact) => contact.organizationId === candidate.id && normalizeEmail(contact.email) === email)
+      && workspace.evidence.some((item) => item.organizationId === candidate.id && String(item.fact || "").includes(challengeText)));
+    if (exactPriorSubmission) {
+      res.json({ ok: true, status: "received", marketingEnrolled: false });
+      return;
     }
+    const duplicateMatch = workspace.organizations.find((item) => (domain && normalizeDomain(item.domain || item.website) === domain) || workspace.contacts.some((contact) => contact.organizationId === item.id && normalizeEmail(contact.email) === email));
+    const now = new Date().toISOString();
+    const duplicate = Boolean(duplicateMatch);
+    const org = {
+      id: uid("org"), name: String(req.body.business).trim(), alternateNames: [], industry: String(req.body.industry || "Unknown"), branch: "Main",
+      serviceArea: String(req.body.serviceArea || workspace.setup.territory || "Unknown"), website: domain ? `https://${domain}` : "", domain,
+      source: "inbound", firstSource: "inbound", referralPartner: "", status: "interested", inbound: true, interested: true, reviewRequested: true,
+      duplicateReview: duplicate, possibleDuplicateOf: duplicateMatch?.id || "", createdAt: now, updatedAt: now,
+    };
+    workspace.organizations.unshift(org);
     if (!workspace.contacts.some((contact) => contact.organizationId === org.id && normalizeEmail(contact.email) === email)) {
       workspace.contacts.push({
         id: uid("ct"), organizationId: org.id, name: String(req.body.name).trim(), email, phone: "", role: "requester", createdAt: now,
@@ -510,16 +521,16 @@ function mountPublicBizdev(app) {
     }
     workspace.evidence.unshift({
       id: uid("ev"), organizationId: org.id, sourceUrl: domain ? `https://${domain}` : "inbound-form", retrievedAt: now, observedAt: now,
-      fact: `The owner requested a review and described the main challenge as: ${String(req.body.mainChallenge).trim().slice(0, 500)}`,
+      fact: `The owner requested a review and described the main challenge as: ${challengeText}`,
       implication: "This is owner-reported intent and context, not independent evidence of a problem.",
       ownerQuestion: "What decision should this review help you make?",
       extractionStatus: "owner-reported", confidence: "medium", gaps: "Staging inbound form; evidence not independently verified.",
     });
     workspace.tasks = workspace.tasks.filter((task) => !(task.organizationId === org.id && task.kind === "requested-review" && task.status === "open"));
     workspace.tasks.unshift({ id: uid("task"), organizationId: org.id, kind: "requested-review", title: "Prepare requested complimentary review", owner: "Larry", dueDate: now.slice(0, 10), status: "open", createdAt: now });
-    addActivity(workspace, org.id, duplicate ? "inbound-duplicate" : "inbound-request", "Staging inbound review request received; no marketing enrollment occurred");
+    addActivity(workspace, org.id, "inbound-request", duplicate ? `Staging inbound review request received; possible existing record ${duplicateMatch.id} flagged for operator review without merging or altering it` : "Staging inbound review request received; no marketing enrollment occurred");
     writeStore(store);
-    res.json({ ok: true, status: duplicate ? "duplicate-review-updated" : "received", marketingEnrolled: false });
+    res.json({ ok: true, status: "received", marketingEnrolled: false });
   });
 }
 

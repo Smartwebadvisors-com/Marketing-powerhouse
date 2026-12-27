@@ -133,6 +133,10 @@ test('generating a review opens an editable client-safe assessment with exports 
   expect(screen.getByRole('link', { name: /download branded word/i })).toHaveAttribute('href', expect.stringContaining('/export.docx'));
   expect(screen.getByRole('link', { name: /download branded pdf/i })).toHaveAttribute('href', expect.stringContaining('/export.pdf'));
   expect(screen.getByText(/Private advisor briefing — never exported or sent to the client/i)).toBeInTheDocument();
+  const sections = screen.getAllByLabelText(/Client section /i).map((item) => item.value).join('\n');
+  expect(sections).toContain('https://solidrockcontracting.example');
+  expect(sections).not.toMatch(/source unavailable checked/i);
+  expect(sections).not.toMatch(/The the /i);
   const editor = screen.getAllByLabelText(/Client section 1/i)[0];
   fireEvent.change(editor, { target: { value: 'Larry edited this client-safe section.' } });
   expect(editor.value).toBe('Larry edited this client-safe section.');
@@ -147,6 +151,21 @@ test('paid assessment stays blocked until scope and engagement are both confirme
   expect(await screen.findByText(/Paid assessment correctly blocked/i)).toBeInTheDocument();
   expect(await screen.findByRole('heading', { name: /Business Growth Assessment — Solid Rock Contracting/i })).toBeInTheDocument();
   expect(screen.getByText(/status blocked/i)).toBeInTheDocument();
+});
+
+test('switching paid assessment businesses clears the prior goal and confirmations', async () => {
+  render(<BusinessDevelopment />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Assessments' }));
+  const business = await screen.findByLabelText(/^Business$/);
+  fireEvent.change(business, { target: { value: 'solidrockcontracting' } });
+  fireEvent.change(screen.getByLabelText(/Owner decision\/goal/i), { target: { value: 'Prior goal' } });
+  fireEvent.click(screen.getByLabelText(/Scope confirmed/i));
+  fireEvent.click(screen.getByLabelText(/Engagement confirmed/i));
+  expect(screen.getByLabelText(/Scope confirmed/i)).toBeChecked();
+  fireEvent.change(business, { target: { value: 'bluelanterncafe' } });
+  expect(screen.getByLabelText(/Owner decision\/goal/i).value).toBe('');
+  expect(screen.getByLabelText(/Scope confirmed/i)).not.toBeChecked();
+  expect(screen.getByLabelText(/Engagement confirmed/i)).not.toBeChecked();
 });
 
 test('staging inbound form separates review consent from marketing consent and labels manual evidence', async () => {

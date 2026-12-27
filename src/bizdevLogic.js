@@ -214,6 +214,7 @@ export function mergeWorkspaceStates(serverState, localState) {
 export function emptyBizdevState() {
   return {
     version: BIZDEV_VERSION,
+    revision: 1,
     mode: "demo",
     paused: false,
     pausedAt: "",
@@ -403,15 +404,16 @@ function evidenceInsights(evidence) {
   const text = `${evidence.fact || ""} ${evidence.implication || ""}`;
   const analysis = classifyEvidence(evidence);
   const lower = text.toLowerCase();
-  const strength = analysis.aspects.includes("strength")
+  const findingEligible = analysis.evidenceType === "observed";
+  const strength = findingEligible && analysis.aspects.includes("strength")
     ? (/explains? ([^.;]+)/i.test(text) ? `The page clearly explains ${text.match(/explains? ([^.;]+)/i)[1].split(/\s+but\s+/i)[0]}.` : evidence.fact)
     : "";
-  const opportunityClause = String(evidence.fact || "").split(/\s+but\s+/i)[1];
-  const opportunity = analysis.aspects.includes("opportunity") ? (opportunityClause ? `The ${opportunityClause.replace(/\.$/, "")}.` : evidence.fact) : "";
+  const opportunityClause = String(evidence.fact || "").split(/\s+but\s+/i)[1]?.trim().replace(/^the\s+/i, "");
+  const opportunity = findingEligible && analysis.aspects.includes("opportunity") ? (opportunityClause ? `The ${opportunityClause.replace(/\.$/, "")}.` : evidence.fact) : "";
   const isEstimatePath = /estimate|quote|remodel|project/.test(lower);
   const isContactPath = /contact|call|request|booking|form|estimate|quote/.test(lower);
   let action = null;
-  if (analysis.aspects.includes("opportunity") && isEstimatePath && isContactPath) {
+  if (findingEligible && analysis.aspects.includes("opportunity") && isEstimatePath && isContactPath) {
     const serviceLabel = /remodel/.test(lower) ? "Remodeling Estimate" : "Estimate";
     action = {
       title: `Make the ${serviceLabel.toLowerCase()} action prominent`,
@@ -422,7 +424,7 @@ function evidenceInsights(evidence) {
         "Track inquiry → appointment → estimate → job won before attributing any result to the page change.",
       ],
     };
-  } else if (analysis.aspects.includes("opportunity") && isContactPath) {
+  } else if (findingEligible && analysis.aspects.includes("opportunity") && isContactPath) {
     action = {
       title: "Make the customer next step easier to find",
       description: "Move the clearest contact or request action near the top of the first screen and label it in the customer’s words.",
@@ -439,7 +441,7 @@ function uniqueStrings(items) {
 
 function sourceLine(e) {
   const date = String(e.observedAt || e.retrievedAt || "").slice(0, 10) || "date unavailable";
-  return `${e.sourceUrl || "source unavailable"} checked ${date}`;
+  return `${e.sourceUrl || e.url || "source unavailable"} checked ${date}`;
 }
 
 export function scoreOrganization(state, org) {

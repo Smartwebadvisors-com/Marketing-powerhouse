@@ -20,10 +20,10 @@ Milestone 2 is implemented on top of the Milestone 1 review head. It remains fic
 What works now:
 
 - Evidence-aware complimentary reviews distinguish observed, owner-reported, calculated, hypothetical and unavailable evidence. Inbound interest is intent only, not a strength or business problem. Supported observations can produce a strength and a separate opportunity; unsupported industries are not padded with generic findings.
-- Operator-initiated public page research uses safe URL parsing, DNS/private-network checks, redirect limits, content-type limits, a 300 KB page cap, per-day quota accounting and instruction-like text filtering. Retrieval failures create explicitly unavailable evidence and a manual-evidence fallback; they never fabricate findings. Recurring research is modeled as disabled and cannot be enabled through workspace sync.
+- Operator-initiated public page research uses safe URL parsing, DNS/private-network checks with connections pinned to the validated addresses, redirect limits, content-type limits, a 300 KB page cap, per-day quota accounting and instruction-like text filtering. Retrieval failures create explicitly unavailable evidence and a manual-evidence fallback; they never fabricate findings. Recurring research is modeled as disabled and cannot be enabled through workspace sync.
 - Manual evidence entry labels provenance, confidence, implications, owner questions and access limits.
-- Public staging review-request page: `/review-request`; JSON/form endpoint: `/api/public/review-request`. It includes a privacy notice, honeypot, rate limit, duplicate handling, and a separate optional marketing-consent checkbox. Submitting does not enroll the requester in marketing, send outreach or contact anyone.
-- Assessment generation now opens the assessment view immediately and shows business, branch, prepared date/time, status and type. The client preview is editable.
+- Public staging review-request page: `/review-request`; JSON/form endpoint: `/api/public/review-request`. It includes a privacy notice, honeypot, rate limit, duplicate handling, and a separate optional marketing-consent checkbox. Submitting does not enroll the requester in marketing, send outreach, mutate an existing private prospect, reveal whether a matching private record exists, or contact anyone. Exact repeat inbound submissions are idempotent; possible existing records are only flagged for operator review.
+- Assessment generation now opens the assessment view immediately and shows business, branch, prepared date/time, status and type. The client preview is editable, and branded exports render the saved edited preview rather than the discarded original sections.
 - Branded DOCX and PDF export endpoints are authenticated. Exports use a client-safe payload that excludes private advisor briefing, sales strategy and pricing rationale. PDF pagination/footer behavior is regression-tested with long text; the complimentary export fits one page for the standard fictional examples.
 - Paid comprehensive assessments are blocked until scope and engagement are both confirmed. When confirmed, they include explicit unknowns, inquiry funnel math with open estimates separated from decided outcomes, contribution only when every job has revenue and variable cost, evidence conflicts, owners/resources/costs/stop rules, a 30/60/90-day plan and a 45-minute walkthrough agenda. No net-profit, cash or lost-sale claim is invented.
 - Private advisor briefing remains visible to the operator in a clearly marked section but is omitted from DOCX/PDF payloads and client text download.
@@ -36,7 +36,7 @@ Actual integration status:
 - Business Growth Advisor: marketplace reference runtime observed 0.8.0; user-observed installed 0.9.0 was not available here. `BGA_RUNTIME_PATH` can point to a local `workflow.py`; without it validation is manual-labeled. A reference runtime capabilities call succeeded locally, but no production runtime or credential exists in this branch.
 - No provider enrollment, paid API usage, hosted plugin API, live schedule, crawl campaign or outreach exists.
 
-Milestone 2 regression coverage includes both corrected assessment cases, an unseen industry, unavailable sources, duplicate branches, unknown costs, open estimates/zero denominators, evidence conflicts, cross-client handoff isolation, authenticated exports, private-payload exclusion, public intake consent handling, research fallback, SSRF protections, injection-like text filtering and PDF pagination.
+Milestone 2 regression coverage includes both corrected assessment cases, an unseen industry, unavailable sources, duplicate branches, unknown costs, open estimates/zero denominators, evidence conflicts, cross-client handoff isolation, authenticated exports, edited-preview export behavior, private-payload exclusion, owner-reported intake staying out of findings, public intake consent/privacy handling, stale-save conflicts, research fallback, DNS-pinned SSRF protections, injection-like text filtering, touch-target sizing and PDF pagination.
 
 ## What is working in this milestone
 
@@ -53,13 +53,13 @@ Milestone 2 regression coverage includes both corrected assessment cases, an uns
 - Fictional interested-reply simulation that cancels remaining open tasks for that prospect and creates a requested-review task.
 - Complimentary review preview following the supplied one-page structure, with dated evidence and a plain statement that public information cannot establish lost sales, profitability or response speed. Download is editable text in this milestone.
 - CSV export with spreadsheet-formula defusing.
-- Authenticated same-origin `/api/bizdev` persistence using the existing signed studio session. The business-development API verifies the operator session independently, so it stays closed even when the rest of Larry's studio is running passwordless. Data defaults to `data/business-development.json`; local demo fallback uses browser storage when the API is unavailable or authentication is disabled. On reconnect, offline records are merged with the server queue by stable IDs and record timestamps before the offline cache is cleared; setup and pause/resume conflicts use their own explicit timestamps. CSV imports are preflighted against a 20 MB client persistence guard; oversized files are rejected with instructions instead of being accepted only in memory.
+- Authenticated same-origin `/api/bizdev` persistence with optimistic workspace revision checks using the existing signed studio session. A stale browser save receives a mergeable conflict instead of erasing public submissions accepted after that browser loaded. The business-development API verifies the operator session independently, so it stays closed even when the rest of Larry's studio is running passwordless. Data defaults to `data/business-development.json`; local demo fallback uses browser storage when the API is unavailable or authentication is disabled. On reconnect, offline records are merged with the server queue by stable IDs and record timestamps before the offline cache is cleared; setup and pause/resume conflicts use their own explicit timestamps. CSV imports are preflighted against a 20 MB client persistence guard; oversized files are rejected with instructions instead of being accepted only in memory.
 - Store migration from flat version-zero data into a versioned operator workspace. A timestamped backup is written before every server-side update.
 
 ## What is simulated or manual
 
 - All businesses, observations, replies and evidence are fictional/manual. No crawler, public business search, email provider, CRM, calendar or payment provider is connected.
-- Complimentary review output is deterministic text, not DOCX. The Word documents were read and used as structural references only; proprietary documents were not committed.
+- Complimentary and paid report generation is deterministic local DOCX/PDF output. The Word documents were read and used as structural references only; proprietary documents were not committed.
 - The existing studio login is a shared operator password, not per-user tenant isolation. Server data is restricted to authenticated operators, but true multi-account isolation remains a production gap.
 - No live outreach is possible in this milestone.
 
@@ -116,7 +116,7 @@ Daily: open Today, review only the small list, read why each business is there, 
 | Email sending | Not connected | Local drafts only; provider sandbox and test-recipient allowlist required later |
 | CRM sync | Not connected | CSV first; no workflows or tags by default |
 | AI generation | Not used for M1 demo | Deterministic fallback means demo requires no credentials or paid calls |
-| DOCX generation | Manual gap | Text preview now; editable DOCX in M2 |
+| DOCX/PDF generation | Local deterministic exports implemented | No subscription or paid rendering service |
 | Calendar booking | Manual | Handoff/manual confirmation first |
 
 ## Test evidence
@@ -125,7 +125,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2 current: 12 passed, 12 total; 92 passed, 92 total
+# Milestone 2 current: 12 passed, 12 total; 98 passed, 98 total
 
 npm run build
 # Compiled successfully
@@ -150,7 +150,7 @@ Decisions needed before Milestone 2:
 Revised effort estimate after inspecting the host and completing the first vertical slice:
 
 - Milestone 1 remaining hardening and hostname/authentication confirmation: 0.5–1 focused session.
-- Milestone 2 remaining review hardening, browser evidence review and integration/runtime provisioning if Larry supplies the real plugins: 1–2 focused sessions.
+- Milestone 2 remaining review hardening, browser evidence review and integration/runtime provisioning if Larry supplies the real plugins: 1 focused session.
 - Milestone 3 supervised mailbox/outbox automation with compliance and reconciliation: 4–7 focused sessions.
 - Production hardening (true accounts, tenant isolation, deployment reconciliation, migration rehearsal): 2–4 focused sessions.
 

@@ -89,6 +89,7 @@ export default function BusinessDevelopment() {
   const [serverSynced, setServerSynced] = useState(false);
   const stateRef = useRef(null);
   const syncRef = useRef(false);
+  const serverRevisionRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -97,6 +98,7 @@ export default function BusinessDevelopment() {
       let status = "Manual";
       let synced = false;
       let cached = null;
+      let serverRevision = 0;
       try {
         const rawLocal = localStorage.getItem("mp.bizdev.demo");
         cached = rawLocal ? JSON.parse(rawLocal) : null;
@@ -107,6 +109,7 @@ export default function BusinessDevelopment() {
         const res = await fetch("/api/bizdev");
         if (res.ok) {
           next = await res.json();
+          serverRevision = Math.max(1, Number(next.revision) || 1);
           status = "Connected";
           synced = true;
           if (cached && Array.isArray(cached.organizations)) next = mergeWorkspaceStates(next, cached);
@@ -122,6 +125,7 @@ export default function BusinessDevelopment() {
       if (!cancelled) {
         setServerSynced(synced);
         syncRef.current = synced;
+        serverRevisionRef.current = serverRevision;
         setState(next);
         stateRef.current = next;
         setServerStatus(status);
@@ -157,14 +161,26 @@ export default function BusinessDevelopment() {
       localStorage.setItem("mp.bizdev.demo", JSON.stringify(snapshot));
       return;
     }
+    const baseRevision = Math.max(1, Number(serverRevisionRef.current) || 1);
     fetch("/api/bizdev", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(snapshot),
-    }).then((res) => {
+      body: JSON.stringify({ ...snapshot, revision: baseRevision }),
+    }).then(async (res) => {
       if (res.ok) {
+        const saved = await res.json().catch(() => null);
+        serverRevisionRef.current = Math.max(baseRevision + 1, Number(saved?.revision) || baseRevision + 1);
         localStorage.removeItem("mp.bizdev.demo");
         setServerStatus("Connected");
+      } else if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        if (data.workspace && Array.isArray(data.workspace.organizations)) {
+          serverRevisionRef.current = Math.max(1, Number(data.workspace.revision) || 1);
+          const merged = mergeWorkspaceStates(data.workspace, snapshot);
+          merged.revision = serverRevisionRef.current;
+          setState(merged);
+          setServerStatus("Connected");
+        } else setServerStatus("Needs attention");
       } else if (res.status === 401) setServerStatus("Manual");
       else setServerStatus("Needs attention");
     }).catch(() => setServerStatus("Needs attention"));
@@ -428,6 +444,7 @@ export default function BusinessDevelopment() {
     const item = draft.assessments.find((entry) => entry.id === assessmentId);
     if (!item) return;
     item.content.sections[index] = value;
+    item.content.previewEdited = true;
     item.updatedAt = isoNow();
     addActivity(draft, item.organizationId, "assessment-edited", "Editable assessment preview changed; private briefing unchanged");
   });
@@ -542,7 +559,11 @@ export default function BusinessDevelopment() {
       setInboundForm({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
       if (serverSynced) {
         const workspace = await fetch("/api/bizdev");
-        if (workspace.ok) setState(await workspace.json());
+        if (workspace.ok) {
+          const nextWorkspace = await workspace.json();
+          serverRevisionRef.current = Math.max(1, Number(nextWorkspace.revision) || 1);
+          setState(nextWorkspace);
+        }
       }
     } catch (error) {
       setNotice(`Inbound request was not saved. ${error.message}`);
@@ -625,7 +646,7 @@ export default function BusinessDevelopment() {
       <form className="bd-form bd-paid-form" onSubmit={generatePaidAssessment}>
         <h3>Paid comprehensive assessment</h3>
         <p className="bd-muted">Blocked until Larry confirms scope and engagement. Demo inquiries/jobs are empty, so cost and funnel answers remain unavailable rather than invented.</p>
-        <Field label="Business"><select value={paidForm.organizationId} onChange={(e) => setPaidForm({ ...paidForm, organizationId: e.target.value })}><option value="">Choose business</option>{state.organizations.map((org) => <option key={org.id} value={org.id}>{org.name} — {org.branch}</option>)}</select></Field>
+        <Field label="Business"><select value={paidForm.organizationId} onChange={(e) => setPaidForm({ ...paidForm, organizationId: e.target.value, goal: "", scopeConfirmed: false, engagementConfirmed: false })}><option value="">Choose business</option>{state.organizations.map((org) => <option key={org.id} value={org.id}>{org.name} — {org.branch}</option>)}</select></Field>
         <Field label="Owner decision/goal"><input value={paidForm.goal} onChange={(e) => setPaidForm({ ...paidForm, goal: e.target.value })} placeholder="Example: decide whether to increase remodeling inquiries" /></Field>
         <label className="bd-check"><input type="checkbox" checked={paidForm.scopeConfirmed} onChange={(e) => setPaidForm({ ...paidForm, scopeConfirmed: e.target.checked })} /> Scope confirmed</label>
         <label className="bd-check"><input type="checkbox" checked={paidForm.engagementConfirmed} onChange={(e) => setPaidForm({ ...paidForm, engagementConfirmed: e.target.checked })} /> Engagement confirmed</label>
