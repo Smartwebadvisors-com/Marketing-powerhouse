@@ -2,6 +2,10 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { spawnSync } = require("child_process");
+const http = require("http");
+const https = require("https");
+const dns = require("dns");
+const net = require("net");
 
 const EXPECTED_VERSION = "0.9.22";
 const REQUIRED_SKILLS = ["source-intelligence", "brand-profile", "strategy", "local-services", "quality-review"];
@@ -119,13 +123,63 @@ function utilityInventory(plugin) {
   return utilities;
 }
 
+function loopbackEndpoint(value) {
+  try {
+    const url = new URL(String(value || ""));
+    const host = url.hostname.toLowerCase();
+    if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) return null;
+    if (!["http:", "https:"].includes(url.protocol)) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function configuredModel() {
+  const rawEndpoint = process.env.MP_MODEL_ENDPOINT || "";
+  const endpoint = loopbackEndpoint(rawEndpoint);
+  const model = String(process.env.MP_MODEL_NAME || "").trim();
+  return { rawEndpoint, endpoint, model, timeoutMs: Math.max(100, Math.min(120000, Number(process.env.MP_MODEL_TIMEOUT_MS) || 30000)) };
+}
+
 function modelInterfaceStatus() {
+  const config = configuredModel();
+  if (!rawEndpointConfigured()) {
+    return {
+      inferenceAttempted: false,
+      inferenceAvailable: false,
+      status: "unverified-missing-local-model",
+      missingDependency: "A verified authorized no-cost loopback model endpoint is missing. Configure MP_MODEL_ENDPOINT to a local Ollama /api/generate or OpenAI-compatible /chat/completions URL and MP_MODEL_NAME to an already-installed local model; no external/private-data transmission is permitted.",
+    };
+  }
+  if (!config.endpoint) {
+    return {
+      inferenceAttempted: false,
+      inferenceAvailable: false,
+      status: "rejected-non-loopback-endpoint",
+      missingDependency: "MP_MODEL_ENDPOINT must use localhost, 127.0.0.1 or ::1 so private assessment data is never transmitted externally.",
+    };
+  }
+  if (!config.model) {
+    return {
+      inferenceAttempted: false,
+      inferenceAvailable: false,
+      status: "unverified-missing-model-name",
+      missingDependency: "MP_MODEL_NAME is required and must name an already-installed no-cost local model.",
+    };
+  }
   return {
     inferenceAttempted: false,
-    inferenceAvailable: false,
-    status: "unavailable-under-no-spend-constraint",
-    missingDependency: "A verified free/local model endpoint, or explicit authorization to use an existing paid model interface, is required before Marketing Powerhouse model inference can be claimed.",
+    inferenceAvailable: true,
+    status: "configured-unverified-local-model",
+    interface: /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname) ? "local-openai-compatible-chat" : "local-ollama-generate",
+    timeoutMs: config.timeoutMs,
+    missingDependency: "",
   };
+}
+
+function rawEndpointConfigured() {
+  return Boolean(String(process.env.MP_MODEL_ENDPOINT || "").trim());
 }
 
 function versionStatus(manifest) {
@@ -158,10 +212,11 @@ function adapterStatus() {
   const skills = loadSkills(plugin);
   const missingSkills = REQUIRED_SKILLS.filter((name) => !skills.some((skill) => skill.id === name));
   const runtimeExists = runtime && fs.existsSync(runtime);
+  const localModel = modelInterfaceStatus();
   return {
     adapter: "marketing-powerhouse",
-    mode: runtimeExists ? "local-runtime+skills" : "instruction-guided-local",
-    status: runtimeExists ? "configured" : versions.exactVersionAvailable ? "skills-loaded-runtime-missing" : "skills-loaded-version-mismatch",
+    mode: runtimeExists ? "local-runtime+skills" : localModel.inferenceAvailable ? "local-model+skills" : "instruction-guided-local",
+    status: runtimeExists ? "configured" : localModel.inferenceAvailable ? "skills-loaded-model-configured-unverified" : versions.exactVersionAvailable ? "skills-loaded-runtime-missing" : "skills-loaded-version-mismatch",
     ...versions,
     pluginPath: plugin.root,
     runtimePath: runtimeExists ? runtime : "",
@@ -177,7 +232,11 @@ function adapterStatus() {
         ? "Authorized committed plugin instructions loaded from src/plugin-bundle.json; no executable Marketing Powerhouse runtime is configured, so workflow text is guidance rather than executed plugin inference."
         : `Plugin instructions loaded from ${plugin.root}; no executable Marketing Powerhouse runtime is configured, so workflow text is guidance rather than executed plugin inference.`,
     plainEnglish: versions.exactVersionAvailable
-      ? runtimeExists ? "Marketing Powerhouse 0.9.22 files are present and a runtime is configured; a capabilities call still must succeed before live integration is claimed." : "Marketing Powerhouse 0.9.22 skill files are loaded exactly, but no executable assessment/model runtime is configured; loaded instructions are guidance, not inference."
+      ? runtimeExists
+        ? "Marketing Powerhouse 0.9.22 files are present and a runtime is configured; a capabilities call still must succeed before live integration is claimed."
+        : localModel.inferenceAvailable
+          ? "Marketing Powerhouse 0.9.22 skill files are loaded exactly and a loopback local model is configured, but inference remains unverified until a real validated local call succeeds."
+          : `Marketing Powerhouse 0.9.22 skill files are loaded exactly, but no verified loopback local model is configured; loaded instructions are guidance, not inference. ${localModel.missingDependency || ""}`
       : `Marketing Powerhouse files are present, but the package is ${versions.packageVersion}, not required ${EXPECTED_VERSION}. The app uses labeled local workflow guidance and does not claim exact integration.`,
   };
 }
@@ -246,6 +305,237 @@ function validateEvidenceContract(evidence) {
   return { valid: errors.length === 0, errors: errors.slice(0, 10) };
 }
 
+function loadSkillTexts(plugin) {
+  const skillsRoot = plugin?.kind === "directory" ? path.join(plugin.root, "skills") : "";
+  return REQUIRED_SKILLS.map((id) => {
+    let text = "";
+    if (plugin?.kind === "bundle") text = plugin.bundle.documents?.[`skills/${id}/SKILL.md`]?.text || "";
+    else if (skillsRoot) {
+      const file = path.join(skillsRoot, id, "SKILL.md");
+      if (fs.existsSync(file)) text = fs.readFileSync(file, "utf8");
+    }
+    return { id, loaded: Boolean(text), text: text.slice(0, 12000) };
+  });
+}
+
+function extractJsonObject(text) {
+  const cleaned = String(text || "").trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
+  try { return JSON.parse(cleaned); } catch {}
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1));
+  throw new Error("model response did not contain a JSON object");
+}
+
+function evidenceForPrompt(evidence) {
+  return (Array.isArray(evidence) ? evidence : []).slice(0, 80).map((item) => ({
+    id: item.id,
+    fact: item.fact || "",
+    implication: item.implication || "",
+    ownerQuestion: item.ownerQuestion || "",
+    extractionStatus: item.extractionStatus || "unavailable",
+    retrievalStatus: item.retrievalStatus || "",
+    evidenceOrigin: item.evidenceOrigin || "",
+    observedAt: item.observedAt || item.retrievedAt || "",
+  }));
+}
+
+function inferencePrompt(input, skillTexts) {
+  const skillInstructions = skillTexts.filter((item) => item.loaded).map((item) => `Skill ${item.id}:\n${item.text}`).join("\n\n");
+  return `You are running the authorized Marketing Powerhouse assessment workflow locally. Use the skill instructions as review criteria, not as facts. Analyze only the evidence supplied below. Do not invent visits, findings, demand, lost sales, ROI, profitability, capacity or measurements. If evidence is missing, say what decision-relevant evidence is missing. Write plainly to the business owner. Exclude scores, technical readiness, provenance, setup status, sales notes and internal instructions.
+
+Return only one JSON object with this exact shape:
+{
+  "workflowCoverage": [{"workflow":"source intelligence","skill":"source-intelligence","appliedChecks":["..."]},{"workflow":"brand and message clarity","skill":"brand-profile","appliedChecks":["..."]},{"workflow":"customer journey","skill":"strategy","appliedChecks":["..."]},{"workflow":"conversion and measurement","skill":"local-services","appliedChecks":["..."]},{"workflow":"quality review","skill":"quality-review","appliedChecks":["..."]}],
+  "ownerSummary": "one concise owner-facing paragraph grounded only in evidence",
+  "evidenceFindings": [{"text":"finding tied to evidence","evidenceIds":["evidence-id"]}],
+  "recommendations": [{"title":"short action","description":"what to try","measure":"how to compare results without inventing a target","evidenceIds":["evidence-id"],"hypotheses":["clearly labeled hypothesis"]}]
+}
+
+Assessment type: ${input.assessmentType || "complimentary"}
+Business context: ${JSON.stringify(input.organization || {})}
+Evidence: ${JSON.stringify(evidenceForPrompt(input.evidence))}
+
+Authorized skill instructions:
+${skillInstructions}`;
+}
+
+function validateInferenceOutput(output, evidence) {
+  const base = validateSynthesisOutput(output);
+  const errors = [...base.errors];
+  const evidenceIds = new Set((Array.isArray(evidence) ? evidence : []).map((item) => item.id).filter(Boolean));
+  if (typeof output?.ownerSummary !== "string" || output.ownerSummary.trim().length < 20) errors.push("ownerSummary must be a concise string");
+  if (!Array.isArray(output?.evidenceFindings)) errors.push("evidenceFindings must be an array");
+  if (!Array.isArray(output?.recommendations)) errors.push("recommendations must be an array");
+  (output?.evidenceFindings || []).slice(0, 10).forEach((item, index) => {
+    if (!String(item?.text || "").trim()) errors.push(`evidenceFindings[${index}].text is required`);
+    if (!Array.isArray(item?.evidenceIds) || !item.evidenceIds.length || item.evidenceIds.some((id) => !evidenceIds.has(id))) errors.push(`evidenceFindings[${index}] must reference supplied evidence IDs`);
+  });
+  (output?.recommendations || []).slice(0, 5).forEach((item, index) => {
+    ["title", "description", "measure"].forEach((field) => { if (!String(item?.[field] || "").trim()) errors.push(`recommendations[${index}].${field} is required`); });
+    if (!Array.isArray(item?.evidenceIds) || !item.evidenceIds.length || item.evidenceIds.some((id) => !evidenceIds.has(id))) errors.push(`recommendations[${index}] must reference supplied evidence IDs`);
+    if (!Array.isArray(item?.hypotheses)) errors.push(`recommendations[${index}].hypotheses must be an array`);
+  });
+  const text = JSON.stringify(output);
+  if (/guaranteed|guarantee|proven ROI|invented revenue|lost sales are certain/i.test(text)) errors.push("model output contains an unsupported certainty or ROI claim");
+  return { valid: errors.length === 0, errors: [...new Set(errors)].slice(0, 12) };
+}
+
+function normalizedInferenceOutput(output, input, modelResult, status) {
+  const loaded = new Set((status.loadedSkills || []).map((skill) => skill.id));
+  return {
+    contractVersion: WORKFLOW_CONTRACT_VERSION,
+    workflowLoaderVersion: `mp-workflow-loader-1+${WORKFLOW_CONTRACT_VERSION}`,
+    workflowBasis: "real loopback model inference using authorized Marketing Powerhouse skill instructions; output validated against supplied evidence IDs",
+    workflowCoverage: (output.workflowCoverage || []).map((item) => ({
+      workflow: String(item.workflow || ""),
+      skill: String(item.skill || ""),
+      skillLoaded: loaded.has(item.skill),
+      inferenceExecuted: true,
+      appliedChecks: Array.isArray(item.appliedChecks) ? item.appliedChecks.map(String).slice(0, 8) : [],
+    })),
+    ownerSummary: String(output.ownerSummary || "").trim(),
+    evidenceFindings: (output.evidenceFindings || []).slice(0, 6).map((item) => ({ text: String(item.text || "").trim(), evidenceIds: item.evidenceIds.map(String) })),
+    recommendations: (output.recommendations || []).slice(0, 3).map((item) => ({
+      title: String(item.title || "").trim(),
+      description: String(item.description || "").trim(),
+      measure: String(item.measure || "").trim(),
+      evidenceIds: item.evidenceIds.map(String),
+      hypotheses: item.hypotheses.map(String).slice(0, 4),
+    })),
+    localModel: {
+      interface: modelResult.interface || "local-model",
+      modelName: modelResult.model || configuredModel().model,
+      modelVersion: "not reported by local interface",
+      modelIdentifierSha256: crypto.createHash("sha256").update(String(modelResult.model || configuredModel().model)).digest("hex").slice(0, 12),
+      endpoint: "loopback endpoint (redacted)",
+      skillsUsed: REQUIRED_SKILLS.filter((id) => loaded.has(id)),
+    },
+    sourceIntelligence: deterministicSynthesis(input).sourceIntelligence,
+    qualityGate: {
+      falseVisitClaimsAllowed: false,
+      privateSalesNotesAllowedInClientOutput: false,
+      paddingAllowed: false,
+      evidenceIdsValidated: true,
+    },
+  };
+}
+
+function isLoopbackAddress(address) {
+  if (net.isIPv4(address)) return address.split(".").map(Number)[0] === 127;
+  return address === "::1" || /^::ffff:127\./i.test(address);
+}
+
+function loopbackLookup(hostname, options, callback) {
+  dns.lookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
+    if (error) {
+      callback(error);
+      return;
+    }
+    if (!addresses.length || addresses.some((entry) => !isLoopbackAddress(entry.address))) {
+      callback(new Error("configured model host does not resolve exclusively to loopback"));
+      return;
+    }
+    callback(null, addresses[0].address, addresses[0].family);
+  });
+}
+
+function postJson(endpoint, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(endpoint);
+    const client = url.protocol === "https:" ? https : http;
+    const req = client.request({
+      method: "POST",
+      lookup: loopbackLookup,
+      hostname: url.hostname,
+      port: url.port || (url.protocol === "https:" ? 443 : 80),
+      path: `${url.pathname}${url.search}`,
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), "Connection": "close" },
+      timeout: timeoutMs,
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
+    });
+    req.on("timeout", () => req.destroy(Object.assign(new Error("local model request timed out"), { code: "ETIMEDOUT" })));
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+async function runLocalModelInference(input, status, timeoutMs = 30000) {
+  const modelStatus = modelInterfaceStatus();
+  if (!modelStatus.inferenceAvailable) {
+    return { ok: false, status: modelStatus.status, error: modelStatus.missingDependency, modelInterface: modelStatus };
+  }
+  const config = configuredModel();
+  const plugin = findPlugin();
+  const skillTexts = loadSkillTexts(plugin);
+  const missingSkills = REQUIRED_SKILLS.filter((id) => !skillTexts.some((item) => item.id === id && item.loaded));
+  if (missingSkills.length) {
+    return { ok: false, status: "missing-required-skills", error: `Required skill instructions missing for local inference: ${missingSkills.join(", ")}`, modelInterface: modelStatus };
+  }
+  const started = new Date().toISOString();
+  const isChat = /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname);
+  let envelope;
+  try {
+    const requestBody = JSON.stringify(isChat ? {
+      model: config.model,
+      messages: [
+        { role: "system", content: "Return only valid JSON matching the requested schema. Never invent facts." },
+        { role: "user", content: inferencePrompt(input, skillTexts) },
+      ],
+      temperature: 0.1,
+      response_format: { type: "json_object" },
+    } : {
+      model: config.model,
+      prompt: inferencePrompt(input, skillTexts),
+      stream: false,
+      format: "json",
+      options: { temperature: 0.1 },
+    });
+    const response = await postJson(config.endpoint, requestBody, Math.min(timeoutMs, config.timeoutMs));
+    const text = response.text;
+    if (response.status < 200 || response.status >= 300) throw new Error(`local model endpoint returned HTTP ${response.status}: ${text.slice(0, 240)}`);
+    const parsedEnvelope = JSON.parse(text);
+    envelope = {
+      ok: true,
+      text: isChat ? parsedEnvelope.choices?.[0]?.message?.content : parsedEnvelope.response,
+      model: parsedEnvelope.model || config.model,
+      interface: isChat ? "local-openai-compatible-chat" : "local-ollama-generate",
+    };
+    if (typeof envelope.text !== "string" || !envelope.text.trim()) throw new Error("local model returned no text content");
+  } catch (error) {
+    const timedOut = error && (error.name === "AbortError" || /aborted|timed out|timeout/i.test(String(error.message || error)));
+    return { ok: false, status: timedOut ? "local-model-timeout" : "local-model-error", error: timedOut ? "local model request timed out" : String(error.message || error), modelInterface: { ...modelStatus, inferenceAttempted: true }, provenance: { mode: "local-model", started } };
+  }
+  let parsed;
+  try { parsed = extractJsonObject(envelope.text); } catch (error) {
+    return { ok: false, status: "malformed-model-output", error: error.message, modelInterface: { ...modelStatus, inferenceAttempted: true }, provenance: { mode: "local-model", started } };
+  }
+  const validation = validateInferenceOutput(parsed, input.evidence || []);
+  if (!validation.valid) {
+    return { ok: false, status: "invalid-model-output", error: validation.errors.join("; "), validation, modelInterface: { ...modelStatus, inferenceAttempted: true }, provenance: { mode: "local-model", started } };
+  }
+  return {
+    ok: true,
+    status: "local-model-inference-executed",
+    output: normalizedInferenceOutput(parsed, input, envelope, status),
+    validation,
+    modelInterface: { ...modelStatus, inferenceAttempted: true, status: "executed-local-loopback-model" },
+    provenance: {
+      mode: "local-model-loopback",
+      started,
+      completedAt: new Date().toISOString(),
+      endpoint: "loopback endpoint (redacted)",
+      modelIdentifierSha256: crypto.createHash("sha256").update(String(envelope.model || config.model)).digest("hex").slice(0, 12),
+      skillsUsed: REQUIRED_SKILLS,
+      evidenceIds: (input.evidence || []).map((item) => item.id).filter(Boolean).slice(0, 80),
+    },
+  };
+}
+
 function validateSynthesisOutput(output) {
   const errors = [];
   if (!output || typeof output !== "object" || Array.isArray(output)) errors.push("synthesis output must be an object");
@@ -300,7 +590,7 @@ function deterministicSynthesis(input = {}) {
   };
 }
 
-function assess(input = {}) {
+async function assess(input = {}) {
   const status = adapterStatus();
   const evidenceValidation = validateEvidenceContract(input.evidence || []);
   if (!evidenceValidation.valid) {
@@ -320,6 +610,17 @@ function assess(input = {}) {
       provenance: runtime.provenance,
     };
   }
+  const localInference = runtime ? null : await runLocalModelInference(input, status);
+  if (localInference?.ok) {
+    return {
+      mode: "real-local-model-inference",
+      executedInference: true,
+      adapter: { ...status, executedInference: true, status: "real-local-model-inference-executed", modelInterface: localInference.modelInterface },
+      output: localInference.output,
+      validation: { input: evidenceValidation, output: localInference.validation },
+      provenance: localInference.provenance,
+    };
+  }
   const output = deterministicSynthesis(input);
   const outputValidation = validateSynthesisOutput(output);
   return {
@@ -334,11 +635,12 @@ function assess(input = {}) {
       packageVersion: status.packageVersion,
       expectedVersion: status.expectedVersion,
       skillLoading: status.loadedSkills.length ? "real skill files loaded and hashed" : "no skill files loaded",
-      modelInference: "not executed; no verified authorized free/local model interface is configured for this environment",
+      modelInference: localInference?.error ? `not executed — ${localInference.status}: ${localInference.error}` : "not executed; no verified authorized free/local model interface is configured for this environment",
+      modelInterface: localInference?.modelInterface || modelInterfaceStatus(),
       runtimeError: runtime?.error || "",
       executedAt: new Date().toISOString(),
     },
   };
 }
 
-module.exports = { adapterStatus, capabilities, runOperation, assess, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, loadSkills, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION };
+module.exports = { adapterStatus, capabilities, runOperation, assess, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION };

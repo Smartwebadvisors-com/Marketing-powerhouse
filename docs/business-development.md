@@ -23,8 +23,8 @@ What works now:
 - Operator-initiated public page research uses safe URL parsing, DNS/private-network checks with connections pinned to the validated addresses, redirect limits, content-type limits, a 300 KB page cap, per-day quota accounting and instruction-like text filtering. Retrieval failures create explicitly unavailable evidence and a manual-evidence fallback; they never fabricate findings. Recurring research is modeled as disabled and cannot be enabled through workspace sync.
 - Manual evidence entry labels provenance, confidence, implications, owner questions and access limits.
 - Public staging review-request page: `/review-request`; JSON/form endpoint: `/api/public/review-request`. It includes a privacy notice, honeypot, rate limit, duplicate handling, and a separate optional marketing-consent checkbox. Submitting does not enroll the requester in marketing, send outreach, mutate an existing private prospect, reveal whether a matching private record exists, or contact anyone. Exact repeat inbound submissions are idempotent; possible existing records are only flagged for operator review.
-- Assessment generation now opens the assessment view immediately and shows business, branch, prepared date/time, status and type. The client preview is editable, and branded exports render the saved edited preview rather than the discarded original sections.
-- Branded DOCX and PDF export endpoints are authenticated. Exports use a client-safe payload that excludes private advisor briefing, sales strategy and pricing rationale. PDF pagination/footer behavior is regression-tested with long text; the complimentary export fits one page for the standard fictional examples.
+- Assessment generation now opens the assessment view immediately and shows business, branch, prepared date/time, status and type. A single saved structured client document drives the editable document, accurate paginated PDF preview, branded Word export and branded PDF export. Editing or deleting a block updates that same document; exports do not regenerate stale sections.
+- Branded DOCX and PDF export endpoints are authenticated. Exports use the saved client-safe document and omit technical readiness, integration provenance, scores, setup state, sales notes, private advisor briefing and pricing rationale. Complimentary exports fit one readable page for both standard fictional Main cases in regression verification.
 - Paid comprehensive assessments are blocked until scope and engagement are both confirmed. When confirmed, they include explicit unknowns, inquiry funnel math with open estimates separated from decided outcomes, contribution only when every job has revenue and variable cost, evidence conflicts, owners/resources/costs/stop rules, a 30/60/90-day plan and a 45-minute walkthrough agenda. No net-profit, cash or lost-sale claim is invented.
 - Private advisor briefing remains visible to the operator in a clearly marked section but is omitted from DOCX/PDF payloads and client text download.
 - Business Growth Advisor handoff produces a schema-v2 client record with nulls preserved, evidence/source references, a copyable prompt and manual JSON import. Imports validate schema and client identity before merging. No hosted API or installed 0.9.0 runtime is claimed.
@@ -32,7 +32,7 @@ What works now:
 
 Actual integration status:
 
-- Marketing Powerhouse: exact private package `0.9.22` is verified for local adapter use. Fifteen skill files load server-side; no executable assessment/model inference runtime is included or claimed. The committed `0.9.19` bundle remains only a labeled fallback when exact files are absent.
+- Marketing Powerhouse: exact private package `0.9.22` is verified for local adapter use. Fifteen skill files load server-side. A loopback-only local model adapter now supports an already-installed no-cost Ollama `/api/generate` or OpenAI-compatible `/chat/completions` interface through `MP_MODEL_ENDPOINT`/`MP_MODEL_NAME`; output must match the validated evidence-reference schema before use. This VM has no verified authorized local model endpoint, so live MP inference remains unverified and deterministic synthesis remains explicitly labeled. The committed `0.9.19` bundle remains only a labeled fallback when exact files are absent.
 - Business Growth Advisor: exact private package `0.9.0` is verified for local adapter use. Its workflow runtime interface reports `0.7.0`; capabilities, intake, validation, assessment report and calculation executed through the app in local fictional-data smoke tests. The older `0.8.0` reference is no longer auto-discovered or required.
 - No provider enrollment, paid API usage, hosted plugin API, live schedule, crawl campaign or outreach exists.
 
@@ -76,6 +76,15 @@ Milestone 2.5 regression coverage adds adapter version mismatch, configured exec
 - Authenticated same-origin `/api/bizdev` persistence with optimistic workspace revision checks using the existing signed studio session. A stale browser save receives a mergeable conflict instead of erasing public submissions accepted after that browser loaded. The business-development API verifies the operator session independently, so it stays closed even when the rest of Larry's studio is running passwordless. Data defaults to `data/business-development.json`; local demo fallback uses browser storage when the API is unavailable or authentication is disabled. On reconnect, offline records are merged with the server queue by stable IDs and record timestamps before the offline cache is cleared; setup and pause/resume conflicts use their own explicit timestamps. CSV imports are preflighted against a 20 MB client persistence guard; oversized files are rejected with instructions instead of being accepted only in memory.
 - Store migration from flat version-zero data into a versioned operator workspace. A timestamped backup is written before every server-side update.
 
+## Milestone 2.5 follow-up document and model boundaries
+
+- Owner-facing complimentary reports now use the canonical document blocks directly. Inbound requests remain interest-only intake: thank the owner, ask what decision matters, request one useful page/screenshot/inquiry outcome, and avoid invented visits, diagnoses, unavailable strengths or unavailable opportunities. Solid Rock keeps the clear remodeling-service description, buried contact step, why-it-matters explanation, one prominent estimate action, 30-day qualified-inquiry comparison, and clearly separated hypotheses.
+- The canonical document stores ordered heading/paragraph/emphasis/bullet blocks. The on-screen editor mutates those blocks, the server-rendered inline PDF preview reads the saved assessment, and DOCX/PDF exports iterate the same blocks. Required fictional-demo disclosure is a locked block. Operator-only integration status remains outside the client document.
+- MP local inference is loopback-only by design: non-loopback endpoints are rejected before any data is sent, and DNS answers for the configured host must resolve exclusively to loopback. Prompts include authorized skill instructions and the selected client's evidence only after the operator configures a local endpoint. Valid output must include the five workflow coverage entries plus evidence-ID-backed findings/recommendations. Missing endpoint/model, non-loopback configuration, timeout, malformed JSON and schema violations all fall back with explicit unclaimed-inference provenance.
+- No verified authorized no-cost local model is installed in this build VM. Controlled loopback fixtures prove the adapter wiring, evidence-change propagation, redaction and error handling; they are tests only and are not represented as real AI execution.
+- Numeric assessment inputs blur on mouse-wheel interaction so scrolling cannot silently change financial scenario values.
+- BGA local workflow execution is preserved. Python resolution is portable: `BGA_PYTHON_EXECUTABLE` is honored first, then the platform-appropriate `python`/`python3` commands. This supports Windows launchers that map `python3` to installed Python as well as direct `python` installs.
+
 ## What is simulated or manual
 
 - All businesses, observations, replies and evidence are fictional/manual. No crawler, public business search, email provider, CRM, calendar or payment provider is connected.
@@ -111,8 +120,21 @@ BGA_RUNTIME_PATH=<authorized-local-workflow-runtime-path> \
 node server.js
 ```
 
-`BGA_PLUGIN_PATH`/`BUSINESS_GROWTH_ADVISOR_PLUGIN_PATH` may instead point to the exact package root. Do not set `MP_RUNTIME_PATH` unless a separate executable assessment interface has been reviewed; loading skill text is not inference. No ChatGPT credential is assumed or transferred.
-4. Open **Integration status**. Expected exact local status is MP package `0.9.22` with skills loaded and inference not executed, plus BGA package `0.9.0`, runtime interface `0.7.0`, capabilities verified. Any version mismatch, missing runtime or malformed output remains labeled and manual fallback continues.
+Windows PowerShell preview example, using only operator-controlled local install locations:
+
+```powershell
+$env:MP_PLUGIN_PATH='<authorized-local-plugin-path>'
+$env:BGA_RUNTIME_PATH='<authorized-local-workflow-runtime-path>'
+# Optional when neither python nor python3 is on PATH:
+# $env:BGA_PYTHON_EXECUTABLE='C:\Path\To\python.exe'
+# Optional real local inference after a no-cost local model is already installed and verified:
+# $env:MP_MODEL_ENDPOINT='http://127.0.0.1:11434/api/generate'
+# $env:MP_MODEL_NAME='<installed-local-model-name>'
+node server.js
+```
+
+`BGA_PLUGIN_PATH`/`BUSINESS_GROWTH_ADVISOR_PLUGIN_PATH` may instead point to the exact package root. `MP_MODEL_ENDPOINT` must be loopback (`localhost`, `127.0.0.1` or `::1`) and may be either an Ollama `/api/generate` URL or a local OpenAI-compatible `/chat/completions` URL. The model must already be installed locally; no external provider, credential, account or paid API is used. Do not set `MP_RUNTIME_PATH` unless a separate executable assessment interface has been reviewed; loading skill text is not inference.
+4. Open **Integration status**. Expected exact local status is MP package `0.9.22` with skills loaded. Until a real loopback model call succeeds, MP inference remains `unverified-missing-local-model` or another explicit error state. BGA should show package `0.9.0`, runtime interface `0.7.0`, capabilities verified. Any version mismatch, missing runtime, timeout or malformed output remains labeled and manual fallback continues.
 5. Filesystem paths are redacted from adapter API responses. Runtime hashes/versions and operation provenance remain visible to the operator only; client exports exclude integration provenance entirely.
 
 ## Actual vs fallback verification matrix
@@ -120,7 +142,8 @@ node server.js
 | Area | Result in local fictional-data verification | Execution type | Remaining limitation |
 | --- | --- | --- | --- |
 | MP package/manifest | `0.9.22` exact, 15 skills loaded and hashed | Real local file loading through app endpoint | No assessment/model inference runtime included |
-| MP workflow contract | structured evidence/recommendation synthesis produced with source, brand, journey, conversion and quality checks | Labeled deterministic fallback guided by loaded skills | Not model inference; requires verified free/local model endpoint or explicit approved model interface |
+| MP workflow contract | structured evidence/recommendation synthesis produced with source, brand, journey, conversion and quality checks | Labeled deterministic fallback guided by loaded skills | Not model inference until a loopback local model passes schema/evidence validation |
+| MP local model adapter | controlled loopback fixture proved validated wiring, changed-evidence propagation, redaction, malformed/timeout/missing/non-loopback handling | Adapter path real; fixture inference is test-only | No verified authorized no-cost local model endpoint exists in this VM, so live inference remains unverified |
 | MP utilities | campaign/social utility scripts inventoried but not run | Not applicable to assessment contract | No false utility execution claimed |
 | BGA capabilities | package `0.9.0`, runtime interface `0.7.0`, capabilities verified | Real local runtime execution through app endpoint | Local only; no hosted/durable storage |
 | BGA intake/validation/report | exact runtime statuses `runtime-intake`, `runtime-validated`, `runtime-report` | Real execution through app endpoint | Missing inputs remain gaps/questions |
@@ -177,7 +200,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2.5 current: 12 passed, 12 total; 107 passed, 107 total
+# Milestone 2.5 follow-up current: 12 passed, 12 total; 111 passed, 111 total
 
 npm run build
 # Compiled successfully
@@ -189,7 +212,7 @@ The test suite covers demo seed shape, normalization, duplicate/shared-domain de
 
 A browser-driven local demo was recorded against the unauthenticated `/api/bizdev` fallback. It verified the five fictional candidates, requested-review ordering, source/evidence/score display, draft approval invalidation with immutable approval history, zero-send approval behavior, rejection, simulated interested reply, complimentary review generation, pause controls, and desktop/tablet/mobile responsiveness (1440px, 768px and 390px). No horizontal overflow was found; measured controls and inputs met the 44px/16px responsive checks.
 
-Milestone 2.5 exact-runtime browser verification used the production build, isolated fictional `.example` data and privately configured local adapters. It verified automatic assessment opening, MP `0.9.22` exact skill loading with no inference, BGA `0.9.0` / runtime `0.7.0` real intake/validation/report/calculation, contribution per unit `350` for the fictional scenario, inbound intent-only handling, corrected evidence wording, edited-preview DOCX/PDF authority, accurate PDF page totals, readable Unicode punctuation, detailed 30/60/90 owner/resources/cost/measure/stop-rule rows, the 45-minute agenda, responsive behavior at 1440/768/390, no private path/archive leakage in UI or exports, and zero sends/external outreach. A focused closure retest confirmed detailed plan rows appear exactly once in edited exports.
+Milestone 2.5 exact-runtime browser verification used the production build, isolated fictional `.example` data and privately configured local adapters. The follow-up verification additionally exercised the canonical document editor, deletion, save/reload, immediate export, accurate inline paginated preview and rendered-page comparison. It verified automatic assessment opening; both Main scores remained `50/100` and `80/100`; MP `0.9.22` exact skill loading with `executedInference=false` plus the explicit missing loopback-model dependency; BGA `0.9.0` / runtime `0.7.0` real intake/validation/report/calculation; contribution per unit `350` for the fictional scenario; inbound friendly intake-only wording; Solid Rock service/contact/why-it-matters/estimate-action/30-day comparison/hypotheses; unedited canonical-to-DOCX/PDF equality (14/14 inbound blocks, 24/24 Solid Rock blocks); edited/deleted canonical export equality (13/13 blocks); paid canonical equality (26/26 blocks); exactly one-page complimentary PDFs with accurate footers/readable Unicode/no clipped text; detailed 30/60/90 owner/resources/cost/measure/stop-rule rows exactly once; the 45-minute agenda; responsive behavior at 1440/768/390; locked demo disclosure; no technical readiness/provenance/private sales notes/private paths/archive leakage in client documents or exports; and zero sends/external requests. Browser verification found one number-input wheel accidental-edit hazard, which was corrected by blurring number inputs on wheel interaction before final build.
 
 ## Remaining decisions and revised estimate
 

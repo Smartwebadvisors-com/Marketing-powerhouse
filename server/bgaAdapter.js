@@ -8,6 +8,24 @@ const INTERFACE = "schema-v2 client record; capabilities/intake/validate/ingest/
 const ALLOWED_OPERATIONS = new Set(["capabilities", "intake", "validate", "ingest", "calculate", "report", "resume", "save"]);
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 
+let cachedPythonExecutable = "";
+
+function pythonCandidates() {
+  return [process.env.BGA_PYTHON_EXECUTABLE, process.platform === "win32" ? "python" : "python3", process.platform === "win32" ? "python3" : "python"].filter(Boolean);
+}
+
+function resolvePythonExecutable() {
+  if (cachedPythonExecutable) return cachedPythonExecutable;
+  for (const candidate of pythonCandidates()) {
+    const probe = spawnSync(candidate, ["--version"], { encoding: "utf8", timeout: 3000 });
+    if (!probe.error && probe.status === 0) {
+      cachedPythonExecutable = candidate;
+      return candidate;
+    }
+  }
+  return "";
+}
+
 function configuredRuntimePath() {
   return process.env.BGA_RUNTIME_PATH || "";
 }
@@ -173,7 +191,7 @@ function runOperation(operation, payload = {}, timeoutMs = 10000) {
   const started = new Date().toISOString();
   const input = JSON.stringify({ operation, ...payload });
   if (Buffer.byteLength(input) > MAX_INPUT_BYTES) return { ok: false, status: "invalid", adapter: status, error: "operation input exceeds the 2 MB adapter bound" };
-  const result = spawnSync("python3", [status.runtimePath], {
+  const result = spawnSync(resolvePythonExecutable() || (process.platform === "win32" ? "python" : "python3"), [status.runtimePath], {
     cwd: status.runtimeWorkingDirectory,
     input,
     encoding: "utf8",

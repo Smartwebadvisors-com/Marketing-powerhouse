@@ -18,6 +18,69 @@ export function isoNow() {
   return new Date().toISOString();
 }
 
+const CLIENT_BLOCK_KINDS = new Set(["heading", "paragraph", "emphasis", "bullet"]);
+
+function sanitizeClientBlock(block, index) {
+  const kind = CLIENT_BLOCK_KINDS.has(block?.kind) ? block.kind : "paragraph";
+  return {
+    id: typeof block?.id === "string" && block.id ? block.id.slice(0, 80) : `block-${index + 1}`,
+    kind,
+    // eslint-disable-next-line no-control-regex
+    text: String(block?.text == null ? "" : block.text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim(),
+    locked: block?.locked === true,
+  };
+}
+
+export function createClientDocument(meta, blocks) {
+  return {
+    version: 1,
+    title: String(meta?.title || "Smart Web Advisors Assessment"),
+    type: meta?.type === "paid" ? "paid" : "complimentary",
+    preparedFor: String(meta?.preparedFor || "Unknown business"),
+    branch: String(meta?.branch || "Main"),
+    preparedAt: String(meta?.preparedAt || ""),
+    status: String(meta?.status || "draft"),
+    blocks: (Array.isArray(blocks) ? blocks : []).map(sanitizeClientBlock).filter((block) => block.text),
+  };
+}
+
+export function flattenClientDocument(document) {
+  return (Array.isArray(document?.blocks) ? document.blocks : []).map((block) => String(block.text || "")).filter(Boolean);
+}
+
+export function normalizeClientDocument(content) {
+  const source = content && typeof content === "object" ? content : {};
+  const existing = source.clientDocument && typeof source.clientDocument === "object" ? source.clientDocument : null;
+  if (existing && Array.isArray(existing.blocks) && existing.blocks.length) {
+    return createClientDocument({ ...source, ...existing }, existing.blocks);
+  }
+  const sections = Array.isArray(source.sections) ? source.sections : [];
+  const blocks = Array.isArray(source.blocks) && source.blocks.length ? source.blocks : sections.map((text) => ({ kind: "paragraph", text }));
+  if ((source.demoData === true || (Array.isArray(source.assumptions) && source.assumptions.some((item) => /fictional demo records/i.test(String(item))))) && !blocks.some((block) => /fictional demo records/i.test(block.text))) {
+    blocks.push({ kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true });
+  }
+  return createClientDocument(source, blocks);
+}
+
+export function clientDocumentWithBlock(document, block) {
+  const base = normalizeClientDocument(document);
+  const text = String(block?.text || "").trim();
+  if (!text) return base;
+  return createClientDocument(base, [...base.blocks, { kind: block.kind || "paragraph", text }]);
+}
+
+export function clientDocumentWithBlockBefore(document, beforeHeading, block) {
+  const base = normalizeClientDocument(document);
+  const text = String(block?.text || "").trim();
+  if (!text) return base;
+  const next = { kind: block.kind || "paragraph", text };
+  const index = base.blocks.findIndex((item) => item.kind === "heading" && item.text === beforeHeading);
+  const blocks = [...base.blocks];
+  if (index >= 0) blocks.splice(index, 0, next);
+  else blocks.push(next);
+  return createClientDocument(base, blocks);
+}
+
 export function normalizeDomain(value) {
   if (!value) return "";
   let text = String(value).trim().toLowerCase();
@@ -613,7 +676,7 @@ export function complimentaryReview(state, org) {
     dateKind: item.dateKind || "",
   }));
   const assumptions = [];
-  if (!state.setupComplete) assumptions.push("Service fit, territory and industry matching are demo/unconfirmed because setup is incomplete.");
+  if (!state.setupComplete) assumptions.push("Service, territory and industry fit have not been confirmed yet.");
   if (state.mode === "demo") assumptions.push("All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.");
   const unknowns = uniqueStrings([
     strengths.length || opportunities.length ? "" : "No verified strength or supported opportunity is available yet.",
@@ -628,26 +691,64 @@ export function complimentaryReview(state, org) {
     engagementRecommendation: opportunities.length ? "No paid sale is justified until the owner confirms the decision, baseline and access to inquiry records." : "No sale recommended from the current evidence.",
   };
   const intakeOnly = Boolean(intent) && !strengths.length && !opportunities.length;
-  const sections = intakeOnly ? [
-    "Thank you for requesting a complimentary review. We recorded the request as interest only (intent only), not as evidence of a business strength or problem.",
-    "Decision needed: what decision should this review help you make? One useful evidence request: please send the public page text, a screenshot, or one recent inquiry outcome that shows what is happening.",
-    "Measure: track whether the owner supplies the decision and requested evidence; do not treat the request itself as a business problem.",
-    "For the 15-minute conversation: confirm the decision, choose the first evidence item, and agree what would make the review useful.",
-    `Assumptions and unknowns: ${[...assumptions, ...unknowns].join(" ") || "None recorded."}`,
-    `What we reviewed: ${sources.map(sourceLine).join("; ") || "No public evidence reviewed"}. Public information alone cannot establish lost sales, profitability or response speed.`,
+  const decisionLimits = uniqueStrings([
+    ...assumptions.filter((item) => !/fictional demo records/i.test(item)),
+    ...unknowns.filter((item) => !/No verified strength|No supported opportunity|fictional demo records/i.test(item)),
+  ]);
+  const evidenceLimitText = "Public information alone cannot establish lost sales, profitability or response speed.";
+  const sourceBlocks = sources.length
+    ? sources.map((item) => ({ kind: "bullet", text: sourceLine(item) }))
+    : [{ kind: "paragraph", text: "No public evidence reviewed." }];
+  const blocks = intakeOnly ? [
+    { kind: "heading", text: "Your review request" },
+    { kind: "paragraph", text: "Thank you for requesting a complimentary review. We recorded the request as interest only, not as evidence of a business strength or problem. We have not invented a visit, diagnosis or finding." },
+    { kind: "heading", text: "What would make this useful" },
+    { kind: "paragraph", text: "What decision should this review help you make?" },
+    { kind: "bullet", text: "One useful evidence request: please send the public page text, a screenshot, or one recent inquiry outcome that shows what is happening." },
+    { kind: "heading", text: "When we talk" },
+    { kind: "paragraph", text: "We can confirm the decision, choose the first evidence item, and agree what would make the review useful." },
+    { kind: "heading", text: "Evidence limits" },
+    ...(state.mode === "demo" ? [{ kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true }] : []),
+    ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
+    { kind: "paragraph", text: evidenceLimitText },
+    { kind: "heading", text: "What we reviewed" },
+    ...sourceBlocks,
   ] : [
-    `What already works: ${strengths[0]?.text || "Unavailable — no verified strength has been recorded."}`,
-    opportunities.length
-      ? opportunities.map((item, index) => `Opportunity ${index + 1}: ${item.observation} Why it matters: ${item.implication} Owner question: ${item.ownerQuestion}`).join("\n")
-      : "Opportunities: unavailable until supported evidence is collected.",
-    intent ? `Intent recorded: ${intent.fact} This is interest only, not evidence of a strength or problem.` : "",
-    `One improvement to try this week: ${action.title} — ${action.description}`,
-    `Measure: ${action.measure}`,
-    action.hypotheses.length ? `Hypotheses to verify, not findings: ${action.hypotheses.join(" ")}` : "",
-    `For the 15-minute conversation: ${questions.slice(0, 5).join(" ")}`,
-    `Assumptions and unknowns: ${[...assumptions, ...unknowns].join(" ") || "None recorded."}`,
-    `What we reviewed: ${sources.map(sourceLine).join("; ") || "No public evidence reviewed"}. Public information alone cannot establish lost sales, profitability or response speed.`,
-  ].filter(Boolean);
+    { kind: "heading", text: "What is already clear" },
+    { kind: "paragraph", text: strengths[0]?.text || "We do not yet have enough supported evidence to name a verified strength." },
+    { kind: "heading", text: "What may be getting in the way" },
+    ...(opportunities.length ? opportunities.flatMap((item, index) => [
+      { kind: "paragraph", text: `${index + 1}. ${item.observation}` },
+      { kind: "emphasis", text: `Why it matters: ${item.implication}` },
+      { kind: "bullet", text: `Owner question: ${item.ownerQuestion}` },
+    ]) : [{ kind: "paragraph", text: "Opportunities: unavailable until supported evidence is collected." }]),
+    ...(intent ? [{ kind: "paragraph", text: `Intent recorded: ${intent.fact} This is interest only, not evidence of a strength or problem.` }] : []),
+    { kind: "heading", text: "One improvement to try this week" },
+    { kind: "paragraph", text: `${action.title} — ${action.description}` },
+    { kind: "emphasis", text: `Measure: ${action.measure}` },
+    ...(action.hypotheses.length ? [
+      { kind: "heading", text: "Hypotheses to verify — not findings" },
+      ...action.hypotheses.map((item) => ({ kind: "bullet", text: item })),
+    ] : []),
+    { kind: "heading", text: "When we talk" },
+    ...questions.slice(0, 5).map((item) => ({ kind: "bullet", text: item })),
+    { kind: "heading", text: "Evidence limits" },
+    ...(state.mode === "demo" ? [{ kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true }] : []),
+    ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
+    { kind: "paragraph", text: evidenceLimitText },
+    { kind: "heading", text: "What we reviewed" },
+    ...sourceBlocks,
+  ];
+  const meta = {
+    title: `Business Growth Opportunity Review — ${org.name}`,
+    type: "complimentary",
+    preparedFor: org.name,
+    branch: org.branch || "Main",
+    preparedAt: isoNow(),
+    status: "draft",
+  };
+  const clientDocument = createClientDocument(meta, blocks);
+  const sections = flattenClientDocument(clientDocument);
   return {
     title: `Business Growth Opportunity Review — ${org.name}`,
     type: "complimentary",
@@ -671,6 +772,7 @@ export function complimentaryReview(state, org) {
       businessGrowthAdvisor: { mode: "manual-handoff", version: "schema-v2 runtime interface; marketplace reference observed 0.8.0, user-observed install 0.9.0 unavailable", status: "manual/fixture in this build" },
       synthesis: "deterministic local synthesis; no provider call or hosted API claim",
     },
+    clientDocument,
     sections,
   };
 }
@@ -896,16 +998,42 @@ export function comprehensiveAssessment(state, org, intake = {}) {
     const part = (label, value) => `${label}: ${String(value || "unavailable").replace(/[.!?]+$/, "")}.`;
     return `${item.when}: ${String(item.action).replace(/[.!?]+$/, "")}. ${part("Owner", item.owner)} ${part("Resources/cost", item.resources)} ${part("Measure", item.measure)} ${part("Stop rule", item.stopRule)}`;
   };
-  const sections = [
-    `The decision facing the owner: ${intake.goal || "Unavailable — the owner has not confirmed the decision."}`,
-    `Our recommendation: implement the first action in the 90-day plan below. Main uncertainty: ${String(unknowns[0] || "owner confirmation and baseline quality").replace(/[.!?]+$/, "")}.`,
-    "90-day focus: complete the first conversion action, close the biggest evidence gap, then document, expand or stop based on evidence.",
-    `Inquiry funnel: ${funnel.total} total; ${funnel.qualified} qualified; ${funnel.estimates} estimates; ${funnel.open} open; ${funnel.winRateLabel}.`,
-    `Profitability and delivery: ${contribution.status === "calculated" ? `Revenue per job ${contribution.revenuePerJob}, variable cost ${contribution.variableCostPerJob}, contribution ${contribution.contributionPerJob}.` : contribution.reason}`,
-    "30/60/90-day plan covers Days 1–30, Days 31–60 and Days 61–90; each phase is listed once with owner, resources/cost, measure and stop rule.",
-    ...plan.map(planSentence),
-    `Evidence and limits: ${complimentary.sections[complimentary.sections.length - 1]} Conflicts: ${conflicts.length ? conflicts.map((item) => item.note).join(" ") : "none detected"}. Unknowns: ${unknowns.join(" ") || "none recorded"}.`,
-  ];
+  const meta = {
+    title: `Business Growth Assessment — ${org.name}`,
+    type: "paid",
+    preparedFor: org.name,
+    branch: org.branch || "Main",
+    preparedAt: isoNow(),
+    status: "draft",
+  };
+  const sourceLines = complimentary.sources.length
+    ? complimentary.sources.map((item) => sourceLine({ ...item, sourceUrl: item.url, retrievedAt: item.observedAt, extractionStatus: item.status }))
+    : ["No public evidence reviewed."];
+  const evidenceLimitItems = uniqueStrings([
+    ...unknowns,
+    ...conflicts.map((item) => `Evidence conflict: ${item.note}`),
+    "Public information alone cannot establish lost sales, profitability, demand or how quickly staff respond.",
+  ]);
+  const clientDocument = createClientDocument(meta, [
+    { kind: "heading", text: "Decision and recommendation" },
+    { kind: "paragraph", text: `The decision facing you: ${intake.goal || "Unavailable — the owner has not confirmed the decision."}` },
+    { kind: "paragraph", text: `We recommend implementing the first action in the 90-day plan below. Main uncertainty: ${String(unknowns[0] || "owner confirmation and baseline quality").replace(/[.!?]+$/, "")}.` },
+    { kind: "paragraph", text: "90-day focus: complete the first conversion action, close the biggest evidence gap, then document, expand or stop based on evidence." },
+    { kind: "heading", text: "Current numbers and limits" },
+    { kind: "paragraph", text: `Inquiry funnel: ${funnel.total} total; ${funnel.qualified} qualified; ${funnel.estimates} estimates; ${funnel.open} open; ${funnel.winRateLabel}.` },
+    { kind: "paragraph", text: `Profitability and delivery: ${contribution.status === "calculated" ? `Revenue per job ${contribution.revenuePerJob}, variable cost ${contribution.variableCostPerJob}, contribution ${contribution.contributionPerJob}.` : contribution.reason}` },
+    { kind: "heading", text: "30/60/90-day action plan" },
+    { kind: "paragraph", text: "Each phase is listed once with owner, resources/cost, measure and stop rule." },
+    ...plan.map((item) => ({ kind: "bullet", text: planSentence(item) })),
+    { kind: "heading", text: "Evidence limits and unknowns" },
+    ...(state.mode === "demo" ? [{ kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true }] : []),
+    ...evidenceLimitItems.map((item) => ({ kind: "bullet", text: item })),
+    { kind: "heading", text: "What we reviewed" },
+    ...sourceLines.map((item) => ({ kind: "bullet", text: item })),
+    { kind: "heading", text: "45-minute walkthrough agenda" },
+    ...["Confirm the goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"].map((item) => ({ kind: "bullet", text: item })),
+  ]);
+  const sections = flattenClientDocument(clientDocument);
   return {
     ...complimentary,
     title: `Business Growth Assessment — ${org.name}`,
@@ -939,6 +1067,7 @@ export function comprehensiveAssessment(state, org, intake = {}) {
       followUp: "Use the 45-minute walkthrough to confirm the decision, choose one test and assign owner/resources before recommending consulting.",
       engagementRecommendation: unknowns.length ? "No sale recommended until missing records are supplied or the scope is narrowed." : "A narrowly scoped implementation review may be appropriate if the owner confirms capacity and budget.",
     },
+    clientDocument,
     sections,
   };
 }
