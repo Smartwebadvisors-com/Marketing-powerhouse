@@ -97,12 +97,13 @@ function stableRecordKey(item, index) {
 
 const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches"];
 const TIMESTAMP_KEYS = new Set(["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"]);
+const ADDITIVE_DISPLAY_KEYS = new Set(["requestedService"]);
 let canonicalSeedCache = null;
 
 function stableMergeValue(value) {
   if (Array.isArray(value)) return value.map(stableMergeValue);
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.keys(value).sort().filter((key) => !TIMESTAMP_KEYS.has(key) && key !== "revision").map((key) => [key, stableMergeValue(value[key])]));
+    return Object.fromEntries(Object.keys(value).sort().filter((key) => !TIMESTAMP_KEYS.has(key) && !ADDITIVE_DISPLAY_KEYS.has(key) && key !== "revision").map((key) => [key, stableMergeValue(value[key])]));
   }
   return value;
 }
@@ -207,6 +208,7 @@ export function mergeWorkspaceStates(serverState, localState) {
   MERGE_COLLECTIONS.forEach((key) => {
     merged[key] = mergeRecordLists(key, server[key], local[key]);
   });
+  merged.assessments = [...(merged.assessments || [])].sort((a, b) => recordTime(b) - recordTime(a));
   merged.updatedAt = new Date(Math.max(serverTime, localTime, Date.now())).toISOString();
   return merged;
 }
@@ -214,6 +216,7 @@ export function mergeWorkspaceStates(serverState, localState) {
 export function emptyBizdevState() {
   return {
     version: BIZDEV_VERSION,
+    revision: 1,
     mode: "demo",
     paused: false,
     pausedAt: "",
@@ -231,6 +234,16 @@ export function emptyBizdevState() {
       excludedCompanies: "",
       connectionStatus: "Demo",
     },
+    researchAutomation: {
+      enabled: false,
+      status: "disabled",
+      overlapProtection: true,
+      dailyCap: 10,
+      retryLimit: 1,
+      timeZone: "America/New_York",
+      lastRunAt: "",
+      runHistory: [],
+    },
     organizations: [],
     contacts: [],
     evidence: [],
@@ -245,7 +258,7 @@ export function emptyBizdevState() {
   };
 }
 
-function demoEvidence(id, organizationId, fact, implication, question, daysAgo, confidence = "high", sourceUrl = "") {
+function demoEvidence(id, organizationId, fact, implication, question, daysAgo, confidence = "high", sourceUrl = "", extractionStatus = "observed") {
   const at = new Date(Date.now() - daysAgo * 86400000).toISOString();
   return {
     id,
@@ -256,7 +269,7 @@ function demoEvidence(id, organizationId, fact, implication, question, daysAgo, 
     fact,
     implication,
     ownerQuestion: question,
-    extractionStatus: "observed",
+    extractionStatus,
     confidence,
     gaps: confidence === "high" ? "" : "Owner confirmation needed",
   };
@@ -303,7 +316,7 @@ export function seedDemoState() {
     { ...demoOrganization("solidrockcontracting-east", "Solid Rock Contracting", "Home Services", "East Branch", { source: "csv-import" }), domain: "solidrockcontracting.example", website: "https://solidrockcontracting.example/east" },
     demoOrganization("mapleoptout", "Maple Opt-Out Shop", "Retail", "Main", { source: "csv-import", status: "suppressed" }),
     demoOrganization("quietmissingevidence", "Quiet Missing Evidence LLC", "Professional Services", "Main", { source: "manual-url" }),
-    demoOrganization("inboundreviewrequest", "Inbound Review Request Co", "Home Services", "Main", { source: "inbound", inbound: true, interested: true, reviewRequested: true }),
+    { ...demoOrganization("inboundreviewrequest", "Inbound Review Request Co", "Home Services", "Main", { source: "inbound", inbound: true, interested: true, reviewRequested: true }), requestedService: "Complimentary website review" },
   ];
   state.contacts = [
     { id: "ct_solid", organizationId: "solidrockcontracting", name: "Demo Owner", email: "owner@solidrockcontracting.example", phone: "5550101", role: "owner", createdAt: isoNow() },
@@ -313,8 +326,8 @@ export function seedDemoState() {
   state.evidence = [
     demoEvidence("ev_solid", "solidrockcontracting", "The estimate page explains remodeling services but the contact step is below several long sections.", "A ready customer may not notice the estimate action quickly.", "Which jobs would you like more of this season?", 4),
     demoEvidence("ev_cafe", "bluelanterncafe", "The cafe publishes weekly specials and a visible phone number.", "A clear existing strength is fresh, specific information.", "Which nights need more bookings?", 6),
-    demoEvidence("ev_cedar", "cedarhilladvisors", "The referral partner says the firm wants more retirement-planning inquiries.", "Owner-reported interest makes this a referral candidate, not a cold prospect.", "Would an introduction be useful this week?", 2, "medium"),
-    demoEvidence("ev_inbound", "inboundreviewrequest", "The owner asked for a complimentary review through the demo inbound form.", "A requested review should be prepared before any outreach sequence.", "What decision should the review help you make?", 0),
+    demoEvidence("ev_cedar", "cedarhilladvisors", "The referral partner says the firm wants more retirement-planning inquiries.", "Owner-reported interest makes this a referral candidate, not a cold prospect.", "Would an introduction be useful this week?", 2, "medium", "", "owner-reported"),
+    demoEvidence("ev_inbound", "inboundreviewrequest", "The owner asked for a complimentary review through the demo inbound form.", "A requested review should be prepared before any outreach sequence.", "What decision should the review help you make?", 0, "medium", "", "owner-reported"),
   ];
   state.suppressions = [{ id: "sup_maple", email: "owner@mapleoptout.example", domain: "mapleoptout.example", reason: "opt-out", createdAt: isoNow(), source: "demo seed" }];
   state.drafts = [
@@ -361,20 +374,97 @@ function daysOld(iso) {
   return (Date.now() - time) / 86400000;
 }
 
+export function classifyEvidence(evidence) {
+  const e = evidence && typeof evidence === "object" ? evidence : {};
+  const text = `${e.fact || ""} ${e.implication || ""}`.toLowerCase();
+  const status = String(e.extractionStatus || "unavailable").toLowerCase();
+  const aspects = [];
+  if (/asked|requested|request.*review|inbound/.test(text)) aspects.push("intent");
+  if (/below|buried|miss|missing|quiet|hard|difficult|unclear|slow|confusing|not notice/.test(text)) aspects.push("opportunity");
+  if (/explains|publishes|visible|clear|specific|proof|strength|works/.test(text)) aspects.push("strength");
+  if (!aspects.length) aspects.push("context");
+  const evidenceType = status === "observed" ? "observed" : status === "owner-reported" ? "owner-reported" : status === "calculated" ? "calculated" : status === "hypothetical" ? "hypothetical" : "unavailable";
+  const reasons = [];
+  if (!e.fact) reasons.push("missing observed fact");
+  if (!e.sourceUrl) reasons.push("missing source URL");
+  if (!e.observedAt && !e.retrievedAt) reasons.push("missing source date");
+  if (evidenceType !== "observed" && aspects.includes("opportunity")) reasons.push(`${evidenceType} evidence cannot establish an observed opportunity`);
+  if (aspects.length === 1 && aspects[0] === "intent") reasons.push("inbound intent shows interest only, not a business strength or problem");
+  const scoringEligible = aspects.includes("opportunity") && evidenceType === "observed" && Boolean(e.fact) && Boolean(e.sourceUrl);
+  const reportEligible = Boolean(e.fact) && (evidenceType === "observed" || evidenceType === "owner-reported");
+  return {
+    aspects,
+    evidenceType,
+    scoringEligible,
+    reportEligible,
+    exclusionReason: scoringEligible ? "" : (reasons[0] || "not compatible with observed-opportunity scoring"),
+    reportExclusionReason: reportEligible ? "" : (reasons[0] || "not suitable for client report evidence"),
+  };
+}
+
+function evidenceInsights(evidence) {
+  const text = `${evidence.fact || ""} ${evidence.implication || ""}`;
+  const analysis = classifyEvidence(evidence);
+  const lower = text.toLowerCase();
+  const findingEligible = analysis.evidenceType === "observed";
+  const strength = findingEligible && analysis.aspects.includes("strength")
+    ? (/explains? ([^.;]+)/i.test(text) ? `The page clearly explains ${text.match(/explains? ([^.;]+)/i)[1].split(/\s+but\s+/i)[0]}.` : evidence.fact)
+    : "";
+  const opportunityClause = String(evidence.fact || "").split(/\s+but\s+/i)[1]?.trim().replace(/^the\s+/i, "");
+  const opportunity = findingEligible && analysis.aspects.includes("opportunity") ? (opportunityClause ? `The ${opportunityClause.replace(/\.$/, "")}.` : evidence.fact) : "";
+  const isEstimatePath = /estimate|quote|remodel|project/.test(lower);
+  const isContactPath = /contact|call|request|booking|form|estimate|quote/.test(lower);
+  let action = null;
+  if (findingEligible && analysis.aspects.includes("opportunity") && isEstimatePath && isContactPath) {
+    const serviceLabel = /remodel/.test(lower) ? "Remodeling Estimate" : "Estimate";
+    action = {
+      title: `Make the ${serviceLabel.toLowerCase()} action prominent`,
+      description: `Add a prominent “Request a ${serviceLabel}” button near the top of the relevant page and keep the existing detailed service explanation below it.`,
+      measure: "For 30 days, compare qualified requests with the prior 30-day baseline before treating the change as successful.",
+      hypotheses: [
+        "Simplify form inputs to project type, location and timeline, then verify whether qualified completion improves.",
+        "Track inquiry → appointment → estimate → job won before attributing any result to the page change.",
+      ],
+    };
+  } else if (findingEligible && analysis.aspects.includes("opportunity") && isContactPath) {
+    action = {
+      title: "Make the customer next step easier to find",
+      description: "Move the clearest contact or request action near the top of the first screen and label it in the customer’s words.",
+      measure: "For 30 days, compare qualified inquiries with the prior baseline before treating the change as successful.",
+      hypotheses: ["Reducing unnecessary form inputs may improve completion; verify with actual inquiries."],
+    };
+  }
+  return { analysis, strength, opportunity, action };
+}
+
+function uniqueStrings(items) {
+  return [...new Set(items.filter(Boolean))];
+}
+
+function sourceLine(e) {
+  const date = String(e.observedAt || e.retrievedAt || "").slice(0, 10) || "date unavailable";
+  return `${e.sourceUrl || e.url || "source unavailable"} checked ${date}`;
+}
+
 export function scoreOrganization(state, org) {
-  const ev = evidenceFor(state, org.id);
+  const ev = evidenceFor(state, org.id).map((item) => ({ ...item, insight: evidenceInsights(item) }));
   const industries = (state.setup.industries || []).map((x) => String(x).toLowerCase());
   const components = [];
   const add = (key, weight, points, anchor, reason, evidenceIds = []) => components.push({ key, weight, points, anchor, reason, evidenceIds });
 
-  if (industries.includes(String(org.industry || "").toLowerCase())) add("serviceFit", 25, 25, "full", "Industry matches the approved service focus.", ev.map((e) => e.id).slice(0, 1));
-  else if (org.industry) add("serviceFit", 25, 12.5, "half", "Industry is known but is outside the approved focus.", []);
+  const industryMatches = industries.includes(String(org.industry || "").toLowerCase());
+  if (industryMatches && state.setupComplete) add("serviceFit", 25, 25, "full", "Industry matches the approved service focus.", []);
+  else if (industryMatches) add("serviceFit", 25, 12.5, "half", "Industry matches a demo or unconfirmed service focus; setup is not approved.", []);
+  else if (org.industry) add("serviceFit", 25, 12.5, "half", "Industry is known but is outside the approved or confirmed focus.", []);
   else add("serviceFit", 25, 0, "zero", "Industry is unknown.", []);
 
-  const opportunity = ev.find((e) => /may|could|opportunity|below|quiet|missing/i.test(`${e.fact} ${e.implication}`));
-  if (opportunity && opportunity.confidence === "high") add("observedOpportunity", 30, 30, "full", "A dated observed opportunity is recorded.", [opportunity.id]);
-  else if (opportunity) add("observedOpportunity", 30, 15, "half", "An opportunity is recorded but needs confirmation.", [opportunity.id]);
-  else add("observedOpportunity", 30, 0, "zero", "No supported opportunity evidence is available.", []);
+  const opportunity = ev.find((item) => item.insight.analysis.scoringEligible);
+  if (opportunity && opportunity.confidence === "high") add("observedOpportunity", 30, 30, "full", "A dated, source-backed observed opportunity is recorded.", [opportunity.id]);
+  else if (opportunity) add("observedOpportunity", 30, 15, "half", "An observed opportunity is recorded but needs confirmation.", [opportunity.id]);
+  else {
+    const excluded = ev.map((item) => item.insight.analysis.exclusionReason).find(Boolean);
+    add("observedOpportunity", 30, 0, "zero", excluded ? `No supported opportunity evidence is available (${excluded}).` : "No supported opportunity evidence is available.", []);
+  }
 
   const contacts = state.contacts.filter((c) => c.organizationId === org.id);
   if (contacts.some((c) => normalizeEmail(c.email).includes("@"))) add("contactability", 20, 20, "full", "A normalized email address is available.", []);
@@ -383,14 +473,17 @@ export function scoreOrganization(state, org) {
   else add("contactability", 20, 0, "zero", "No contact route is known.", []);
 
   const territory = String(state.setup.territory || "").toLowerCase();
-  if (territory && String(org.serviceArea || "").toLowerCase().includes(territory.split(" ")[0])) add("marketRelevance", 15, 15, "full", "Service area matches the approved territory.", []);
+  const territoryMatches = territory && String(org.serviceArea || "").toLowerCase().includes(territory.split(" ")[0]);
+  if (territoryMatches && state.setupComplete) add("marketRelevance", 15, 15, "full", "Service area matches the approved territory.", []);
+  else if (territoryMatches) add("marketRelevance", 15, 7.5, "half", "Service area matches a demo or unconfirmed territory.", []);
   else if (org.serviceArea) add("marketRelevance", 15, 7.5, "half", "Service area is recorded but not confirmed in territory.", []);
   else add("marketRelevance", 15, 0, "zero", "Market fit is unknown.", []);
 
-  const freshest = Math.min(...ev.map((e) => daysOld(e.observedAt || e.retrievedAt)), Infinity);
-  if (freshest <= 30) add("freshnessConfidence", 10, 10, "full", "Evidence is less than 30 days old.", ev.map((e) => e.id));
-  else if (freshest <= 90) add("freshnessConfidence", 10, 5, "half", "Evidence is stale but less than 90 days old.", ev.map((e) => e.id));
-  else add("freshnessConfidence", 10, 0, "zero", "No fresh evidence is available.", []);
+  const datedEvidence = ev.filter((item) => item.insight.analysis.reportEligible);
+  const freshest = Math.min(...datedEvidence.map((e) => daysOld(e.observedAt || e.retrievedAt)), Infinity);
+  if (freshest <= 30) add("freshnessConfidence", 10, 10, "full", "Evidence is less than 30 days old.", datedEvidence.map((e) => e.id));
+  else if (freshest <= 90) add("freshnessConfidence", 10, 5, "half", "Evidence is stale but less than 90 days old.", datedEvidence.map((e) => e.id));
+  else add("freshnessConfidence", 10, 0, "zero", "No fresh report-eligible evidence is available.", []);
 
   const suppressed = isSuppressed(state, org, contacts);
   const total = components.reduce((sum, c) => sum + c.points, 0);
@@ -399,6 +492,8 @@ export function scoreOrganization(state, org) {
     components,
     blocked: suppressed || isExcluded(state, org),
     bucket: suppressed || isExcluded(state, org) ? "excluded" : total >= 70 ? "research-priority" : total >= 40 ? "needs-evidence" : "low-priority",
+    evidenceSufficiency: opportunity ? "supported-opportunity" : ev.some((item) => item.insight.strength) ? "strength-only" : "insufficient",
+    salesQualification: "unknown — research priority is not sales qualification",
     note: "Research priority only; it is not sales qualification.",
   };
 }
@@ -452,22 +547,350 @@ export function recommendedNext(state, org) {
 }
 
 export function complimentaryReview(state, org) {
-  const ev = evidenceFor(state, org.id);
-  const first = ev[0];
-  const strength = ev.find((e) => /publishes|visible|strength|works/i.test(`${e.fact} ${e.implication}`)) || first;
-  const opportunities = ev.filter((e) => e !== strength).slice(0, 3);
+  const ev = evidenceFor(state, org.id).map((item) => ({ ...item, insight: evidenceInsights(item) }));
+  const strengths = ev.filter((item) => item.insight.strength && item.insight.analysis.reportEligible)
+    .map((item) => ({ text: item.insight.strength, evidenceId: item.id, status: item.insight.analysis.evidenceType }));
+  const opportunities = ev.filter((item) => item.insight.opportunity && item.insight.analysis.reportEligible)
+    .slice(0, 3)
+    .map((item) => ({
+      observation: item.insight.opportunity,
+      implication: item.implication || "Possible implication unconfirmed.",
+      tryOrConfirm: item.insight.action?.description || "Confirm the customer impact with the owner before making a larger change.",
+      ownerQuestion: item.ownerQuestion || "What evidence would confirm or rule this out?",
+      evidenceId: item.id,
+      status: item.insight.analysis.evidenceType,
+    }));
+  const intent = ev.find((item) => item.insight.analysis.aspects.includes("intent"));
+  const supportedAction = ev.map((item) => item.insight.action).find(Boolean);
+  const action = supportedAction || {
+    title: intent ? "Confirm the decision and collect missing evidence" : "Collect missing evidence before recommending a change",
+    description: intent
+      ? "Treat the review request as intent only. Ask what decision the review should help with, then request the missing public-page text, screenshots or measurement evidence needed to support a finding."
+      : "Request the missing public-page text, screenshots or measurement evidence needed to support a finding before recommending a customer-facing change.",
+    measure: intent ? "Track whether the owner supplies the decision and requested evidence; do not treat the request itself as a business problem." : "No customer-facing measurement is proposed until supported evidence exists.",
+    hypotheses: [],
+  };
+  const contractorQuestions = /remodel|estimate|contract/i.test(ev.map((item) => `${item.fact} ${item.implication}`).join(" "))
+    ? [
+      "Which project types are most profitable?",
+      "How many estimate requests arrive in a typical month?",
+      "How quickly does the team usually reply?",
+      "What share of decided estimates are won?",
+      "How much spare capacity does the team have?",
+    ]
+    : [];
+  const questions = uniqueStrings([
+    intent ? "What decision should this review help you make?" : "Which kind of work would you like more of?",
+    intent ? "Which missing public page, screenshot or measurement evidence should Larry review first?" : "What happened after the last inquiry that went quiet?",
+    ...opportunities.map((item) => item.ownerQuestion),
+    ...contractorQuestions,
+  ]).slice(0, 8);
+  const sources = ev.map((item) => ({
+    evidenceId: item.id,
+    url: item.sourceUrl || "unavailable",
+    observedAt: item.observedAt || item.retrievedAt || "",
+    excerpt: item.fact || "",
+    status: item.extractionStatus || "unavailable",
+    confidence: item.confidence || "low",
+    gaps: item.gaps || "",
+  }));
+  const assumptions = [];
+  if (!state.setupComplete) assumptions.push("Service fit, territory and industry matching are demo/unconfirmed because setup is incomplete.");
+  if (state.mode === "demo") assumptions.push("All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.");
+  const unknowns = uniqueStrings([
+    strengths.length ? "" : "No verified strength is available.",
+    opportunities.length ? "" : "No supported opportunity is available.",
+    intent ? "The owner’s decision and supporting evidence are unknown." : "",
+  ]);
+  const privateBriefing = {
+    evidenceGaps: unknowns,
+    objections: intent ? ["The owner may expect findings before evidence exists; explain that the request is intent only."] : ["Public evidence cannot establish profitability, lost sales or response speed."],
+    followUp: intent ? "Ask for the decision, screenshots/text and one recent inquiry outcome before preparing findings." : "Use the 15-minute conversation to confirm the owner’s priority, capacity and baseline before any paid recommendation.",
+    engagementRecommendation: opportunities.length ? "No paid sale is justified until the owner confirms the decision, baseline and access to inquiry records." : "No sale recommended from the current evidence.",
+  };
+  const sections = [
+    `What already works: ${strengths[0]?.text || "Unavailable — no verified strength has been recorded."}`,
+    opportunities.length
+      ? opportunities.map((item, index) => `Opportunity ${index + 1}: ${item.observation} What to try or confirm: ${item.tryOrConfirm} Owner question: ${item.ownerQuestion}`).join("\n")
+      : "Opportunities: unavailable until supported evidence is collected.",
+    intent ? `Intent recorded: ${intent.fact} This is interest only, not evidence of a strength or problem.` : "",
+    `One improvement to try this week: ${action.title} — ${action.description}`,
+    `Measure: ${action.measure}`,
+    action.hypotheses.length ? `Hypotheses to verify, not findings: ${action.hypotheses.join(" ")}` : "",
+    `For the 15-minute conversation: ${questions.slice(0, 5).join(" ")}`,
+    `Assumptions and unknowns: ${[...assumptions, ...unknowns].join(" ") || "None recorded."}`,
+    `What we reviewed: ${sources.map(sourceLine).join("; ") || "No public evidence reviewed"}. Public information alone cannot establish lost sales, profitability or response speed.`,
+  ].filter(Boolean);
   return {
     title: `Business Growth Opportunity Review — ${org.name}`,
+    type: "complimentary",
+    demoData: state.mode === "demo",
     preparedFor: org.name,
+    branch: org.branch || "Main",
     preparedAt: isoNow(),
-    sections: [
-      `What already works: ${strength ? strength.fact : "Unavailable — no verified strength has been recorded."}`,
-      ...opportunities.map((e, i) => `Opportunity ${i + 1}: ${e.fact} Try or confirm: ${e.implication} Owner question: ${e.ownerQuestion}`),
-      opportunities.length ? "" : "Opportunities: unavailable until supported evidence is collected.",
-      `One improvement to try this week: confirm the customer next step on ${org.website || org.domain} and track qualified inquiries for the next 30 days.`,
-      "For the 15-minute conversation: Which kind of work would you like more of? What happened after the last inquiry?",
-      `What we reviewed: ${ev.map((e) => `${e.sourceUrl} checked ${String(e.observedAt || e.retrievedAt).slice(0, 10)}`).join("; ") || "No public evidence reviewed"}. Public information alone cannot establish lost sales, profitability or response speed.`,
-    ].filter(Boolean),
+    status: "draft",
+    strengths,
+    opportunities,
+    action,
+    questions,
+    hypotheses: action.hypotheses || [],
+    sources,
+    accessLimits: sources.map((item) => item.gaps).filter(Boolean),
+    assumptions,
+    unknowns,
+    privateBriefing,
+    integration: {
+      marketingPowerhouse: { mode: "internal-instructions", version: "repository workflow; plugin reference observed 0.9.19, user-observed install 0.9.22 unavailable", status: "manual/fixture in this build" },
+      businessGrowthAdvisor: { mode: "manual-handoff", version: "schema-v2 runtime interface; marketplace reference observed 0.8.0, user-observed install 0.9.0 unavailable", status: "manual/fixture in this build" },
+      synthesis: "deterministic local synthesis; no provider call or hosted API claim",
+    },
+    sections,
+  };
+}
+
+export function buildBgaClientRecord(state, org, assessment = null) {
+  const clientId = `swa-${String(org.id || normalizeName(org.name)).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48)}`;
+  const evidence = evidenceFor(state, org.id).map((item) => ({
+    id: item.id,
+    finding: item.fact || null,
+    implication: item.implication || null,
+    status: item.extractionStatus || "unavailable",
+    confidence: item.confidence || "low",
+    source: item.id,
+    url: item.sourceUrl || null,
+    period: item.observedAt || item.retrievedAt || null,
+    limitations: item.gaps || null,
+  }));
+  return {
+    schema_version: 2,
+    client_id: clientId,
+    profile: {
+      business_name: org.name,
+      industry: org.industry || null,
+      territory: org.serviceArea || state.setup.territory || null,
+      goal: null,
+      timeframe: "90 days",
+      challenge: null,
+      constraints: null,
+      capacity: null,
+      period: null,
+      currency: null,
+      mode: "consultant",
+    },
+    intake: {
+      status: "qualified-assessment-handoff",
+      answer_source: "operator workspace; owner answers not yet verified",
+    },
+    evidence,
+    sources: evidence.map((item) => ({
+      id: item.id,
+      type: item.status,
+      url: item.url,
+      date: item.period,
+      review_status: item.status === "observed" ? "reviewed" : item.status,
+      limitations: item.limitations,
+    })),
+    assumptions: (assessment?.assumptions || []).map((assumption) => ({ assumption })),
+    diagnosis: [],
+    recommendations: (assessment?.opportunities || []).map((item, index) => ({
+      id: `rec_${index + 1}`,
+      recommendation: item.tryOrConfirm,
+      evidence_level: item.status,
+      evidence_refs: [item.evidenceId],
+      rationale: item.observation,
+      owner: "owner to confirm",
+      timing: "30 days",
+      cost: null,
+      measure: assessment?.action?.measure || null,
+      stop_condition: "Stop if the measure worsens or evidence contradicts the observation.",
+    })),
+    actions: assessment?.action ? [{
+      action: assessment.action.description,
+      owner: "owner to confirm",
+      phase: "days 1-30",
+      status: "proposed",
+      budget: null,
+      cost: null,
+      hours: null,
+      measure: assessment.action.measure,
+      review: "30 days",
+      stop_condition: "Stop if qualified inquiries fall or quality is harmed.",
+    }] : [],
+    metrics: [],
+    calculations: [],
+    market_research: [],
+    experiments: [],
+    decisions: [],
+    report_sections: [],
+    meeting: {
+      objective: assessment?.type === "paid" ? "45-minute assessment walkthrough" : "15-minute complimentary review conversation",
+      agenda: assessment?.type === "paid" ? ["Confirm goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"] : ["Confirm decision", "Review evidence gaps", "Agree next evidence step"],
+      questions: assessment?.questions || [],
+    },
+    plan: { horizon_days: 90, phases: [] },
+    extensions: {
+      source_system: "Smart Web Advisors Business Development",
+      prospect_organization_id: org.id,
+      integration_boundary: "separate client record handoff; not a hosted API write",
+    },
+    next_review: null,
+  };
+}
+
+export function validateBgaClientRecord(record) {
+  const errors = [];
+  if (!record || typeof record !== "object") errors.push("record must be an object");
+  if (record?.schema_version !== 2) errors.push("schema_version must be 2");
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(record?.client_id || "")) errors.push("client_id must be schema-v2 slug format");
+  if (!record?.profile?.business_name) errors.push("profile.business_name is required");
+  if (!Array.isArray(record?.evidence)) errors.push("evidence must be an array");
+  if (!Array.isArray(record?.sources)) errors.push("sources must be an array");
+  return { valid: errors.length === 0, errors };
+}
+
+export function buildBgaHandoff(state, org, assessment = null) {
+  const record = buildBgaClientRecord(state, org, assessment);
+  const validation = validateBgaClientRecord(record);
+  return {
+    mode: "manual",
+    status: validation.valid ? "ready-for-local-runtime" : "invalid",
+    validation,
+    expectedInterface: "schema-v2 client record through skills/client-workspace/scripts/bga_runtime/workflow.py operations capabilities/validate/report",
+    prompt: `Use Business Growth Advisor locally. First run capabilities, then validate this schema-v2 client record. Preserve nulls, evidence IDs, assumptions and source references. Return structured JSON only; do not send anything or claim hosted API access.\n\n${JSON.stringify(record, null, 2)}`,
+    record,
+  };
+}
+
+export function estimateFunnelMetrics(inquiries = []) {
+  const rows = Array.isArray(inquiries) ? inquiries : [];
+  const total = rows.length;
+  const qualified = rows.filter((row) => row.qualified === true).length;
+  const estimates = rows.filter((row) => row.estimateIssued === true).length;
+  const open = rows.filter((row) => row.estimateIssued === true && row.outcome === "open").length;
+  const won = rows.filter((row) => row.outcome === "won").length;
+  const lost = rows.filter((row) => row.outcome === "lost").length;
+  const decided = won + lost;
+  return {
+    total,
+    qualified,
+    estimates,
+    open,
+    won,
+    lost,
+    decided,
+    winRate: decided ? won / decided : null,
+    winRateLabel: decided ? `${Math.round((won / decided) * 100)}% of decided estimates won` : "unavailable — no decided estimates",
+  };
+}
+
+export function contributionSummary(jobs = []) {
+  const rows = Array.isArray(jobs) ? jobs : [];
+  const complete = rows.filter((job) => Number.isFinite(Number(job.revenue)) && Number.isFinite(Number(job.variableCost)));
+  if (!rows.length || complete.length !== rows.length) {
+    return {
+      status: "unavailable",
+      reason: "Revenue and variable cost are required for every completed job before a contribution claim can be made.",
+      revenuePerJob: null,
+      variableCostPerJob: null,
+      contributionPerJob: null,
+    };
+  }
+  const revenue = rows.reduce((sum, job) => sum + Number(job.revenue), 0);
+  const variable = rows.reduce((sum, job) => sum + Number(job.variableCost), 0);
+  return {
+    status: "calculated",
+    reason: "Calculated from supplied completed-job records; this is contribution, not net profit or cash on hand.",
+    revenuePerJob: revenue / rows.length,
+    variableCostPerJob: variable / rows.length,
+    contributionPerJob: (revenue - variable) / rows.length,
+  };
+}
+
+function evidenceConflicts(ev) {
+  const conflicts = [];
+  const positive = ev.filter((item) => /works|clear|visible|strong|publishes|explains/i.test(item.fact || ""));
+  const negative = ev.filter((item) => /missing|broken|not visible|unclear|no longer|contradicts/i.test(item.fact || ""));
+  positive.forEach((a) => negative.forEach((b) => {
+    if (a.id !== b.id) conflicts.push({ type: "possible-contradiction", evidenceIds: [a.id, b.id], note: "Positive and negative observations may conflict; operator review required." });
+  }));
+  return conflicts;
+}
+
+export function comprehensiveAssessment(state, org, intake = {}) {
+  if (!intake.scopeConfirmed || !intake.engagementConfirmed) {
+    return {
+      title: `Business Growth Assessment — ${org.name}`,
+      type: "paid",
+      status: "blocked",
+      preparedFor: org.name,
+      branch: org.branch || "Main",
+      preparedAt: isoNow(),
+      sections: ["Paid assessment blocked: Larry must confirm scope and engagement before private inputs are processed."],
+      privateBriefing: { evidenceGaps: ["Scope and engagement confirmation missing"], objections: [], followUp: "Confirm scope, records, timing, fee and implementation responsibility before processing.", engagementRecommendation: "No sale or processing until scope is confirmed." },
+    };
+  }
+  const complimentary = complimentaryReview(state, org);
+  const funnel = estimateFunnelMetrics(intake.inquiries);
+  const contribution = contributionSummary(intake.jobs);
+  const conflicts = evidenceConflicts(state.evidence.filter((item) => item.organizationId === org.id));
+  const unknowns = uniqueStrings([
+    intake.goal ? "" : "Owner decision/goal unknown",
+    intake.currency ? "" : "Currency unknown",
+    intake.period ? "" : "Source period unknown",
+    contribution.status === "unavailable" ? contribution.reason : "",
+    intake.capacity ? "" : "Available capacity unknown",
+    intake.cashTiming ? "" : "Cash timing unknown",
+  ]);
+  const firstPriority = complimentary.action?.description || "Collect the missing decision and evidence before operational changes.";
+  const priorities = uniqueStrings([
+    firstPriority,
+    funnel.decided || funnel.open ? "Separate open estimates from decided outcomes and review follow-up on stalled quotes." : "",
+    contribution.status === "calculated" ? "Use contribution and available capacity to decide whether more lead generation is worthwhile." : "Complete missing job-cost records before making a profitability or lead-investment claim.",
+  ]).slice(0, 3);
+  const plan = [
+    { when: "Days 1–30", action: firstPriority, owner: intake.owner || "Owner to confirm", resources: "Hours/cost unknown until scoped", measure: complimentary.action?.measure || "Baseline unavailable", stopRule: "Pause if quality, margin or capacity worsens; extend if too few cases exist." },
+    { when: "Days 31–60", action: priorities[1] || "Review evidence before adding a second priority.", owner: intake.owner || "Owner to confirm", resources: "Spending limit unknown", measure: funnel.winRateLabel, stopRule: "Revise if the leading explanation is contradicted." },
+    { when: "Days 61–90", action: priorities[2] || "Document, expand or stop based on evidence.", owner: intake.owner || "Owner to confirm", resources: "Ongoing hours unknown", measure: "Compare with baseline; no target invented.", stopRule: "Stop if contribution, quality or cash timing cannot support expansion." },
+  ];
+  const sections = [
+    `The decision facing the owner: ${intake.goal || "Unavailable — the owner has not confirmed the decision."}`,
+    `Our recommendation: ${priorities[0]} Main uncertainty: ${unknowns[0] || "owner confirmation and baseline quality"}.`,
+    `Three priorities for the next 90 days: ${priorities.map((item, index) => `${index + 1}. ${item}`).join(" ") || "Unavailable — no supported priorities."}`,
+    `Inquiry funnel: ${funnel.total} total; ${funnel.qualified} qualified; ${funnel.estimates} estimates; ${funnel.open} open; ${funnel.winRateLabel}.`,
+    `Profitability and delivery: ${contribution.status === "calculated" ? `Revenue per job ${contribution.revenuePerJob}, variable cost ${contribution.variableCostPerJob}, contribution ${contribution.contributionPerJob}.` : contribution.reason}`,
+    `30/60/90-day plan: ${plan.map((item) => `${item.when}: ${item.action} Owner: ${item.owner}. Resources: ${item.resources}. Measure: ${item.measure}. Stop: ${item.stopRule}`).join(" ")}`,
+    `Evidence and limits: ${complimentary.sections[complimentary.sections.length - 1]} Conflicts: ${conflicts.length ? conflicts.map((item) => item.note).join(" ") : "none detected"}. Unknowns: ${unknowns.join(" ") || "none recorded"}.`,
+  ];
+  return {
+    ...complimentary,
+    title: `Business Growth Assessment — ${org.name}`,
+    type: "paid",
+    status: "draft",
+    preparedAt: isoNow(),
+    intake: {
+      goal: intake.goal || null,
+      period: intake.period || null,
+      currency: intake.currency || null,
+      scopeConfirmed: true,
+      engagementConfirmed: true,
+    },
+    funnel,
+    contribution,
+    conflicts,
+    priorities,
+    plan,
+    walkthrough: {
+      durationMinutes: 45,
+      agenda: ["Confirm the goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"],
+    },
+    unknowns,
+    privateBriefing: {
+      evidenceGaps: unknowns,
+      objections: ["Small samples can suggest a test but cannot establish a recurring pattern.", "Contribution does not establish net profit or cash on hand."],
+      followUp: "Use the 45-minute walkthrough to confirm the decision, choose one test and assign owner/resources before recommending consulting.",
+      engagementRecommendation: unknowns.length ? "No sale recommended until missing records are supplied or the scope is narrowed." : "A narrowly scoped implementation review may be appropriate if the owner confirms capacity and budget.",
+    },
+    sections,
   };
 }
 

@@ -1,5 +1,11 @@
 import {
   complimentaryReview,
+  validateBgaClientRecord,
+  estimateFunnelMetrics,
+  contributionSummary,
+  comprehensiveAssessment,
+  buildBgaHandoff,
+  buildBgaClientRecord,
   exportCsv,
   findDuplicateGroups,
   isSuppressed,
@@ -169,6 +175,33 @@ test('newer cleared territory carries incomplete setup state through sync', () =
   expect(merged.mode).toBe('demo');
 });
 
+test('conflict merge keeps newest assessments first and newer local content', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  server.assessments = [{ id: 'older', organizationId: 'solidrockcontracting', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', content: { sections: ['server older'] } }];
+  local.assessments = [
+    { id: 'newer', organizationId: 'solidrockcontracting', createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z', content: { sections: ['local newer edit'] } },
+    ...server.assessments,
+  ];
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.assessments[0].id).toBe('newer');
+  expect(merged.assessments[0].content.sections[0]).toBe('local newer edit');
+});
+
+test('older cached demo records missing additive display fields remain canonical', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  const serverInbound = server.organizations.find((item) => item.id === 'inboundreviewrequest');
+  const localInbound = local.organizations.find((item) => item.id === 'inboundreviewrequest');
+  serverInbound.status = 'rejected';
+  serverInbound.updatedAt = '2026-01-01T00:00:00.000Z';
+  delete localInbound.requestedService;
+  localInbound.updatedAt = '2026-01-03T00:00:00.000Z';
+  local.updatedAt = '2026-01-03T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.organizations.find((item) => item.id === 'inboundreviewrequest').status).toBe('rejected');
+});
+
 test('newer explicit resume wins over an older paused copy', () => {
   const server = seedDemoState();
   server.paused = true;
@@ -179,4 +212,162 @@ test('newer explicit resume wins over an older paused copy', () => {
   const merged = mergeWorkspaceStates(server, local);
   expect(merged.paused).toBe(false);
   expect(merged.pausedAt).toBe(local.pausedAt);
+});
+
+test('inbound review request is intent only and setup assumptions stay unconfirmed', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'inboundreviewrequest');
+  const review = complimentaryReview(state, org);
+  expect(review.strengths).toHaveLength(0);
+  expect(review.opportunities).toHaveLength(0);
+  expect(review.action.title).toMatch(/confirm the decision/i);
+  expect(review.questions.join(' ')).toMatch(/what decision should this review help/i);
+  expect(review.sections.join('\n')).toMatch(/intent only/i);
+  expect(review.sections.join('\n')).not.toMatch(/what already works: the owner asked/i);
+  const score = scoreOrganization(state, org);
+  expect(score.components.find((c) => c.key === 'serviceFit').reason).toMatch(/demo or unconfirmed/i);
+  expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(0);
+});
+
+test('owner-reported booking difficulty asks for evidence instead of recommending the fix', () => {
+  const state = seedDemoState();
+  const org = { ...state.organizations[0], id: 'owner-report-only', name: 'Owner Report Only Co' };
+  state.organizations.push(org);
+  state.evidence.push({ id: 'ev_owner_report', organizationId: org.id, sourceUrl: 'inbound-form', retrievedAt: new Date().toISOString(), observedAt: new Date().toISOString(), fact: 'The owner says the booking form is hard to find.', implication: 'This is owner-reported context, not independent evidence.', ownerQuestion: 'Can you share the page or a screenshot?', extractionStatus: 'owner-reported', confidence: 'medium', gaps: 'Not independently verified.' });
+  const review = complimentaryReview(state, org);
+  expect(review.opportunities).toHaveLength(0);
+  expect(review.action.title).toMatch(/confirm the decision|collect missing evidence/i);
+  expect(review.sections.join('\n')).not.toMatch(/move the.*booking form/i);
+});
+
+test('solid rock evidence separates explanation strength from buried estimate opportunity', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const review = complimentaryReview(state, org);
+  expect(review.strengths[0].text).toMatch(/clearly explains remodeling services/i);
+  expect(review.opportunities[0].observation).toMatch(/contact step is below several long sections/i);
+  expect(review.opportunities[0].observation).not.toMatch(/the the/i);
+  expect(review.action.description).toMatch(/Request a Remodeling Estimate/i);
+  expect(review.action.description).toMatch(/near the top/i);
+  expect(review.action.measure).toMatch(/30 days/i);
+  expect(review.action.hypotheses.join(' ')).toMatch(/project type, location and timeline/i);
+  expect(review.action.hypotheses.join(' ')).toMatch(/inquiry → appointment → estimate → job won/i);
+  expect(review.questions.join(' ')).toMatch(/profitable/i);
+  expect(review.questions.join(' ')).toMatch(/spare capacity/i);
+  const score = scoreOrganization(state, org);
+  expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(30);
+  expect(score.evidenceSufficiency).toBe('supported-opportunity');
+  expect(findDuplicateGroups(state).some((group) => group.organizationIds.includes('solidrockcontracting-east'))).toBe(true);
+});
+
+test('paid funnel separates open estimates from decisions and zero denominators are unavailable', () => {
+  const rows = [
+    ...Array.from({ length: 3 }, (_, i) => ({ id: `w${i}`, qualified: true, estimateIssued: true, outcome: 'won' })),
+    ...Array.from({ length: 2 }, (_, i) => ({ id: `l${i}`, qualified: true, estimateIssued: true, outcome: 'lost' })),
+    ...Array.from({ length: 5 }, (_, i) => ({ id: `o${i}`, qualified: true, estimateIssued: true, outcome: 'open' })),
+  ];
+  const metrics = estimateFunnelMetrics(rows);
+  expect(metrics.winRate).toBe(0.6);
+  expect(metrics.open).toBe(5);
+  expect(estimateFunnelMetrics([{ outcome: 'open', estimateIssued: true }]).winRate).toBeNull();
+  expect(estimateFunnelMetrics([{ outcome: 'open', estimateIssued: true }]).winRateLabel).toMatch(/unavailable/);
+});
+
+test('missing costs prevent profit claims and confirmed paid scope produces a 30/60/90 plan', () => {
+  expect(contributionSummary([{ revenue: 1000 }, { revenue: 900, variableCost: 500 }]).status).toBe('unavailable');
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const assessment = comprehensiveAssessment(state, org, {
+    scopeConfirmed: true,
+    engagementConfirmed: true,
+    goal: 'Decide whether to invest in more remodeling leads in the next 90 days',
+    currency: 'USD',
+    period: 'demo period',
+    owner: 'Owner',
+    inquiries: [
+      { qualified: true, estimateIssued: true, outcome: 'won' },
+      { qualified: true, estimateIssued: true, outcome: 'lost' },
+      { qualified: true, estimateIssued: true, outcome: 'open' },
+    ],
+    jobs: [{ revenue: 1000, variableCost: 500 }],
+  });
+  expect(assessment.status).toBe('draft');
+  expect(assessment.plan).toHaveLength(3);
+  expect(assessment.funnel.winRate).toBe(0.5);
+  expect(assessment.contribution.contributionPerJob).toBe(500);
+  expect(assessment.sections.join(' ')).toMatch(/Days 1–30/);
+  expect(assessment.sections.join(' ')).not.toMatch(/net profit/i);
+  expect(assessment.privateBriefing.engagementRecommendation).toBeTruthy();
+  expect(assessment.sections.join(' ')).not.toContain(assessment.privateBriefing.engagementRecommendation);
+});
+
+test('paid assessment blocks before scope and engagement confirmation', () => {
+  const state = seedDemoState();
+  const org = state.organizations[0];
+  const assessment = comprehensiveAssessment(state, org, { inquiries: [] });
+  expect(assessment.status).toBe('blocked');
+  expect(assessment.sections.join(' ')).toMatch(/must confirm scope and engagement/i);
+});
+
+test('schema-v2 handoff preserves nulls, source references and explicit manual status', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const handoff = buildBgaHandoff(state, org, complimentaryReview(state, org));
+  expect(handoff.mode).toBe('manual');
+  expect(handoff.validation.valid).toBe(true);
+  expect(validateBgaClientRecord(handoff.record).valid).toBe(true);
+  expect(handoff.record.schema_version).toBe(2);
+  expect(handoff.record.profile.goal).toBeNull();
+  expect(handoff.record.evidence[0].source).toBe(handoff.record.evidence[0].id);
+  expect(handoff.prompt).toMatch(/do not send anything/i);
+  expect(buildBgaClientRecord(state, org).extensions.prospect_organization_id).toBe(org.id);
+});
+
+test('unseen industry does not pad unsupported opportunities and evidence changes recommendations', () => {
+  const state = seedDemoState();
+  const org = { ...state.organizations[0], id: 'unseenindustry', name: 'Unseen Industry Co', industry: 'Education', evidence: [] };
+  state.organizations.push(org);
+  state.evidence.push({ id: 'ev_unseen', organizationId: org.id, sourceUrl: 'https://unseen.example', retrievedAt: new Date().toISOString(), observedAt: new Date().toISOString(), fact: 'The education page lists a visible phone number.', implication: 'A clear contact route is present.', ownerQuestion: 'Which programs need more inquiries?', extractionStatus: 'observed', confidence: 'high', gaps: '' });
+  const before = complimentaryReview(state, org);
+  expect(before.opportunities).toHaveLength(0);
+  expect(before.sections.join('\n')).toMatch(/Opportunities: unavailable/);
+  const unseenIndex = state.evidence.findIndex((item) => item.id === 'ev_unseen');
+  state.evidence[unseenIndex] = { ...state.evidence[unseenIndex], fact: 'The education page explains programs but the contact step is below several long sections.' };
+  const after = complimentaryReview(state, org);
+  expect(after.opportunities).toHaveLength(1);
+  expect(after.action.description).not.toBe(before.action.description);
+  expect(after.action.description).toMatch(/near the top/i);
+});
+
+test('unavailable evidence is explicit and cannot become a client finding', () => {
+  const state = seedDemoState();
+  const org = { ...state.organizations[0], id: 'unavailable-source', name: 'Unavailable Source Co' };
+  state.organizations.push(org);
+  state.evidence.push({ id: 'ev_unavailable', organizationId: org.id, sourceUrl: 'https://blocked.example', retrievedAt: new Date().toISOString(), observedAt: new Date().toISOString(), fact: 'Public retrieval unavailable.', implication: 'Use manual evidence before drawing conclusions.', ownerQuestion: 'Can you provide the page text?', extractionStatus: 'unavailable', confidence: 'low', gaps: 'DNS resolution failed' });
+  const review = complimentaryReview(state, org);
+  expect(review.strengths).toHaveLength(0);
+  expect(review.opportunities).toHaveLength(0);
+  expect(review.sources[0].status).toBe('unavailable');
+  expect(review.sections.join('\n')).toMatch(/unavailable until supported evidence/i);
+});
+
+test('evidence conflicts are surfaced without deciding which side is true', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  state.evidence.push({ id: 'ev_conflict', organizationId: org.id, fact: 'The contact button is not visible on the copied mobile page.', implication: 'This may contradict desktop evidence.', extractionStatus: 'observed', confidence: 'medium', sourceUrl: 'https://solidrock.example/mobile', observedAt: new Date().toISOString(), retrievedAt: new Date().toISOString() });
+  const assessment = comprehensiveAssessment(state, org, { scopeConfirmed: true, engagementConfirmed: true, inquiries: [], jobs: [] });
+  expect(assessment.conflicts.length).toBeGreaterThan(0);
+  expect(assessment.sections.join(' ')).toMatch(/operator review required/i);
+});
+
+test('BGA handoff isolates evidence and client identifiers across organizations', () => {
+  const state = seedDemoState();
+  const solid = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const inbound = state.organizations.find((item) => item.id === 'inboundreviewrequest');
+  const solidRecord = buildBgaClientRecord(state, solid);
+  const inboundRecord = buildBgaClientRecord(state, inbound);
+  expect(solidRecord.client_id).not.toBe(inboundRecord.client_id);
+  expect(solidRecord.evidence.every((item) => item.id && item.source)).toBe(true);
+  expect(JSON.stringify(solidRecord)).not.toContain(inbound.id);
+  expect(JSON.stringify(inboundRecord)).not.toContain(solid.id);
 });

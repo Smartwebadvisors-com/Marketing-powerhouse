@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  buildBgaHandoff,
+  validateBgaClientRecord,
   complimentaryReview,
+  comprehensiveAssessment,
   exportCsv,
   findDuplicateGroups,
   makeDraft,
@@ -27,6 +30,7 @@ const TABS = [
   ["results", "Results"],
   ["setup", "Setup"],
   ["import", "Import"],
+  ["inbound", "Inbound"],
 ];
 
 function clone(value) {
@@ -77,10 +81,15 @@ export default function BusinessDevelopment() {
   const [manual, setManual] = useState({ type: "manual-url", name: "", website: "", industry: "", email: "", phone: "", referralPartner: "", serviceArea: "" });
   const [csv, setCsv] = useState(null);
   const [mapping, setMapping] = useState({ name: "name", website: "website", email: "email", phone: "phone", industry: "industry", serviceArea: "serviceArea", referralPartner: "referralPartner" });
-  const [selectedAssessmentOrg, setSelectedAssessmentOrg] = useState("");
+  const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
+  const [integrations, setIntegrations] = useState(null);
+  const [paidForm, setPaidForm] = useState({ organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false });
+  const [manualEvidence, setManualEvidence] = useState({ organizationId: "", evidenceType: "owner-reported", fact: "", implication: "", ownerQuestion: "", confidence: "medium" });
+  const [inboundForm, setInboundForm] = useState({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
   const [serverSynced, setServerSynced] = useState(false);
   const stateRef = useRef(null);
   const syncRef = useRef(false);
+  const serverRevisionRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,6 +98,7 @@ export default function BusinessDevelopment() {
       let status = "Manual";
       let synced = false;
       let cached = null;
+      let serverRevision = 0;
       try {
         const rawLocal = localStorage.getItem("mp.bizdev.demo");
         cached = rawLocal ? JSON.parse(rawLocal) : null;
@@ -99,6 +109,7 @@ export default function BusinessDevelopment() {
         const res = await fetch("/api/bizdev");
         if (res.ok) {
           next = await res.json();
+          serverRevision = Math.max(1, Number(next.revision) || 1);
           status = "Connected";
           synced = true;
           if (cached && Array.isArray(cached.organizations)) next = mergeWorkspaceStates(next, cached);
@@ -114,11 +125,28 @@ export default function BusinessDevelopment() {
       if (!cancelled) {
         setServerSynced(synced);
         syncRef.current = synced;
+        serverRevisionRef.current = serverRevision;
         setState(next);
         stateRef.current = next;
         setServerStatus(status);
       }
     })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/bizdev/integrations").then(async (res) => {
+      if (!res.ok) throw new Error("integration status unavailable");
+      const data = await res.json();
+      if (!cancelled) setIntegrations(data);
+    }).catch(() => {
+      if (!cancelled) setIntegrations({
+        marketingPowerhouse: { mode: "internal-instructions", status: "manual/fixture" },
+        businessGrowthAdvisor: { adapter: { mode: "manual-handoff", status: "unconfigured" } },
+        recurringResearch: { enabled: false, status: "disabled" },
+      });
+    });
     return () => { cancelled = true; };
   }, []);
 
@@ -133,14 +161,27 @@ export default function BusinessDevelopment() {
       localStorage.setItem("mp.bizdev.demo", JSON.stringify(snapshot));
       return;
     }
+    const baseRevision = Math.max(1, Number(serverRevisionRef.current) || 1);
     fetch("/api/bizdev", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(snapshot),
-    }).then((res) => {
+      body: JSON.stringify({ ...snapshot, revision: baseRevision }),
+    }).then(async (res) => {
       if (res.ok) {
+        const saved = await res.json().catch(() => null);
+        serverRevisionRef.current = Math.max(baseRevision + 1, Number(saved?.revision) || baseRevision + 1);
         localStorage.removeItem("mp.bizdev.demo");
         setServerStatus("Connected");
+      } else if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        if (data.workspace && Array.isArray(data.workspace.organizations)) {
+          serverRevisionRef.current = Math.max(1, Number(data.workspace.revision) || 1);
+          const latestLocal = stateRef.current && Array.isArray(stateRef.current.organizations) ? stateRef.current : snapshot;
+          const merged = mergeWorkspaceStates(data.workspace, latestLocal);
+          merged.revision = serverRevisionRef.current;
+          setState(merged);
+          setServerStatus("Connected");
+        } else setServerStatus("Needs attention");
       } else if (res.status === 401) setServerStatus("Manual");
       else setServerStatus("Needs attention");
     }).catch(() => setServerStatus("Needs attention"));
@@ -379,20 +420,167 @@ export default function BusinessDevelopment() {
   }, "Interested reply simulated. It is now in the requested-review lane in Today.");
 
   const generateReview = (org) => {
+    const assessmentId = uid("assess");
     update((draft) => {
       const review = complimentaryReview(draft, org);
-      draft.assessments.unshift({ id: uid("assess"), organizationId: org.id, type: "complimentary", status: "draft", content: review, createdAt: isoNow(), updatedAt: isoNow() });
+      draft.assessments.unshift({ id: assessmentId, organizationId: org.id, type: "complimentary", status: "draft", content: review, createdAt: isoNow(), updatedAt: isoNow() });
       draft.tasks = draft.tasks.map((t) => t.organizationId === org.id && t.kind === "requested-review" ? { ...t, status: "done" } : t);
       addActivity(draft, org.id, "review-generated", "Complimentary review generated locally");
-    }, "Complimentary review generated.");
-    setSelectedAssessmentOrg(org.id);
+    }, "Complimentary review generated. View assessment opened; nothing was sent.");
+    setSelectedAssessmentId(assessmentId);
+    setTab("assessments");
+  };
+
+  const viewLatestAssessment = (org) => {
+    const latest = latestAssessmentFor(org);
+    if (!latest) {
+      setNotice("No assessment exists for this business yet.");
+      return;
+    }
+    setSelectedAssessmentId(latest.id);
+    setTab("assessments");
+  };
+
+  const patchAssessmentSection = (assessmentId, index, value) => update((draft) => {
+    const item = draft.assessments.find((entry) => entry.id === assessmentId);
+    if (!item) return;
+    item.content.sections[index] = value;
+    item.content.previewEdited = true;
+    item.updatedAt = isoNow();
+    addActivity(draft, item.organizationId, "assessment-edited", "Editable assessment preview changed; private briefing unchanged");
+  });
+
+  const downloadBgaPrompt = (org, assessment) => {
+    const handoff = buildBgaHandoff(state, org, assessment?.content || null);
+    downloadText(`${org.name}-bga-manual-handoff.prompt.txt`, handoff.prompt, "text/plain;charset=utf-8");
+    setNotice(`Business Growth Advisor handoff downloaded. Status: ${handoff.status}; this is manual, not a hosted API call.`);
+  };
+
+  const importBgaResult = async (assessment, org, file) => {
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const record = parsed.record || parsed;
+      const validation = validateBgaClientRecord(record);
+      if (!validation.valid) throw new Error(`Invalid schema-v2 client record: ${validation.errors.join("; ")}`);
+      const expected = buildBgaHandoff(state, org, assessment.content).record.client_id;
+      if (record.client_id !== expected) throw new Error(`Client identity mismatch: expected ${expected}, received ${record.client_id}. Nothing was merged.`);
+      update((draft) => {
+        const item = draft.assessments.find((entry) => entry.id === assessment.id);
+        if (!item) return;
+        item.content.integration = item.content.integration || {};
+        item.content.integration.businessGrowthAdvisor = {
+          ...(item.content.integration.businessGrowthAdvisor || {}),
+          mode: "manual-handoff",
+          status: "validated-manual-import",
+          importedAt: isoNow(),
+          readiness: parsed.readiness || null,
+          reportExcerpt: typeof parsed.report_markdown === "string" ? parsed.report_markdown.slice(0, 1200) : "",
+          provenance: "Operator-selected local JSON file; validated schema/client identity before import. Not a hosted API response.",
+        };
+        item.updatedAt = isoNow();
+        addActivity(draft, org.id, "bga-manual-import", "Validated manual Business Growth Advisor result imported");
+      }, "Validated manual BGA result imported. It is labeled manual, not a live adapter call.");
+    } catch (error) {
+      setNotice(`BGA import rejected. ${error.message}`);
+    }
+  };
+
+  const runResearch = async (org) => {
+    if (!serverSynced) {
+      setNotice("Public research needs the authenticated server. Use manual evidence while offline; no retrieval was attempted.");
+      return;
+    }
+    try {
+      const res = await fetch("/api/bizdev/research", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organizationId: org.id }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Research failed");
+      setState(data.workspace);
+      setNotice(data.status === "completed" ? "Public page research added with dated source evidence." : `Research unavailable; manual evidence fallback recorded. ${data.error || ""}`);
+    } catch (error) {
+      setNotice(`Research unavailable. Use manual evidence; no finding was created. ${error.message}`);
+    }
+  };
+
+  const addManualEvidence = async (event) => {
+    event.preventDefault();
+    if (!manualEvidence.organizationId || !manualEvidence.fact.trim()) {
+      setNotice("Choose a business and enter manual evidence first.");
+      return;
+    }
+    if (!serverSynced) {
+      const org = state.organizations.find((item) => item.id === manualEvidence.organizationId);
+      update((draft) => {
+        draft.evidence.unshift({
+          id: uid("ev"), organizationId: manualEvidence.organizationId, sourceUrl: org?.website || "manual-entry", retrievedAt: isoNow(), observedAt: isoNow(),
+          fact: manualEvidence.fact, implication: manualEvidence.implication, ownerQuestion: manualEvidence.ownerQuestion,
+          extractionStatus: manualEvidence.evidenceType, confidence: manualEvidence.confidence, gaps: "Manual offline evidence entry; operator verification required.",
+        });
+        addActivity(draft, manualEvidence.organizationId, "manual-evidence", "Manual evidence added offline; no retrieval claimed");
+      }, "Manual evidence added offline.");
+    } else {
+      try {
+        const res = await fetch("/api/bizdev/manual-evidence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(manualEvidence) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Manual evidence failed");
+        setState(data.workspace);
+        setNotice("Manual evidence added with owner/operator provenance.");
+      } catch (error) {
+        setNotice(`Manual evidence was not saved. ${error.message}`);
+        return;
+      }
+    }
+    setManualEvidence({ ...manualEvidence, fact: "", implication: "", ownerQuestion: "" });
+  };
+
+  const generatePaidAssessment = (event) => {
+    event.preventDefault();
+    const org = state.organizations.find((item) => item.id === paidForm.organizationId);
+    if (!org) {
+      setNotice("Choose a business for the paid assessment first.");
+      return;
+    }
+    const assessmentId = uid("assess");
+    update((draft) => {
+      const content = comprehensiveAssessment(draft, org, { ...paidForm, inquiries: [], jobs: [] });
+      draft.assessments.unshift({ id: assessmentId, organizationId: org.id, type: "paid", status: content.status, content, createdAt: isoNow(), updatedAt: isoNow() });
+      addActivity(draft, org.id, "paid-assessment", content.status === "blocked" ? "Paid assessment blocked until scope and engagement are confirmed" : "Paid assessment draft generated locally");
+    }, paidForm.scopeConfirmed && paidForm.engagementConfirmed ? "Paid assessment draft generated. No private inputs were processed beyond the demo records." : "Paid assessment correctly blocked: confirm scope and engagement first.");
+    setSelectedAssessmentId(assessmentId);
+    setTab("assessments");
+  };
+
+  const submitInbound = async (event) => {
+    event.preventDefault();
+    try {
+      const res = await fetch("/api/public/review-request", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(inboundForm) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Inbound request failed");
+      setNotice(`Inbound review request ${data.status}. Marketing enrollment: ${data.marketingEnrolled ? "yes" : "no"}.`);
+      setInboundForm({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
+      if (serverSynced) {
+        const workspace = await fetch("/api/bizdev");
+        if (workspace.ok) {
+          const nextWorkspace = await workspace.json();
+          serverRevisionRef.current = Math.max(1, Number(nextWorkspace.revision) || 1);
+          setState(nextWorkspace);
+        }
+      }
+    } catch (error) {
+      setNotice(`Inbound request was not saved. ${error.message}`);
+    }
   };
 
   const exportAll = () => downloadText("business-development-export.csv", exportCsv(state), "text/csv;charset=utf-8");
 
+  const latestAssessmentFor = (org) => state.assessments
+    .filter((item) => item.organizationId === org.id)
+    .sort((a, b) => Date.parse(b.updatedAt || b.createdAt || b.content?.preparedAt || 0) - Date.parse(a.updatedAt || a.createdAt || a.content?.preparedAt || 0))[0];
+
   const renderCard = ({ org, score, next }) => {
     const contact = state.contacts.find((c) => c.organizationId === org.id) || {};
     const ev = state.evidence.filter((e) => e.organizationId === org.id);
+    const latestAssessment = latestAssessmentFor(org);
     const shared = duplicates.filter((d) => d.organizationIds.includes(org.id));
     return <article className="bd-card" key={org.id}>
       <div className="bd-card-head">
@@ -402,9 +590,12 @@ export default function BusinessDevelopment() {
       {org.reviewRequested ? <div className="bd-priority">Requested review / interested reply</div> : null}
       {shared.map((d) => <div className="bd-warning" key={d.type + d.key}>{d.note}</div>)}
       <dl className="bd-facts">
+        {org.requestedService ? <><dt>Requested service</dt><dd>{org.requestedService}</dd></> : null}
         <dt>Website</dt><dd>{org.website ? <a href={org.website} target="_blank" rel="noreferrer">{org.website}</a> : "Unavailable"}</dd>
         <dt>Evidence source</dt><dd>{ev[0]?.sourceUrl ? <a href={ev[0].sourceUrl} target="_blank" rel="noreferrer">{ev[0].sourceUrl}</a> : "Missing evidence source"}</dd>
         <dt>Observed fact</dt><dd>{ev[0]?.fact || "Missing evidence"}</dd>
+        <dt>Evidence type/date</dt><dd>{ev[0] ? `${ev[0].extractionStatus || "unavailable"} · observed ${ev[0].observedAt ? new Date(ev[0].observedAt).toLocaleString() : "date unavailable"}` : "No evidence"}</dd>
+        <dt>Access limits</dt><dd>{ev[0]?.gaps || "Not recorded"}</dd>
         <dt>Possible implication</dt><dd>{ev[0]?.implication || "Unknown"}</dd>
         <dt>Owner question</dt><dd>{ev[0]?.ownerQuestion || "Not enough evidence to ask a useful question."}</dd>
       </dl>
@@ -414,6 +605,8 @@ export default function BusinessDevelopment() {
         <button type="button" onClick={() => createDraft(org)} disabled={state.paused || score.blocked}>Create draft</button>
         <button type="button" onClick={() => simulateInterested(org)} disabled={state.paused}>Simulate interested reply</button>
         <button type="button" onClick={() => generateReview(org)} disabled={state.paused}>Generate review</button>
+        {latestAssessment ? <button type="button" className="secondary" onClick={() => viewLatestAssessment(org)}>View assessment</button> : null}
+        <button type="button" className="secondary" onClick={() => runResearch(org)} disabled={state.paused}>Research public page</button>
         <button type="button" className="secondary" onClick={() => rejectProspect(org)} disabled={state.paused}>Skip</button>
         <button type="button" className="danger" onClick={() => neverContact(org)} disabled={state.paused}>Never contact</button>
       </div>
@@ -450,13 +643,57 @@ export default function BusinessDevelopment() {
     }) : <p className="bd-empty">No drafts yet. Create one from a prospect after reviewing the evidence.</p>}</section> : null}
 
     {tab === "assessments" ? <section><h2>Assessments</h2>
-      <p className="bd-muted">Complimentary reviews use the supplied Smart Web Advisors structure. This milestone creates editable text previews, not DOCX files.</p>
+      <div className="bd-integration-panel">
+        <h3>Integration status</h3>
+        <p><strong>Marketing Powerhouse:</strong> {integrations?.marketingPowerhouse?.status || "manual/fixture"} — {integrations?.marketingPowerhouse?.mode || "internal instructions"}; no hosted API claim.</p>
+        <p><strong>Business Growth Advisor:</strong> {integrations?.businessGrowthAdvisor?.adapter?.status || "unconfigured"} — {integrations?.businessGrowthAdvisor?.adapter?.mode || "manual handoff"}. Use the handoff download for the local schema-v2 runtime when Larry supplies it.</p>
+        <p><strong>Recurring research:</strong> {integrations?.recurringResearch?.enabled ? "enabled" : "disabled"}; operator-initiated retrieval only. Fixtures/manual evidence are labeled and are never silent generic fallback.</p>
+      </div>
+      <form className="bd-form bd-paid-form" onSubmit={generatePaidAssessment}>
+        <h3>Paid comprehensive assessment</h3>
+        <p className="bd-muted">Blocked until Larry confirms scope and engagement. Demo inquiries/jobs are empty, so cost and funnel answers remain unavailable rather than invented.</p>
+        <Field label="Business"><select value={paidForm.organizationId} onChange={(e) => setPaidForm({ ...paidForm, organizationId: e.target.value, goal: "", scopeConfirmed: false, engagementConfirmed: false })}><option value="">Choose business</option>{state.organizations.map((org) => <option key={org.id} value={org.id}>{org.name} — {org.branch}</option>)}</select></Field>
+        <Field label="Owner decision/goal"><input value={paidForm.goal} onChange={(e) => setPaidForm({ ...paidForm, goal: e.target.value })} placeholder="Example: decide whether to increase remodeling inquiries" /></Field>
+        <label className="bd-check"><input type="checkbox" checked={paidForm.scopeConfirmed} onChange={(e) => setPaidForm({ ...paidForm, scopeConfirmed: e.target.checked })} /> Scope confirmed</label>
+        <label className="bd-check"><input type="checkbox" checked={paidForm.engagementConfirmed} onChange={(e) => setPaidForm({ ...paidForm, engagementConfirmed: e.target.checked })} /> Engagement confirmed</label>
+        <button type="submit">Prepare paid assessment</button>
+      </form>
       {state.assessments.length ? state.assessments.map((assessment) => {
         const org = state.organizations.find((o) => o.id === assessment.organizationId);
-        return <article className="bd-card" key={assessment.id}>
-          <h3>{assessment.content.title}{selectedAssessmentOrg === assessment.organizationId ? " — newest" : ""}</h3><p>Prepared for {org?.name}; status: {assessment.status}</p>
-          {assessment.content.sections.map((section, i) => <p key={i}>{section}</p>)}
-          <button type="button" onClick={() => downloadText(`${assessment.content.preparedFor}-complimentary-review.txt`, `${assessment.content.title}\n\n${assessment.content.sections.join("\n\n")}`)}>Download editable text</button>
+        const content = assessment.content || {};
+        const sections = Array.isArray(content.sections) ? content.sections : [];
+        const isNewest = selectedAssessmentId === assessment.id;
+        const handoff = org ? buildBgaHandoff(state, org, content) : null;
+        return <article className={`bd-card ${isNewest ? "bd-selected" : ""}`} key={assessment.id}>
+          <h3>{content.title || "Untitled assessment"}{isNewest ? " — newest" : ""}</h3>
+          <p>Prepared for {org?.name || content.preparedFor || "Unknown business"} · branch {org?.branch || content.branch || "Main"} · prepared {content.preparedAt || assessment.createdAt ? new Date(content.preparedAt || assessment.createdAt).toLocaleString() : "date unavailable"} · status {content.status || assessment.status} · type {content.type || assessment.type || "complimentary"}</p>
+          <div className="bd-provenance">Evidence boundary: observed, owner-reported, calculated, hypothetical and unavailable items are labeled. Manual handoff/fixture status is explicit; no hosted integration is claimed.</div>
+          <h4>Editable client preview</h4>
+          {sections.map((section, i) => <Field key={`${assessment.id}-${i}`} label={`Client section ${i + 1}`}><textarea value={section} rows={Math.min(8, Math.max(3, Math.ceil(section.length / 140)))} onChange={(e) => patchAssessmentSection(assessment.id, i, e.target.value)} /></Field>)}
+          {content.strengths?.length || content.opportunities?.length ? <details><summary>Structured findings</summary>
+            {(content.strengths || []).map((item, index) => <p key={`s${index}`}><strong>Strength ({item.status}):</strong> {item.text}</p>)}
+            {(content.opportunities || []).map((item, index) => <p key={`o${index}`}><strong>Opportunity ({item.status}):</strong> {item.observation} <em>Try/confirm:</em> {item.tryOrConfirm}</p>)}
+          </details> : null}
+          {content.action ? <details><summary>Action, measure and hypotheses</summary><p><strong>{content.action.title}</strong> — {content.action.description}</p><p>{content.action.measure}</p>{(content.action.hypotheses || []).map((item) => <p key={item}>Hypothesis, not finding: {item}</p>)}</details> : null}
+          <details><summary>Sources, assumptions and unknowns</summary>
+            {(content.sources || []).map((source) => <p key={source.evidenceId || source.url}>{source.status || "unavailable"} · {source.observedAt ? new Date(source.observedAt).toLocaleString() : "date unavailable"} · {source.url} — {source.excerpt}</p>)}
+            {(content.assumptions || []).map((item) => <p key={item}>Assumption: {item}</p>)}
+            {(content.unknowns || []).map((item) => <p key={item}>Unknown: {item}</p>)}
+          </details>
+          <div className="bd-actions">
+            <a className="bd-file-link" href={`/api/bizdev/assessments/${assessment.id}/export.docx`}>Download branded Word</a>
+            <a className="bd-file-link" href={`/api/bizdev/assessments/${assessment.id}/export.pdf`}>Download branded PDF</a>
+            <button type="button" onClick={() => downloadText(`${content.preparedFor || org?.name || "assessment"}-${content.type || "review"}-editable.txt`, `${content.title}\n\n${sections.join("\n\n")}`)}>Download editable text</button>
+            {org ? <button type="button" className="secondary" onClick={() => downloadBgaPrompt(org, assessment)}>Download BGA manual handoff</button> : null}
+          </div>
+          {handoff ? <details><summary>Copyable Business Growth Advisor manual prompt ({handoff.status})</summary><p className="bd-muted">Expected interface: {handoff.expectedInterface}. Validate before trusting any returned result.</p><textarea readOnly rows={9} value={handoff.prompt} onFocus={(e) => e.target.select()} /></details> : null}
+          {org ? <Field label="Import validated manual BGA JSON result"><input type="file" accept=".json,application/json" onChange={(e) => importBgaResult(assessment, org, e.target.files[0])} /></Field> : null}
+          {content.privateBriefing ? <details className="bd-private"><summary>Private advisor briefing — never exported or sent to the client</summary>
+            {(content.privateBriefing.evidenceGaps || []).map((item) => <p key={`gap-${item}`}>Evidence gap: {item}</p>)}
+            {(content.privateBriefing.objections || []).map((item) => <p key={`obj-${item}`}>Objection: {item}</p>)}
+            <p>Follow-up: {content.privateBriefing.followUp}</p>
+            <p>Engagement recommendation: {content.privateBriefing.engagementRecommendation}</p>
+          </details> : null}
         </article>;
       }) : <p className="bd-empty">No reviews yet. Generate one from Today or Prospects.</p>}
     </section> : null}
@@ -473,7 +710,12 @@ export default function BusinessDevelopment() {
       <Field label="Research cap per run"><input name="researchCap" type="number" min="1" max="10" defaultValue={state.setup.researchCap} /></Field>
       <Field label="Excluded companies" hint="Comma or line separated"><textarea name="excludedCompanies" defaultValue={state.setup.excludedCompanies} /></Field>
       <button type="submit">Save setup</button>
-    </form></section> : null}
+    </form>
+    <div className="bd-form"><h3>Provider and research boundary</h3>
+      <p>Public retrieval is operator-initiated, capped, and uses safe public URL checks. Optional recurring research is disabled: {String(integrations?.recurringResearch?.enabled === true)}.</p>
+      <p>BGA runtime status: {integrations?.businessGrowthAdvisor?.adapter?.detail || "Not configured; manual handoff remains available."}</p>
+      <p>MP version: {integrations?.marketingPowerhouse?.version || "Reference workflow; installed plugin version unavailable here."}</p>
+    </div></section> : null}
 
     {tab === "import" ? <section><h2>Import and manual entry</h2>
       <div className="bd-grid">
@@ -489,6 +731,17 @@ export default function BusinessDevelopment() {
           <Field label="Service area"><input value={manual.serviceArea} onChange={(e) => setManual({ ...manual, serviceArea: e.target.value })} /></Field>
           <button type="submit">Add record</button>
         </form>
+        <form className="bd-form" onSubmit={addManualEvidence}>
+          <h3>Add manual evidence</h3>
+          <p className="bd-muted">Use screenshots, copied page text or owner reports when public retrieval is unavailable. This is labeled manual evidence; no crawl is claimed.</p>
+          <Field label="Business"><select value={manualEvidence.organizationId} onChange={(e) => setManualEvidence({ ...manualEvidence, organizationId: e.target.value })}><option value="">Choose business</option>{state.organizations.map((org) => <option key={org.id} value={org.id}>{org.name} — {org.branch}</option>)}</select></Field>
+          <Field label="Evidence type"><select value={manualEvidence.evidenceType} onChange={(e) => setManualEvidence({ ...manualEvidence, evidenceType: e.target.value })}><option value="owner-reported">Owner-reported</option><option value="observed">Observed by operator</option><option value="calculated">Calculated</option><option value="hypothetical">Hypothetical</option><option value="unavailable">Unavailable</option></select></Field>
+          <Field label="Fact or unavailable note"><textarea value={manualEvidence.fact} onChange={(e) => setManualEvidence({ ...manualEvidence, fact: e.target.value })} rows={4} /></Field>
+          <Field label="Possible implication"><textarea value={manualEvidence.implication} onChange={(e) => setManualEvidence({ ...manualEvidence, implication: e.target.value })} rows={3} /></Field>
+          <Field label="Owner question"><input value={manualEvidence.ownerQuestion} onChange={(e) => setManualEvidence({ ...manualEvidence, ownerQuestion: e.target.value })} /></Field>
+          <Field label="Confidence"><select value={manualEvidence.confidence} onChange={(e) => setManualEvidence({ ...manualEvidence, confidence: e.target.value })}><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></Field>
+          <button type="submit">Add manual evidence</button>
+        </form>
         <div className="bd-form"><h3>UTF-8 CSV import</h3><input aria-label="CSV file" type="file" accept=".csv,text/csv" onChange={(e) => e.target.files[0] && readCsv(e.target.files[0])} />
           {csv ? <div><h4>Mapping and preview</h4>{Object.keys(mapping).map((key) => <Field key={key} label={key}><select value={mapping[key]} onChange={(e) => setMapping({ ...mapping, [key]: e.target.value })}><option value="">Not imported</option>{csv.headers.map((h) => <option key={h} value={h}>{h}</option>)}</select></Field>)}
           <div className="bd-table-wrap"><table><thead><tr><th>Row</th><th>Business</th><th>Status</th></tr></thead><tbody>{csvPreview.map((row) => <tr key={row.rowNumber}><td>{row.rowNumber}</td><td>{row.name || "Missing"}</td><td>{row.errors.join("; ") || (row.duplicate ? "Duplicate review" : row.suppressed ? "Suppressed import" : "Ready")}</td></tr>)}</tbody></table></div>
@@ -496,6 +749,21 @@ export default function BusinessDevelopment() {
           <h4>Import history</h4>{state.importBatches.map((batch) => <p key={batch.id}>{batch.fileName}: {batch.organizationIds.length} imported, {batch.skipped} skipped {batch.undone ? "(undone)" : <button type="button" className="secondary" onClick={() => undoImport(batch.id)}>Undo</button>}</p>)}
         </div>
       </div>
+    </section> : null}
+
+    {tab === "inbound" ? <section><h2>Staging inbound review request</h2>
+      <form className="bd-form" onSubmit={submitInbound}>
+        <p className="bd-muted">Staging form only. It creates a requested review; it does not send marketing, enroll the requester, or contact anyone. Privacy notice: the details are used to prepare and manage the requested review.</p>
+        <input className="bd-honeypot" aria-label="Company URL" tabIndex="-1" autoComplete="off" value={inboundForm.companyUrl} onChange={(e) => setInboundForm({ ...inboundForm, companyUrl: e.target.value })} />
+        <Field label="Your name"><input required value={inboundForm.name} onChange={(e) => setInboundForm({ ...inboundForm, name: e.target.value })} /></Field>
+        <Field label="Business name"><input required value={inboundForm.business} onChange={(e) => setInboundForm({ ...inboundForm, business: e.target.value })} /></Field>
+        <Field label="Service or decision"><input required value={inboundForm.service} onChange={(e) => setInboundForm({ ...inboundForm, service: e.target.value })} /></Field>
+        <Field label="Website"><input value={inboundForm.website} onChange={(e) => setInboundForm({ ...inboundForm, website: e.target.value })} placeholder="business.example" /></Field>
+        <Field label="Email"><input required type="email" value={inboundForm.email} onChange={(e) => setInboundForm({ ...inboundForm, email: e.target.value })} /></Field>
+        <Field label="Main challenge"><textarea required rows={5} value={inboundForm.mainChallenge} onChange={(e) => setInboundForm({ ...inboundForm, mainChallenge: e.target.value })} /></Field>
+        <label className="bd-check"><input type="checkbox" checked={inboundForm.marketingConsent} onChange={(e) => setInboundForm({ ...inboundForm, marketingConsent: e.target.checked })} /> Optional: I consent to occasional Smart Web Advisors marketing messages. This is separate from the review request.</label>
+        <button type="submit">Submit staging request</button>
+      </form>
     </section> : null}
   </main>;
 }
