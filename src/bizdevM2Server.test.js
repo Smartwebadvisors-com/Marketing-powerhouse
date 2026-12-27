@@ -98,6 +98,15 @@ describe("milestone 2 server boundaries", () => {
     expect(contact.consent.marketing).toBe(false);
     expect(store.workspaces.operator.tasks.filter((task) => task.organizationId === orgs[0].id && task.status === "open")).toHaveLength(1);
     expect(JSON.stringify(store)).not.toMatch(/marketing sequence/i);
+
+    const changedService = await request(port, "POST", "/api/public/review-request", { ...body, service: "Paid assessment" });
+    expect(JSON.parse(changedService.body.toString()).status).toBe("received");
+    const shortenedChallenge = await request(port, "POST", "/api/public/review-request", { ...body, mainChallenge: "Need" });
+    expect(JSON.parse(shortenedChallenge.body.toString()).status).toBe("received");
+    const repeatChangedService = await request(port, "POST", "/api/public/review-request", { ...body, service: "Paid assessment" });
+    expect(JSON.parse(repeatChangedService.body.toString()).status).toBe("received");
+    const updatedStore = JSON.parse(fs.readFileSync(dataFile, "utf8"));
+    expect(updatedStore.workspaces.operator.organizations.filter((org) => org.name === "Inbound Test Co")).toHaveLength(3);
   });
 
   test("integration status is explicit and BGA validation falls back to manual without a runtime", async () => {

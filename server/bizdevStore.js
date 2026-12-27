@@ -488,11 +488,14 @@ function mountPublicBizdev(app) {
     const workspace = store.workspaces.operator;
     const domain = normalizeDomain(req.body.website || "");
     const challengeText = String(req.body.mainChallenge).trim().slice(0, 500);
+    const serviceText = String(req.body.service).trim().slice(0, 200);
+    const requestFact = `The owner requested a review and described the main challenge as: ${challengeText}`;
     const exactPriorSubmission = workspace.organizations.find((candidate) => candidate.source === "inbound"
       && String(candidate.name || "").trim().toLowerCase() === String(req.body.business).trim().toLowerCase()
+      && String(candidate.requestedService || "") === serviceText
       && normalizeDomain(candidate.domain || candidate.website) === domain
       && workspace.contacts.some((contact) => contact.organizationId === candidate.id && normalizeEmail(contact.email) === email)
-      && workspace.evidence.some((item) => item.organizationId === candidate.id && String(item.fact || "").includes(challengeText)));
+      && workspace.evidence.some((item) => item.organizationId === candidate.id && String(item.fact || "") === requestFact));
     if (exactPriorSubmission) {
       res.json({ ok: true, status: "received", marketingEnrolled: false });
       return;
@@ -504,7 +507,7 @@ function mountPublicBizdev(app) {
       id: uid("org"), name: String(req.body.business).trim(), alternateNames: [], industry: String(req.body.industry || "Unknown"), branch: "Main",
       serviceArea: String(req.body.serviceArea || workspace.setup.territory || "Unknown"), website: domain ? `https://${domain}` : "", domain,
       source: "inbound", firstSource: "inbound", referralPartner: "", status: "interested", inbound: true, interested: true, reviewRequested: true,
-      duplicateReview: duplicate, possibleDuplicateOf: duplicateMatch?.id || "", createdAt: now, updatedAt: now,
+      requestedService: serviceText, duplicateReview: duplicate, possibleDuplicateOf: duplicateMatch?.id || "", createdAt: now, updatedAt: now,
     };
     workspace.organizations.unshift(org);
     if (!workspace.contacts.some((contact) => contact.organizationId === org.id && normalizeEmail(contact.email) === email)) {
@@ -521,7 +524,7 @@ function mountPublicBizdev(app) {
     }
     workspace.evidence.unshift({
       id: uid("ev"), organizationId: org.id, sourceUrl: domain ? `https://${domain}` : "inbound-form", retrievedAt: now, observedAt: now,
-      fact: `The owner requested a review and described the main challenge as: ${challengeText}`,
+      fact: requestFact,
       implication: "This is owner-reported intent and context, not independent evidence of a problem.",
       ownerQuestion: "What decision should this review help you make?",
       extractionStatus: "owner-reported", confidence: "medium", gaps: "Staging inbound form; evidence not independently verified.",
