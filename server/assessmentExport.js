@@ -63,7 +63,13 @@ function docxChildren(data) {
   if (data.previewEdited) {
     children.push(heading("Edited client preview"));
     data.sections.forEach((section) => children.push(para(section)));
-  } else if (data.type === "complimentary") {
+    if (data.type === "paid" && data.walkthrough?.agenda) {
+      children.push(heading("45-minute walkthrough agenda"));
+      data.walkthrough.agenda.forEach((item) => children.push(bullet(item)));
+    }
+    return children;
+  }
+  if (data.type === "complimentary") {
     children.push(heading("What already works"));
     children.push(para(data.strengths[0]?.text || "Unavailable — no verified strength has been recorded."));
     children.push(heading("Opportunities to discuss"));
@@ -182,7 +188,15 @@ function buildPdfBuffer(assessment) {
     if (data.previewEdited) {
       writeHeading("Edited client preview");
       data.sections.forEach((section) => pdfWriteText(doc, section));
-    } else if (data.type === "complimentary") {
+      if (data.type === "paid" && data.walkthrough?.agenda) {
+        writeHeading("45-minute walkthrough agenda");
+        data.walkthrough.agenda.forEach(writeBullet);
+      }
+      pdfAddFooters(doc);
+      doc.end();
+      return;
+    }
+    if (data.type === "complimentary") {
       writeHeading("What already works");
       pdfWriteText(doc, data.strengths[0]?.text || "Unavailable — no verified strength has been recorded.");
       writeHeading("Opportunities to discuss");
@@ -222,4 +236,4 @@ function buildPdfBuffer(assessment) {
   });
 }
 
-module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload };
+module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren };

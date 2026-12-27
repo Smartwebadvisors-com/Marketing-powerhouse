@@ -8,7 +8,7 @@ const path = require("path");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
 const { mountBizdev, mountPublicBizdev, emptyState } = require("../server/bizdevStore");
-const { clientPayload, buildDocxBuffer, buildPdfBuffer } = require("../server/assessmentExport");
+const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren } = require("../server/assessmentExport");
 const { MAX_BYTES, analyzeRetrievedText, fetchLimited, parsePublicUrl, pinnedLookup, privateIp, resolvePublicAddresses } = require("../server/research");
 
 function listen(app) {
@@ -277,10 +277,24 @@ test("pinned research lookup returns only validated addresses", () => {
 });
 
 test("edited client preview is what branded exports render", async () => {
-  const payload = { title: "Edited", type: "complimentary", preparedFor: "Co", previewEdited: true, sections: ["Larry’s edited section"], strengths: [{ text: "original strength" }], opportunities: [], action: {}, questions: [], assumptions: [], unknowns: [], sources: [] };
+  const payload = { title: "Edited", type: "complimentary", preparedFor: "Co", previewEdited: true, sections: ["Larry’s edited section", "Corrected assumptions"], strengths: [{ text: "original strength" }], opportunities: [], action: {}, questions: [], assumptions: ["Superseded original assumption"], unknowns: [], sources: [{ url: "https://original.example", excerpt: "original source" }] };
   const docx = await buildDocxBuffer(payload);
   const pdf = await buildPdfBuffer(payload);
   expect(docx.slice(0, 2).toString()).toBe("PK");
   expect(pdf.slice(0, 4).toString()).toBe("%PDF");
   expect(clientPayload(payload).previewEdited).toBe(true);
+  const text = docxChildren(clientPayload(payload)).map((item) => JSON.stringify(item)).join("\n");
+  expect(text).toContain("Larry’s edited section");
+  expect(text).toContain("Corrected assumptions");
+  expect(text).not.toContain("Superseded original assumption");
+  expect(text).not.toContain("original source");
+});
+
+test("edited paid exports retain only the non-editable walkthrough agenda", () => {
+  const payload = { title: "Edited paid", type: "paid", preparedFor: "Co", previewEdited: true, sections: ["Edited paid plan"], strengths: [], opportunities: [], action: {}, questions: [], assumptions: ["Superseded paid assumption"], unknowns: [], sources: [], walkthrough: { agenda: ["Confirm the goal — 10 minutes"] }, plan: [] };
+  const text = docxChildren(clientPayload(payload)).map((item) => JSON.stringify(item)).join("\n");
+  expect(text).toContain("Edited paid plan");
+  expect(text).toContain("45-minute walkthrough agenda");
+  expect(text).toContain("Confirm the goal — 10 minutes");
+  expect(text).not.toContain("Superseded paid assumption");
 });
