@@ -20,6 +20,12 @@ export function isoNow() {
 
 const CLIENT_BLOCK_KINDS = new Set(["heading", "paragraph", "emphasis", "bullet"]);
 
+const SAMPLE_DISCLOSURE = "Sample report: all businesses and observations are fictional. Demo URLs were not visited or retrieved.";
+
+function isSampleDisclosure(value) {
+  return /fictional demo records|sample report: all businesses/i.test(String(value || ""));
+}
+
 function sanitizeClientBlock(block, index) {
   const kind = CLIENT_BLOCK_KINDS.has(block?.kind) ? block.kind : "paragraph";
   return {
@@ -56,8 +62,8 @@ export function normalizeClientDocument(content) {
   }
   const sections = Array.isArray(source.sections) ? source.sections : [];
   const blocks = Array.isArray(source.blocks) && source.blocks.length ? source.blocks : sections.map((text) => ({ kind: "paragraph", text }));
-  if ((source.demoData === true || (Array.isArray(source.assumptions) && source.assumptions.some((item) => /fictional demo records/i.test(String(item))))) && !blocks.some((block) => /fictional demo records/i.test(block.text))) {
-    blocks.push({ kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true });
+  if ((source.demoData === true || (Array.isArray(source.assumptions) && source.assumptions.some((item) => isSampleDisclosure(item)))) && !blocks.some((block) => isSampleDisclosure(block.text))) {
+    blocks.push({ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true });
   }
   return createClientDocument(source, blocks);
 }
@@ -79,6 +85,26 @@ export function clientDocumentWithBlockBefore(document, beforeHeading, block) {
   if (index >= 0) blocks.splice(index, 0, next);
   else blocks.push(next);
   return createClientDocument(base, blocks);
+}
+
+export function clientDocumentReplaceSection(document, headingText, replacementBlocks) {
+  const base = normalizeClientDocument(document);
+  const index = base.blocks.findIndex((item) => item.kind === "heading" && item.text === headingText);
+  if (index < 0) return base;
+  const end = base.blocks.findIndex((item, itemIndex) => itemIndex > index && item.kind === "heading");
+  const replacement = (Array.isArray(replacementBlocks) ? replacementBlocks : []).map((block) => ({ kind: block.kind || "paragraph", text: String(block.text || "").trim() })).filter((block) => block.text);
+  const blocks = [...base.blocks];
+  blocks.splice(index + 1, (end < 0 ? blocks.length : end) - index - 1, ...replacement);
+  return createClientDocument(base, blocks);
+}
+
+export function clientDocumentAppendToSection(document, headingText, additionalBlocks) {
+  const base = normalizeClientDocument(document);
+  const index = base.blocks.findIndex((item) => item.kind === "heading" && item.text === headingText);
+  if (index < 0) return createClientDocument(base, [...base.blocks, ...(Array.isArray(additionalBlocks) ? additionalBlocks : [])]);
+  const end = base.blocks.findIndex((item, itemIndex) => itemIndex > index && item.kind === "heading");
+  const existing = base.blocks.slice(index + 1, end < 0 ? base.blocks.length : end);
+  return clientDocumentReplaceSection(base, headingText, [...existing, ...(Array.isArray(additionalBlocks) ? additionalBlocks : [])]);
 }
 
 export function normalizeDomain(value) {
@@ -513,7 +539,7 @@ function sourceLine(e) {
   const status = String(e.extractionStatus || "unavailable");
   const retrieval = String(e.retrievalStatus || "");
   if (retrieval === "retrieved") return `${source} retrieved successfully ${date}`;
-  if (e.evidenceOrigin === "fixture" || retrieval === "fixture-not-retrieved") return `${source} fixture example dated ${date}; not retrieved`;
+  if (e.evidenceOrigin === "fixture" || retrieval === "fixture-not-retrieved") return `${source} fictional sample URL recorded ${date}; it was not visited or retrieved`;
   if (status === "owner-reported" || retrieval === "owner-statement") return `${source} owner statement dated ${date}; not independently retrieved`;
   if (status === "unavailable" || retrieval === "failed" || retrieval === "not-retrieved") {
     const access = e.accessState === "blocked" ? "blocked by retrieval safeguards or access limits" : e.accessState === "missing" ? "missing or unreachable" : "unavailable";
@@ -677,12 +703,12 @@ export function complimentaryReview(state, org) {
   }));
   const assumptions = [];
   if (!state.setupComplete) assumptions.push("Service, territory and industry fit have not been confirmed yet.");
-  if (state.mode === "demo") assumptions.push("All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.");
+  if (state.mode === "demo") assumptions.push(SAMPLE_DISCLOSURE);
   const unknowns = uniqueStrings([
     strengths.length || opportunities.length ? "" : "No verified strength or supported opportunity is available yet.",
     strengths.length && !opportunities.length ? "No supported opportunity is available." : "",
     !strengths.length && opportunities.length ? "No verified strength is available." : "",
-    intent ? "The owner’s decision and supporting evidence are unknown." : "",
+    intent ? "Your decision and supporting evidence are not yet confirmed." : "",
   ]);
   const privateBriefing = {
     evidenceGaps: unknowns,
@@ -692,23 +718,23 @@ export function complimentaryReview(state, org) {
   };
   const intakeOnly = Boolean(intent) && !strengths.length && !opportunities.length;
   const decisionLimits = uniqueStrings([
-    ...assumptions.filter((item) => !/fictional demo records/i.test(item)),
-    ...unknowns.filter((item) => !/No verified strength|No supported opportunity|fictional demo records/i.test(item)),
+    ...assumptions.filter((item) => !isSampleDisclosure(item) && !/Service, territory and industry fit/i.test(item)),
+    ...unknowns.filter((item) => !/No verified strength|No supported opportunity/i.test(item) && !isSampleDisclosure(item)),
   ]);
-  const evidenceLimitText = "Public information alone cannot establish lost sales, profitability or response speed.";
+  const evidenceLimitText = "Public information alone cannot show lost sales, profitability or response speed.";
   const sourceBlocks = sources.length
     ? sources.map((item) => ({ kind: "bullet", text: sourceLine(item) }))
     : [{ kind: "paragraph", text: "No public evidence reviewed." }];
   const blocks = intakeOnly ? [
     { kind: "heading", text: "Your review request" },
-    { kind: "paragraph", text: "Thank you for requesting a complimentary review. We recorded the request as interest only, not as evidence of a business strength or problem. We have not invented a visit, diagnosis or finding." },
+    { kind: "paragraph", text: "Thank you for requesting a complimentary review. We recorded the request as interest only, not as evidence of a business strength or problem. This review uses only the evidence shown below." },
     { kind: "heading", text: "What would make this useful" },
     { kind: "paragraph", text: "What decision should this review help you make?" },
     { kind: "bullet", text: "One useful evidence request: please send the public page text, a screenshot, or one recent inquiry outcome that shows what is happening." },
     { kind: "heading", text: "When we talk" },
     { kind: "paragraph", text: "We can confirm the decision, choose the first evidence item, and agree what would make the review useful." },
     { kind: "heading", text: "Evidence limits" },
-    ...(state.mode === "demo" ? [{ kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true }] : []),
+    ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
     { kind: "paragraph", text: evidenceLimitText },
     { kind: "heading", text: "What we reviewed" },
@@ -724,16 +750,16 @@ export function complimentaryReview(state, org) {
     ]) : [{ kind: "paragraph", text: "Opportunities: unavailable until supported evidence is collected." }]),
     ...(intent ? [{ kind: "paragraph", text: `Intent recorded: ${intent.fact} This is interest only, not evidence of a strength or problem.` }] : []),
     { kind: "heading", text: "One improvement to try this week" },
-    { kind: "paragraph", text: `${action.title} — ${action.description}` },
+    { kind: "paragraph", text: action.description || action.title || "Collect missing evidence first." },
     { kind: "emphasis", text: `Measure: ${action.measure}` },
     ...(action.hypotheses.length ? [
       { kind: "heading", text: "Hypotheses to verify — not findings" },
       ...action.hypotheses.map((item) => ({ kind: "bullet", text: item })),
     ] : []),
     { kind: "heading", text: "When we talk" },
-    ...questions.slice(0, 5).map((item) => ({ kind: "bullet", text: item })),
+    ...questions.slice(0, 3).map((item) => ({ kind: "bullet", text: item })),
     { kind: "heading", text: "Evidence limits" },
-    ...(state.mode === "demo" ? [{ kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true }] : []),
+    ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
     { kind: "paragraph", text: evidenceLimitText },
     { kind: "heading", text: "What we reviewed" },
@@ -1012,13 +1038,15 @@ export function comprehensiveAssessment(state, org, intake = {}) {
   const evidenceLimitItems = uniqueStrings([
     ...unknowns,
     ...conflicts.map((item) => `Evidence conflict: ${item.note}`),
-    "Public information alone cannot establish lost sales, profitability, demand or how quickly staff respond.",
+    "Public information alone cannot show lost sales, profitability, demand or how quickly staff respond.",
   ]);
   const clientDocument = createClientDocument(meta, [
     { kind: "heading", text: "Decision and recommendation" },
     { kind: "paragraph", text: `The decision facing you: ${intake.goal || "Unavailable — the owner has not confirmed the decision."}` },
     { kind: "paragraph", text: `We recommend implementing the first action in the 90-day plan below. Main uncertainty: ${String(unknowns[0] || "owner confirmation and baseline quality").replace(/[.!?]+$/, "")}.` },
     { kind: "paragraph", text: "90-day focus: complete the first conversion action, close the biggest evidence gap, then document, expand or stop based on evidence." },
+    { kind: "heading", text: "Priorities" },
+    ...priorities.map((item) => ({ kind: "bullet", text: item })),
     { kind: "heading", text: "Current numbers and limits" },
     { kind: "paragraph", text: `Inquiry funnel: ${funnel.total} total; ${funnel.qualified} qualified; ${funnel.estimates} estimates; ${funnel.open} open; ${funnel.winRateLabel}.` },
     { kind: "paragraph", text: `Profitability and delivery: ${contribution.status === "calculated" ? `Revenue per job ${contribution.revenuePerJob}, variable cost ${contribution.variableCostPerJob}, contribution ${contribution.contributionPerJob}.` : contribution.reason}` },
@@ -1026,7 +1054,7 @@ export function comprehensiveAssessment(state, org, intake = {}) {
     { kind: "paragraph", text: "Each phase is listed once with owner, resources/cost, measure and stop rule." },
     ...plan.map((item) => ({ kind: "bullet", text: planSentence(item) })),
     { kind: "heading", text: "Evidence limits and unknowns" },
-    ...(state.mode === "demo" ? [{ kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true }] : []),
+    ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...evidenceLimitItems.map((item) => ({ kind: "bullet", text: item })),
     { kind: "heading", text: "What we reviewed" },
     ...sourceLines.map((item) => ({ kind: "bullet", text: item })),

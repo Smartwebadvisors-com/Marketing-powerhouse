@@ -201,8 +201,21 @@ test('adapter calculation output enters paid client report only as labeled scena
   expect(merged.sections.join(' ')).not.toMatch(/BGA schema-v2 readiness/i);
 });
 
-test('validated MP local inference output is inserted into the canonical client document', () => {
-  const merged = mergeAdapterOutputs({ type: 'complimentary', sections: ['What is already clear', 'The page clearly explains remodeling services.', 'One improvement to try this week', 'Original action'], unknowns: [] }, {
+test('validated MP local inference output replaces the complimentary deterministic action in the canonical client document', () => {
+  const merged = mergeAdapterOutputs({
+    type: 'complimentary',
+    unknowns: [],
+    clientDocument: {
+      blocks: [
+        { kind: 'heading', text: 'What is already clear' },
+        { kind: 'paragraph', text: 'The page clearly explains remodeling services.' },
+        { kind: 'heading', text: 'One improvement to try this week' },
+        { kind: 'paragraph', text: 'Original deterministic action' },
+        { kind: 'emphasis', text: 'Measure: original measure' },
+        { kind: 'heading', text: 'Evidence limits' },
+      ],
+    },
+  }, {
     integration: { marketingPowerhouse: { executedInference: true } },
     mpOutput: {
       workflowBasis: 'real loopback model inference using authorized Marketing Powerhouse skill instructions; output validated against supplied evidence IDs',
@@ -216,4 +229,7 @@ test('validated MP local inference output is inserted into the canonical client 
   expect(merged.sections.join(' ')).toContain('The service description is clear');
   expect(merged.sections.join(' ')).toContain('Make the estimate action prominent');
   expect(merged.sections.join(' ')).toContain('Hypothesis, not finding');
+  expect(merged.sections.join(' ')).not.toContain('Original deterministic action');
+  expect(flattened.indexOf('One improvement to try this week')).toBeLessThan(flattened.indexOf('The service description is clear, but the next step may be hard to notice.'));
+  expect(flattened.indexOf('The service description is clear, but the next step may be hard to notice.')).toBeLessThan(flattened.indexOf('Evidence limits'));
 });
