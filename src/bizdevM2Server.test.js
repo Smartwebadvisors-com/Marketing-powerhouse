@@ -179,6 +179,8 @@ test("docx and pdf builders paginate long text and produce binary formats", asyn
   expect(docx.slice(0, 2).toString()).toBe("PK");
   expect(pdf.slice(0, 4).toString()).toBe("%PDF");
   expect(pdf.length).toBeGreaterThan(1000);
+  const pageObjects = pdf.toString("latin1").match(/\/Type \/Page(?!s)/g) || [];
+  expect(pageObjects.length).toBeGreaterThan(1);
 });
 
 test("safe retrieval blocks private destinations and filters instruction-like text", () => {

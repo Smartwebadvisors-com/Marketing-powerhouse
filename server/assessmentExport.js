@@ -117,8 +117,46 @@ async function buildDocxBuffer(assessment) {
   return Packer.toBuffer(doc);
 }
 
+function pdfContentWidth(doc, indent = 0) {
+  return doc.page.width - doc.page.margins.left - doc.page.margins.right - indent;
+}
+
+function pdfEnsureSpace(doc, needed) {
+  const bottom = doc.page.height - doc.page.margins.bottom;
+  if (doc.y + needed > bottom) doc.addPage();
+}
+
 function pdfWriteText(doc, text, options = {}) {
-  doc.fontSize(options.size || 10).fillColor(options.color || "#222222").text(clean(text), options);
+  const size = options.size || 10;
+  const indent = options.indent || 0;
+  const width = pdfContentWidth(doc, indent);
+  const cleaned = clean(text);
+  doc.fontSize(size);
+  const height = Math.max(14, doc.heightOfString(cleaned, { width, indent }) + 7);
+  pdfEnsureSpace(doc, height);
+  doc.fontSize(size).fillColor(options.color || "#222222").text(cleaned, { width, indent });
+  doc.moveDown(0.25);
+}
+
+function pdfWriteHeading(doc, text) {
+  doc.fontSize(12);
+  const height = Math.max(20, doc.heightOfString(clean(text), { width: pdfContentWidth(doc) }) + 13);
+  pdfEnsureSpace(doc, height);
+  doc.moveDown(0.25);
+  doc.fontSize(12).fillColor("#17365D").text(clean(text), { width: pdfContentWidth(doc) });
+  doc.moveDown(0.15);
+}
+
+function pdfAddFooters(doc) {
+  const range = doc.bufferedPageRange();
+  for (let index = 0; index < range.count; index += 1) {
+    doc.switchToPage(range.start + index);
+    const width = pdfContentWidth(doc);
+    const bottomMargin = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    doc.fontSize(8).fillColor("#5b6575").text(`Smart Web Advisors — client report — page ${index + 1} of ${range.count}`, doc.page.margins.left, doc.page.height - 32, { width, align: "center", lineBreak: false });
+    doc.page.margins.bottom = bottomMargin;
+  }
 }
 
 function buildPdfBuffer(assessment) {
@@ -135,7 +173,7 @@ function buildPdfBuffer(assessment) {
     doc.moveDown(0.6);
     pdfWriteText(doc, `Prepared for ${data.preparedFor} — ${data.branch}. Prepared ${String(data.preparedAt).slice(0, 10) || "date unavailable"}. Status: ${data.status}.`);
     doc.moveDown(0.5);
-    const writeHeading = (text) => { doc.moveDown(0.35); doc.fontSize(12).fillColor("#17365D").text(text); doc.moveDown(0.15); };
+    const writeHeading = (text) => pdfWriteHeading(doc, text);
     const writeBullet = (text) => pdfWriteText(doc, `• ${text}`, { indent: 12 });
     if (data.type === "complimentary") {
       writeHeading("What already works");
@@ -172,6 +210,7 @@ function buildPdfBuffer(assessment) {
     if (data.sources.length) data.sources.forEach((item) => writeBullet(`${item.url || "source unavailable"} — checked ${String(item.observedAt || "").slice(0, 10) || "date unavailable"} — ${item.excerpt || "no excerpt"}`));
     else pdfWriteText(doc, "No public sources reviewed.");
     pdfWriteText(doc, "Public information alone cannot establish lost sales, profitability or how quickly staff respond.");
+    pdfAddFooters(doc);
     doc.end();
   });
 }
