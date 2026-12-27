@@ -225,6 +225,7 @@ function mountStudio(app) {
     const authed = !authRequired() || verifySession(readCookie(req, COOKIE));
     if (req.path === "/api/login" && req.method === "POST") return next();
     if (req.path === "/api/logout" && req.method === "POST") return next();
+    if (req.path === "/api/public/review-request" && req.method === "POST") return next();
     if (req.path.startsWith("/api/")) {
       if (!authed) {
         res.status(401).json({ error: "Sign in required." });
