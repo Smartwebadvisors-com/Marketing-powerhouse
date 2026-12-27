@@ -623,6 +623,7 @@ export function complimentaryReview(state, org) {
   return {
     title: `Business Growth Opportunity Review — ${org.name}`,
     type: "complimentary",
+    demoData: state.mode === "demo",
     preparedFor: org.name,
     branch: org.branch || "Main",
     preparedAt: isoNow(),

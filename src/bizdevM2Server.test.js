@@ -283,6 +283,7 @@ test("edited client preview is what branded exports render", async () => {
   expect(docx.slice(0, 2).toString()).toBe("PK");
   expect(pdf.slice(0, 4).toString()).toBe("%PDF");
   expect(clientPayload(payload).previewEdited).toBe(true);
+  expect(clientPayload({ assumptions: ["All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred."] }).demoData).toBe(true);
   const text = docxChildren(clientPayload(payload)).map((item) => JSON.stringify(item)).join("\n");
   expect(text).toContain("Larry’s edited section");
   expect(text).toContain("Corrected assumptions");
@@ -291,10 +292,14 @@ test("edited client preview is what branded exports render", async () => {
 });
 
 test("edited paid exports retain only the non-editable walkthrough agenda", () => {
-  const payload = { title: "Edited paid", type: "paid", preparedFor: "Co", previewEdited: true, sections: ["Edited paid plan"], strengths: [], opportunities: [], action: {}, questions: [], assumptions: ["Superseded paid assumption"], unknowns: [], sources: [], walkthrough: { agenda: ["Confirm the goal — 10 minutes"] }, plan: [] };
+  const payload = { title: "Edited paid", type: "paid", preparedFor: "Co", previewEdited: true, demoData: true, sections: ["Edited paid plan"], strengths: [], opportunities: [], action: {}, questions: [], assumptions: ["Superseded paid assumption"], unknowns: [], sources: [], walkthrough: { agenda: ["Confirm the goal — 10 minutes"] }, plan: [] };
   const text = docxChildren(clientPayload(payload)).map((item) => JSON.stringify(item)).join("\n");
   expect(text).toContain("Edited paid plan");
   expect(text).toContain("45-minute walkthrough agenda");
   expect(text).toContain("Confirm the goal — 10 minutes");
+  expect(text).toContain("Demo data disclosure");
+  expect(text).toContain("fictional demo records");
   expect(text).not.toContain("Superseded paid assumption");
+  const alreadyDisclosed = docxChildren(clientPayload({ ...payload, sections: ["Edited plan. All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred."] })).map((item) => JSON.stringify(item)).join("\n");
+  expect(alreadyDisclosed.match(/Demo data disclosure/g)).toBeNull();
 });

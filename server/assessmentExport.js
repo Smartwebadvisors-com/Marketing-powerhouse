@@ -14,8 +14,11 @@ function clean(value) {
   return String(value == null ? "" : value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
 }
 
+const DEMO_DISCLOSURE = "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.";
+
 function clientPayload(assessment) {
   const source = assessment && typeof assessment === "object" ? assessment : {};
+  const assumptions = Array.isArray(source.assumptions) ? source.assumptions : [];
   return {
     title: clean(source.title || "Smart Web Advisors Assessment"),
     type: source.type === "paid" ? "paid" : "complimentary",
@@ -28,7 +31,7 @@ function clientPayload(assessment) {
     action: source.action && typeof source.action === "object" ? source.action : {},
     questions: Array.isArray(source.questions) ? source.questions : [],
     hypotheses: Array.isArray(source.hypotheses) ? source.hypotheses : [],
-    assumptions: Array.isArray(source.assumptions) ? source.assumptions : [],
+    assumptions,
     unknowns: Array.isArray(source.unknowns) ? source.unknowns : [],
     sources: Array.isArray(source.sources) ? source.sources : [],
     funnel: source.funnel && typeof source.funnel === "object" ? source.funnel : null,
@@ -39,7 +42,12 @@ function clientPayload(assessment) {
     conflicts: Array.isArray(source.conflicts) ? source.conflicts : [],
     sections: Array.isArray(source.sections) ? source.sections.map(clean).filter(Boolean) : [],
     previewEdited: source.previewEdited === true,
+    demoData: source.demoData === true || assumptions.some((item) => /fictional demo records/i.test(String(item))),
   };
+}
+
+function needsDemoDisclosure(data) {
+  return data.demoData && !data.sections.some((section) => /fictional demo records/i.test(String(section)));
 }
 
 function heading(text) {
@@ -63,6 +71,10 @@ function docxChildren(data) {
   if (data.previewEdited) {
     children.push(heading("Edited client preview"));
     data.sections.forEach((section) => children.push(para(section)));
+    if (needsDemoDisclosure(data)) {
+      children.push(heading("Demo data disclosure"));
+      children.push(para(DEMO_DISCLOSURE));
+    }
     if (data.type === "paid" && data.walkthrough?.agenda) {
       children.push(heading("45-minute walkthrough agenda"));
       data.walkthrough.agenda.forEach((item) => children.push(bullet(item)));
@@ -188,6 +200,10 @@ function buildPdfBuffer(assessment) {
     if (data.previewEdited) {
       writeHeading("Edited client preview");
       data.sections.forEach((section) => pdfWriteText(doc, section));
+      if (needsDemoDisclosure(data)) {
+        writeHeading("Demo data disclosure");
+        pdfWriteText(doc, DEMO_DISCLOSURE);
+      }
       if (data.type === "paid" && data.walkthrough?.agenda) {
         writeHeading("45-minute walkthrough agenda");
         data.walkthrough.agenda.forEach(writeBullet);
