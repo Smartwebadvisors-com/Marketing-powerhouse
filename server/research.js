@@ -127,7 +127,8 @@ async function fetchLimited(url, options = {}) {
   const redirects = [];
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const addresses = await resolvePublicAddresses(current, lookup);
-    const dispatcher = options.fetchImpl ? null : pinnedDispatcher(current, addresses);
+    const dispatcherFactory = options.dispatcherFactory || pinnedDispatcher;
+    const dispatcher = dispatcherFactory(current, addresses);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs || TIMEOUT_MS);
     try {
@@ -163,6 +164,7 @@ async function fetchLimited(url, options = {}) {
       return { url: current.toString(), redirects, status: response.status, contentType: type, text: bytes.toString("utf8"), bytes: bytes.length, retrievedAt: new Date().toISOString() };
     } finally {
       clearTimeout(timer);
+      controller.abort();
       if (dispatcher) await closeDispatcher(dispatcher);
     }
   }
