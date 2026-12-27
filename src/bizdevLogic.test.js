@@ -180,3 +180,37 @@ test('newer explicit resume wins over an older paused copy', () => {
   expect(merged.paused).toBe(false);
   expect(merged.pausedAt).toBe(local.pausedAt);
 });
+
+test('inbound review request is intent only and setup assumptions stay unconfirmed', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'inboundreviewrequest');
+  const review = complimentaryReview(state, org);
+  expect(review.strengths).toHaveLength(0);
+  expect(review.opportunities).toHaveLength(0);
+  expect(review.action.title).toMatch(/confirm the decision/i);
+  expect(review.questions.join(' ')).toMatch(/what decision should this review help/i);
+  expect(review.sections.join('\n')).toMatch(/intent only/i);
+  expect(review.sections.join('\n')).not.toMatch(/what already works: the owner asked/i);
+  const score = scoreOrganization(state, org);
+  expect(score.components.find((c) => c.key === 'serviceFit').reason).toMatch(/demo or unconfirmed/i);
+  expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(0);
+});
+
+test('solid rock evidence separates explanation strength from buried estimate opportunity', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const review = complimentaryReview(state, org);
+  expect(review.strengths[0].text).toMatch(/clearly explains remodeling services/i);
+  expect(review.opportunities[0].observation).toMatch(/contact step is below several long sections/i);
+  expect(review.action.description).toMatch(/Request a Remodeling Estimate/i);
+  expect(review.action.description).toMatch(/near the top/i);
+  expect(review.action.measure).toMatch(/30 days/i);
+  expect(review.action.hypotheses.join(' ')).toMatch(/project type, location and timeline/i);
+  expect(review.action.hypotheses.join(' ')).toMatch(/inquiry → appointment → estimate → job won/i);
+  expect(review.questions.join(' ')).toMatch(/profitable/i);
+  expect(review.questions.join(' ')).toMatch(/spare capacity/i);
+  const score = scoreOrganization(state, org);
+  expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(30);
+  expect(score.evidenceSufficiency).toBe('supported-opportunity');
+  expect(findDuplicateGroups(state).some((group) => group.organizationIds.includes('solidrockcontracting-east'))).toBe(true);
+});
