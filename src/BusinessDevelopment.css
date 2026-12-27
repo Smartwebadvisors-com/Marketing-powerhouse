@@ -85,3 +85,4 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .bd-check input { width: 20px; height: 20px; accent-color: #00d4b0; flex: 0 0 auto; }
 .bd-honeypot { position: absolute !important; left: -10000px !important; width: 1px !important; height: 1px !important; opacity: 0 !important; }
 .bd-paid-form { border-color: #31527a; }
+.bd-card details textarea { box-sizing: border-box; width: 100%; border: 1px solid #1b2942; border-radius: 8px; padding: 10px 11px; background: #080e1a; color: #eef4ff; font: inherit; font-size: 16px; }

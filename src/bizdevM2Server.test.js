@@ -80,6 +80,10 @@ describe("milestone 2 server boundaries", () => {
   test("public inbound creates one review request without marketing enrollment and deduplicates", async () => {
     const port = await start();
     const body = { name: "Demo Owner", business: "Inbound Test Co", service: "Website review", website: "inboundtest.example", email: "Owner@InboundTest.example", mainChallenge: "Not sure which decision to make", marketingConsent: false, companyUrl: "" };
+    const page = await request(port, "GET", "/review-request");
+    expect(page.status).toBe(200);
+    expect(page.body.toString()).toMatch(/separate from the review request/i);
+    expect(page.body.toString()).toMatch(/does not create marketing consent/i);
     const first = await request(port, "POST", "/api/public/review-request", body);
     expect(first.status).toBe(200);
     expect(JSON.parse(first.body.toString()).marketingEnrolled).toBe(false);

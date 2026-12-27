@@ -636,6 +636,7 @@ export default function BusinessDevelopment() {
         const content = assessment.content || {};
         const sections = Array.isArray(content.sections) ? content.sections : [];
         const isNewest = selectedAssessmentId === assessment.id;
+        const handoff = org ? buildBgaHandoff(state, org, content) : null;
         return <article className={`bd-card ${isNewest ? "bd-selected" : ""}`} key={assessment.id}>
           <h3>{content.title || "Untitled assessment"}{isNewest ? " — newest" : ""}</h3>
           <p>Prepared for {org?.name || content.preparedFor || "Unknown business"} · branch {org?.branch || content.branch || "Main"} · prepared {content.preparedAt || assessment.createdAt ? new Date(content.preparedAt || assessment.createdAt).toLocaleString() : "date unavailable"} · status {content.status || assessment.status} · type {content.type || assessment.type || "complimentary"}</p>
@@ -658,6 +659,7 @@ export default function BusinessDevelopment() {
             <button type="button" onClick={() => downloadText(`${content.preparedFor || org?.name || "assessment"}-${content.type || "review"}-editable.txt`, `${content.title}\n\n${sections.join("\n\n")}`)}>Download editable text</button>
             {org ? <button type="button" className="secondary" onClick={() => downloadBgaPrompt(org, assessment)}>Download BGA manual handoff</button> : null}
           </div>
+          {handoff ? <details><summary>Copyable Business Growth Advisor manual prompt ({handoff.status})</summary><p className="bd-muted">Expected interface: {handoff.expectedInterface}. Validate before trusting any returned result.</p><textarea readOnly rows={9} value={handoff.prompt} onFocus={(e) => e.target.select()} /></details> : null}
           {org ? <Field label="Import validated manual BGA JSON result"><input type="file" accept=".json,application/json" onChange={(e) => importBgaResult(assessment, org, e.target.files[0])} /></Field> : null}
           {content.privateBriefing ? <details className="bd-private"><summary>Private advisor briefing — never exported or sent to the client</summary>
             {(content.privateBriefing.evidenceGaps || []).map((item) => <p key={`gap-${item}`}>Evidence gap: {item}</p>)}

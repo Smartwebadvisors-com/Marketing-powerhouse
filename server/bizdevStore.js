@@ -32,6 +32,16 @@ function emptyState() {
       excludedCompanies: "",
       connectionStatus: "Unconfigured",
     },
+    researchAutomation: {
+      enabled: false,
+      status: "disabled",
+      overlapProtection: true,
+      dailyCap: 10,
+      retryLimit: 1,
+      timeZone: "America/New_York",
+      lastRunAt: "",
+      runHistory: [],
+    },
     organizations: [],
     contacts: [],
     evidence: [],
@@ -80,6 +90,16 @@ function sanitizeState(input) {
       researchCap: Math.max(1, Math.min(10, Number(setup.researchCap) || 5)),
       excludedCompanies: str(setup.excludedCompanies),
       connectionStatus: ["Unconfigured", "Demo", "Manual", "Connected", "Needs attention"].includes(setup.connectionStatus) ? setup.connectionStatus : "Unconfigured",
+    },
+    researchAutomation: {
+      enabled: false,
+      status: "disabled",
+      overlapProtection: true,
+      dailyCap: Math.max(1, Math.min(25, Number(src.researchAutomation?.dailyCap) || 10)),
+      retryLimit: Math.max(0, Math.min(3, Number(src.researchAutomation?.retryLimit) || 1)),
+      timeZone: str(src.researchAutomation?.timeZone, "America/New_York"),
+      lastRunAt: str(src.researchAutomation?.lastRunAt),
+      runHistory: arr(src.researchAutomation?.runHistory).slice(0, 50),
     },
     organizations: arr(src.organizations),
     contacts: arr(src.contacts),
@@ -205,6 +225,7 @@ function mountBizdev(app) {
   });
 
   app.get("/api/bizdev/integrations", (req, res) => {
+    const workspace = readStore().workspaces.operator;
     res.json({
       marketingPowerhouse: {
         mode: "internal-instructions",
@@ -214,12 +235,10 @@ function mountBizdev(app) {
       },
       businessGrowthAdvisor: capabilities(),
       recurringResearch: {
+        ...(workspace.researchAutomation || {}),
         enabled: false,
         status: "disabled",
-        overlapProtection: "not active while disabled",
-        dailyCap: 10,
-        retryLimit: 0,
-        timeZone: "operator configured",
+        overlapProtection: "configured but not active while disabled",
       },
       retrieval: {
         mode: "operator-initiated public retrieval",
@@ -277,7 +296,7 @@ function mountBizdev(app) {
       res.status(404).json({ error: "Organization not found." });
       return;
     }
-    const quota = researchQuotaOk(workspace, 10);
+    const quota = researchQuotaOk(workspace, workspace.researchAutomation?.dailyCap || 10);
     if (!quota.ok) {
       res.status(429).json({ error: `Daily public retrieval cap reached (${quota.cap}).`, quota });
       return;
@@ -362,8 +381,81 @@ function mountBizdev(app) {
   });
 }
 
+function publicReviewRequestPage() {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Request a Smart Web Advisors review</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #08101f; color: #eef4ff; }
+    main { max-width: 680px; margin: 0 auto; padding: 36px 18px 56px; }
+    h1 { font-size: clamp(30px, 7vw, 46px); line-height: 1.05; margin: 0 0 12px; }
+    p { color: #b9c7de; line-height: 1.55; }
+    form { background: #0d1525; border: 1px solid #223854; border-radius: 16px; padding: 20px; margin-top: 22px; }
+    label { display: block; font-weight: 750; margin: 0 0 14px; }
+    label span { display: block; margin-bottom: 6px; color: #d5e1f4; }
+    input, textarea { box-sizing: border-box; width: 100%; min-height: 44px; border: 1px solid #31527a; border-radius: 9px; background: #08101f; color: #eef4ff; padding: 11px 12px; font: inherit; font-size: 16px; }
+    textarea { min-height: 130px; resize: vertical; }
+    input:focus, textarea:focus { outline: none; border-color: #00d4b0; box-shadow: 0 0 0 3px rgba(0,212,176,.22); }
+    .check { display: flex; gap: 10px; align-items: flex-start; font-weight: 500; color: #d5e1f4; }
+    .check input { width: 20px; min-height: 20px; height: 20px; accent-color: #00d4b0; flex: 0 0 auto; margin-top: 2px; }
+    button { width: 100%; min-height: 46px; border: 0; border-radius: 9px; background: #00d4b0; color: #04141a; font-weight: 850; font-size: 16px; cursor: pointer; }
+    .hp { position: absolute; left: -10000px; width: 1px; height: 1px; opacity: 0; }
+    .note { border: 1px solid #31527a; border-radius: 10px; padding: 12px; background: #101d32; }
+    #status { font-weight: 750; color: #8fe7d1; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Request a complimentary business review</h1>
+  <p>Smart Web Advisors will use these details only to prepare and manage the requested review. Submitting this form does not create marketing consent, enroll you in a sequence, or trigger a call.</p>
+  <form id="review-form" method="post" action="/api/public/review-request">
+    <label class="hp" aria-hidden="true">Company URL <input name="companyUrl" tabindex="-1" autocomplete="off"></label>
+    <label><span>Your name</span><input required name="name" autocomplete="name"></label>
+    <label><span>Business name</span><input required name="business" autocomplete="organization"></label>
+    <label><span>Service or decision you want reviewed</span><input required name="service"></label>
+    <label><span>Website</span><input name="website" inputmode="url" placeholder="business.example"></label>
+    <label><span>Email</span><input required type="email" name="email" autocomplete="email"></label>
+    <label><span>Main challenge or question</span><textarea required name="mainChallenge"></textarea></label>
+    <label class="check"><input type="checkbox" name="marketingConsent" value="true"> <span>Optional marketing consent: I agree to occasional Smart Web Advisors marketing messages. This is separate from the review request and is not required.</span></label>
+    <button type="submit">Request the review</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </form>
+  <p class="note"><strong>Privacy and staging boundary:</strong> this staging form stores the request for operator review. It does not send outreach, add the requester to marketing automation, or make a live production change.</p>
+</main>
+<script>
+document.getElementById('review-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form).entries());
+  data.marketingConsent = form.elements.marketingConsent.checked;
+  data.marketingConsentWording = 'Optional marketing consent: occasional Smart Web Advisors marketing messages; separate from the review request.';
+  const status = document.getElementById('status');
+  status.textContent = 'Submitting…';
+  try {
+    const response = await fetch('/api/public/review-request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'The request could not be saved.');
+    status.textContent = 'Request received. No marketing enrollment or outreach was triggered.';
+    form.reset();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
+</script>
+</body>
+</html>`;
+}
+
 function mountPublicBizdev(app) {
-  app.post("/api/public/review-request", express.json({ limit: "20kb" }), (req, res) => {
+  app.get("/review-request", (req, res) => {
+    res.status(200).type("html").send(publicReviewRequestPage());
+  });
+
+  app.post("/api/public/review-request", express.json({ limit: "20kb" }), express.urlencoded({ extended: false, limit: "20kb" }), (req, res) => {
     if (!inboundAllowed(req.ip)) {
       res.status(429).json({ error: "Too many review requests from this network. Please try later." });
       return;

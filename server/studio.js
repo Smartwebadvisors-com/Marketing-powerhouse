@@ -226,6 +226,7 @@ function mountStudio(app) {
     if (req.path === "/api/login" && req.method === "POST") return next();
     if (req.path === "/api/logout" && req.method === "POST") return next();
     if (req.path === "/api/public/review-request" && req.method === "POST") return next();
+    if (req.path === "/review-request" && ["GET", "HEAD"].includes(req.method)) return next();
     if (req.path.startsWith("/api/")) {
       if (!authed) {
         res.status(401).json({ error: "Sign in required." });
