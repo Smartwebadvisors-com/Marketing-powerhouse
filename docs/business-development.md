@@ -125,7 +125,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2 current: 12 passed, 12 total; 98 passed, 98 total
+# Milestone 2 current: 12 passed, 12 total; 101 passed, 101 total
 
 npm run build
 # Compiled successfully
