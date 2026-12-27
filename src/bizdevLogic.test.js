@@ -175,6 +175,19 @@ test('newer cleared territory carries incomplete setup state through sync', () =
   expect(merged.mode).toBe('demo');
 });
 
+test('conflict merge keeps newest assessments first and newer local content', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  server.assessments = [{ id: 'older', organizationId: 'solidrockcontracting', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', content: { sections: ['server older'] } }];
+  local.assessments = [
+    { id: 'newer', organizationId: 'solidrockcontracting', createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z', content: { sections: ['local newer edit'] } },
+    ...server.assessments,
+  ];
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.assessments[0].id).toBe('newer');
+  expect(merged.assessments[0].content.sections[0]).toBe('local newer edit');
+});
+
 test('newer explicit resume wins over an older paused copy', () => {
   const server = seedDemoState();
   server.paused = true;

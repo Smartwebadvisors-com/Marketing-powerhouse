@@ -176,7 +176,8 @@ export default function BusinessDevelopment() {
         const data = await res.json().catch(() => ({}));
         if (data.workspace && Array.isArray(data.workspace.organizations)) {
           serverRevisionRef.current = Math.max(1, Number(data.workspace.revision) || 1);
-          const merged = mergeWorkspaceStates(data.workspace, snapshot);
+          const latestLocal = stateRef.current && Array.isArray(stateRef.current.organizations) ? stateRef.current : snapshot;
+          const merged = mergeWorkspaceStates(data.workspace, latestLocal);
           merged.revision = serverRevisionRef.current;
           setState(merged);
           setServerStatus("Connected");
@@ -431,7 +432,7 @@ export default function BusinessDevelopment() {
   };
 
   const viewLatestAssessment = (org) => {
-    const latest = state.assessments.find((item) => item.organizationId === org.id);
+    const latest = latestAssessmentFor(org);
     if (!latest) {
       setNotice("No assessment exists for this business yet.");
       return;
@@ -572,10 +573,14 @@ export default function BusinessDevelopment() {
 
   const exportAll = () => downloadText("business-development-export.csv", exportCsv(state), "text/csv;charset=utf-8");
 
+  const latestAssessmentFor = (org) => state.assessments
+    .filter((item) => item.organizationId === org.id)
+    .sort((a, b) => Date.parse(b.updatedAt || b.createdAt || b.content?.preparedAt || 0) - Date.parse(a.updatedAt || a.createdAt || a.content?.preparedAt || 0))[0];
+
   const renderCard = ({ org, score, next }) => {
     const contact = state.contacts.find((c) => c.organizationId === org.id) || {};
     const ev = state.evidence.filter((e) => e.organizationId === org.id);
-    const latestAssessment = state.assessments.find((item) => item.organizationId === org.id);
+    const latestAssessment = latestAssessmentFor(org);
     const shared = duplicates.filter((d) => d.organizationIds.includes(org.id));
     return <article className="bd-card" key={org.id}>
       <div className="bd-card-head">

@@ -207,6 +207,7 @@ export function mergeWorkspaceStates(serverState, localState) {
   MERGE_COLLECTIONS.forEach((key) => {
     merged[key] = mergeRecordLists(key, server[key], local[key]);
   });
+  merged.assessments = [...(merged.assessments || [])].sort((a, b) => recordTime(b) - recordTime(a));
   merged.updatedAt = new Date(Math.max(serverTime, localTime, Date.now())).toISOString();
   return merged;
 }
