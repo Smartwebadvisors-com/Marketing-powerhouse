@@ -51,12 +51,15 @@ test('setup wizard keeps live discovery off until territory approval is entered'
 
 test('rejecting and simulating interest mutate the visible prospect state', async () => {
   render(<BusinessDevelopment />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Prospects' }));
   expect(await screen.findByText('Harbor Law Firm')).toBeInTheDocument();
   const harborHeading = screen.getByText('Harbor Law Firm');
   const harborCard = harborHeading.closest('article');
   fireEvent.click(Array.from(harborCard.querySelectorAll('button')).find((button) => button.textContent === 'Skip'));
   expect(await screen.findByText('Harbor Law Firm rejected.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Today' }));
   await waitFor(() => expect(screen.queryByText('Harbor Law Firm')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Prospects' }));
 
   const blueHeading = screen.getByText('Blue Lantern Cafe');
   const blueCard = blueHeading.closest('article');
@@ -114,4 +117,44 @@ test('reconnecting merges offline prospects into the server queue before clearin
   const put = global.fetch.mock.calls.find(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT');
   expect(put[1].body).toContain('offline-only');
   await waitFor(() => expect(localStorage.getItem('mp.bizdev.demo')).toBeNull());
+});
+
+test('generating a review opens an editable client-safe assessment with exports and private briefing separation', async () => {
+  render(<BusinessDevelopment />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Prospects' }));
+  const solidHeading = (await screen.findAllByText('Solid Rock Contracting'))[0];
+  const card = solidHeading.closest('article');
+  fireEvent.click(Array.from(card.querySelectorAll('button')).find((button) => button.textContent === 'Generate review'));
+  expect(await screen.findByRole('heading', { name: /Business Growth Opportunity Review — Solid Rock Contracting/i })).toBeInTheDocument();
+  expect(screen.getByText(/branch Main/i)).toBeInTheDocument();
+  expect(screen.getByText(/status draft/i)).toBeInTheDocument();
+  expect(screen.getByText(/type complimentary/i)).toBeInTheDocument();
+  expect(screen.getByText(/Editable client preview/i)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /download branded word/i })).toHaveAttribute('href', expect.stringContaining('/export.docx'));
+  expect(screen.getByRole('link', { name: /download branded pdf/i })).toHaveAttribute('href', expect.stringContaining('/export.pdf'));
+  expect(screen.getByText(/Private advisor briefing — never exported or sent to the client/i)).toBeInTheDocument();
+  const editor = screen.getAllByLabelText(/Client section 1/i)[0];
+  fireEvent.change(editor, { target: { value: 'Larry edited this client-safe section.' } });
+  expect(editor.value).toBe('Larry edited this client-safe section.');
+});
+
+test('paid assessment stays blocked until scope and engagement are both confirmed', async () => {
+  render(<BusinessDevelopment />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Assessments' }));
+  expect(await screen.findByText(/Blocked until Larry confirms scope and engagement/i)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/^Business$/), { target: { value: 'solidrockcontracting' } });
+  fireEvent.click(screen.getByRole('button', { name: /prepare paid assessment/i }));
+  expect(await screen.findByText(/Paid assessment correctly blocked/i)).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: /Business Growth Assessment — Solid Rock Contracting/i })).toBeInTheDocument();
+  expect(screen.getByText(/status blocked/i)).toBeInTheDocument();
+});
+
+test('staging inbound form separates review consent from marketing consent and labels manual evidence', async () => {
+  render(<BusinessDevelopment />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Inbound' }));
+  expect(await screen.findByText(/does not send marketing, enroll the requester, or contact anyone/i)).toBeInTheDocument();
+  expect(screen.getByText(/Optional: I consent to occasional Smart Web Advisors marketing messages/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+  expect(await screen.findByText(/Use screenshots, copied page text or owner reports/i)).toBeInTheDocument();
+  expect(screen.getByLabelText(/Evidence type/i)).toBeInTheDocument();
 });

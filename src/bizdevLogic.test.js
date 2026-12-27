@@ -299,3 +299,36 @@ test('unseen industry does not pad unsupported opportunities and evidence change
   expect(after.action.description).not.toBe(before.action.description);
   expect(after.action.description).toMatch(/near the top/i);
 });
+
+test('unavailable evidence is explicit and cannot become a client finding', () => {
+  const state = seedDemoState();
+  const org = { ...state.organizations[0], id: 'unavailable-source', name: 'Unavailable Source Co' };
+  state.organizations.push(org);
+  state.evidence.push({ id: 'ev_unavailable', organizationId: org.id, sourceUrl: 'https://blocked.example', retrievedAt: new Date().toISOString(), observedAt: new Date().toISOString(), fact: 'Public retrieval unavailable.', implication: 'Use manual evidence before drawing conclusions.', ownerQuestion: 'Can you provide the page text?', extractionStatus: 'unavailable', confidence: 'low', gaps: 'DNS resolution failed' });
+  const review = complimentaryReview(state, org);
+  expect(review.strengths).toHaveLength(0);
+  expect(review.opportunities).toHaveLength(0);
+  expect(review.sources[0].status).toBe('unavailable');
+  expect(review.sections.join('\n')).toMatch(/unavailable until supported evidence/i);
+});
+
+test('evidence conflicts are surfaced without deciding which side is true', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  state.evidence.push({ id: 'ev_conflict', organizationId: org.id, fact: 'The contact button is not visible on the copied mobile page.', implication: 'This may contradict desktop evidence.', extractionStatus: 'observed', confidence: 'medium', sourceUrl: 'https://solidrock.example/mobile', observedAt: new Date().toISOString(), retrievedAt: new Date().toISOString() });
+  const assessment = comprehensiveAssessment(state, org, { scopeConfirmed: true, engagementConfirmed: true, inquiries: [], jobs: [] });
+  expect(assessment.conflicts.length).toBeGreaterThan(0);
+  expect(assessment.sections.join(' ')).toMatch(/operator review required/i);
+});
+
+test('BGA handoff isolates evidence and client identifiers across organizations', () => {
+  const state = seedDemoState();
+  const solid = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const inbound = state.organizations.find((item) => item.id === 'inboundreviewrequest');
+  const solidRecord = buildBgaClientRecord(state, solid);
+  const inboundRecord = buildBgaClientRecord(state, inbound);
+  expect(solidRecord.client_id).not.toBe(inboundRecord.client_id);
+  expect(solidRecord.evidence.every((item) => item.id && item.source)).toBe(true);
+  expect(JSON.stringify(solidRecord)).not.toContain(inbound.id);
+  expect(JSON.stringify(inboundRecord)).not.toContain(solid.id);
+});

@@ -245,7 +245,7 @@ export function emptyBizdevState() {
   };
 }
 
-function demoEvidence(id, organizationId, fact, implication, question, daysAgo, confidence = "high", sourceUrl = "") {
+function demoEvidence(id, organizationId, fact, implication, question, daysAgo, confidence = "high", sourceUrl = "", extractionStatus = "observed") {
   const at = new Date(Date.now() - daysAgo * 86400000).toISOString();
   return {
     id,
@@ -256,7 +256,7 @@ function demoEvidence(id, organizationId, fact, implication, question, daysAgo, 
     fact,
     implication,
     ownerQuestion: question,
-    extractionStatus: "observed",
+    extractionStatus,
     confidence,
     gaps: confidence === "high" ? "" : "Owner confirmation needed",
   };
@@ -313,8 +313,8 @@ export function seedDemoState() {
   state.evidence = [
     demoEvidence("ev_solid", "solidrockcontracting", "The estimate page explains remodeling services but the contact step is below several long sections.", "A ready customer may not notice the estimate action quickly.", "Which jobs would you like more of this season?", 4),
     demoEvidence("ev_cafe", "bluelanterncafe", "The cafe publishes weekly specials and a visible phone number.", "A clear existing strength is fresh, specific information.", "Which nights need more bookings?", 6),
-    demoEvidence("ev_cedar", "cedarhilladvisors", "The referral partner says the firm wants more retirement-planning inquiries.", "Owner-reported interest makes this a referral candidate, not a cold prospect.", "Would an introduction be useful this week?", 2, "medium"),
-    demoEvidence("ev_inbound", "inboundreviewrequest", "The owner asked for a complimentary review through the demo inbound form.", "A requested review should be prepared before any outreach sequence.", "What decision should the review help you make?", 0),
+    demoEvidence("ev_cedar", "cedarhilladvisors", "The referral partner says the firm wants more retirement-planning inquiries.", "Owner-reported interest makes this a referral candidate, not a cold prospect.", "Would an introduction be useful this week?", 2, "medium", "", "owner-reported"),
+    demoEvidence("ev_inbound", "inboundreviewrequest", "The owner asked for a complimentary review through the demo inbound form.", "A requested review should be prepared before any outreach sequence.", "What decision should the review help you make?", 0, "medium", "", "owner-reported"),
   ];
   state.suppressions = [{ id: "sup_maple", email: "owner@mapleoptout.example", domain: "mapleoptout.example", reason: "opt-out", createdAt: isoNow(), source: "demo seed" }];
   state.drafts = [
@@ -415,7 +415,7 @@ function evidenceInsights(evidence) {
   } else if (analysis.aspects.includes("opportunity") && isContactPath) {
     action = {
       title: "Make the customer next step easier to find",
-      description: "Move the clearest contact or request action closer to the first screen and label it in the customer’s words.",
+      description: "Move the clearest contact or request action near the top of the first screen and label it in the customer’s words.",
       measure: "For 30 days, compare qualified inquiries with the prior baseline before treating the change as successful.",
       hypotheses: ["Reducing unnecessary form inputs may improve completion; verify with actual inquiries."],
     };
@@ -793,7 +793,7 @@ export function contributionSummary(jobs = []) {
 
 function evidenceConflicts(ev) {
   const conflicts = [];
-  const positive = ev.filter((item) => /works|clear|visible|strong|publishes/i.test(item.fact || ""));
+  const positive = ev.filter((item) => /works|clear|visible|strong|publishes|explains/i.test(item.fact || ""));
   const negative = ev.filter((item) => /missing|broken|not visible|unclear|no longer|contradicts/i.test(item.fact || ""));
   positive.forEach((a) => negative.forEach((b) => {
     if (a.id !== b.id) conflicts.push({ type: "possible-contradiction", evidenceIds: [a.id, b.id], note: "Positive and negative observations may conflict; operator review required." });
