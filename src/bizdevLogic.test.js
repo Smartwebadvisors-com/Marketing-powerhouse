@@ -1,5 +1,11 @@
 import {
   complimentaryReview,
+  validateBgaClientRecord,
+  estimateFunnelMetrics,
+  contributionSummary,
+  comprehensiveAssessment,
+  buildBgaHandoff,
+  buildBgaClientRecord,
   exportCsv,
   findDuplicateGroups,
   isSuppressed,
@@ -213,4 +219,83 @@ test('solid rock evidence separates explanation strength from buried estimate op
   expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(30);
   expect(score.evidenceSufficiency).toBe('supported-opportunity');
   expect(findDuplicateGroups(state).some((group) => group.organizationIds.includes('solidrockcontracting-east'))).toBe(true);
+});
+
+test('paid funnel separates open estimates from decisions and zero denominators are unavailable', () => {
+  const rows = [
+    ...Array.from({ length: 3 }, (_, i) => ({ id: `w${i}`, qualified: true, estimateIssued: true, outcome: 'won' })),
+    ...Array.from({ length: 2 }, (_, i) => ({ id: `l${i}`, qualified: true, estimateIssued: true, outcome: 'lost' })),
+    ...Array.from({ length: 5 }, (_, i) => ({ id: `o${i}`, qualified: true, estimateIssued: true, outcome: 'open' })),
+  ];
+  const metrics = estimateFunnelMetrics(rows);
+  expect(metrics.winRate).toBe(0.6);
+  expect(metrics.open).toBe(5);
+  expect(estimateFunnelMetrics([{ outcome: 'open', estimateIssued: true }]).winRate).toBeNull();
+  expect(estimateFunnelMetrics([{ outcome: 'open', estimateIssued: true }]).winRateLabel).toMatch(/unavailable/);
+});
+
+test('missing costs prevent profit claims and confirmed paid scope produces a 30/60/90 plan', () => {
+  expect(contributionSummary([{ revenue: 1000 }, { revenue: 900, variableCost: 500 }]).status).toBe('unavailable');
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const assessment = comprehensiveAssessment(state, org, {
+    scopeConfirmed: true,
+    engagementConfirmed: true,
+    goal: 'Decide whether to invest in more remodeling leads in the next 90 days',
+    currency: 'USD',
+    period: 'demo period',
+    owner: 'Owner',
+    inquiries: [
+      { qualified: true, estimateIssued: true, outcome: 'won' },
+      { qualified: true, estimateIssued: true, outcome: 'lost' },
+      { qualified: true, estimateIssued: true, outcome: 'open' },
+    ],
+    jobs: [{ revenue: 1000, variableCost: 500 }],
+  });
+  expect(assessment.status).toBe('draft');
+  expect(assessment.plan).toHaveLength(3);
+  expect(assessment.funnel.winRate).toBe(0.5);
+  expect(assessment.contribution.contributionPerJob).toBe(500);
+  expect(assessment.sections.join(' ')).toMatch(/Days 1–30/);
+  expect(assessment.sections.join(' ')).not.toMatch(/net profit/i);
+  expect(assessment.privateBriefing.engagementRecommendation).toBeTruthy();
+  expect(assessment.sections.join(' ')).not.toContain(assessment.privateBriefing.engagementRecommendation);
+});
+
+test('paid assessment blocks before scope and engagement confirmation', () => {
+  const state = seedDemoState();
+  const org = state.organizations[0];
+  const assessment = comprehensiveAssessment(state, org, { inquiries: [] });
+  expect(assessment.status).toBe('blocked');
+  expect(assessment.sections.join(' ')).toMatch(/must confirm scope and engagement/i);
+});
+
+test('schema-v2 handoff preserves nulls, source references and explicit manual status', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const handoff = buildBgaHandoff(state, org, complimentaryReview(state, org));
+  expect(handoff.mode).toBe('manual');
+  expect(handoff.validation.valid).toBe(true);
+  expect(validateBgaClientRecord(handoff.record).valid).toBe(true);
+  expect(handoff.record.schema_version).toBe(2);
+  expect(handoff.record.profile.goal).toBeNull();
+  expect(handoff.record.evidence[0].source).toBe(handoff.record.evidence[0].id);
+  expect(handoff.prompt).toMatch(/do not send anything/i);
+  expect(buildBgaClientRecord(state, org).extensions.prospect_organization_id).toBe(org.id);
+});
+
+test('unseen industry does not pad unsupported opportunities and evidence changes recommendations', () => {
+  const state = seedDemoState();
+  const org = { ...state.organizations[0], id: 'unseenindustry', name: 'Unseen Industry Co', industry: 'Education', evidence: [] };
+  state.organizations.push(org);
+  state.evidence.push({ id: 'ev_unseen', organizationId: org.id, sourceUrl: 'https://unseen.example', retrievedAt: new Date().toISOString(), observedAt: new Date().toISOString(), fact: 'The education page lists a visible phone number.', implication: 'A clear contact route is present.', ownerQuestion: 'Which programs need more inquiries?', extractionStatus: 'observed', confidence: 'high', gaps: '' });
+  const before = complimentaryReview(state, org);
+  expect(before.opportunities).toHaveLength(0);
+  expect(before.sections.join('\n')).toMatch(/Opportunities: unavailable/);
+  const unseenIndex = state.evidence.findIndex((item) => item.id === 'ev_unseen');
+  state.evidence[unseenIndex] = { ...state.evidence[unseenIndex], fact: 'The education page explains programs but the contact step is below several long sections.' };
+  const after = complimentaryReview(state, org);
+  expect(after.opportunities).toHaveLength(1);
+  expect(after.action.description).not.toBe(before.action.description);
+  expect(after.action.description).toMatch(/near the top/i);
 });

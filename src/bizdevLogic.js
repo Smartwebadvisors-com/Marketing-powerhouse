@@ -633,6 +633,252 @@ export function complimentaryReview(state, org) {
   };
 }
 
+export function buildBgaClientRecord(state, org, assessment = null) {
+  const clientId = `swa-${String(org.id || normalizeName(org.name)).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48)}`;
+  const evidence = evidenceFor(state, org.id).map((item) => ({
+    id: item.id,
+    finding: item.fact || null,
+    implication: item.implication || null,
+    status: item.extractionStatus || "unavailable",
+    confidence: item.confidence || "low",
+    source: item.id,
+    url: item.sourceUrl || null,
+    period: item.observedAt || item.retrievedAt || null,
+    limitations: item.gaps || null,
+  }));
+  return {
+    schema_version: 2,
+    client_id: clientId,
+    profile: {
+      business_name: org.name,
+      industry: org.industry || null,
+      territory: org.serviceArea || state.setup.territory || null,
+      goal: null,
+      timeframe: "90 days",
+      challenge: null,
+      constraints: null,
+      capacity: null,
+      period: null,
+      currency: null,
+      mode: "consultant",
+    },
+    intake: {
+      status: "qualified-assessment-handoff",
+      answer_source: "operator workspace; owner answers not yet verified",
+    },
+    evidence,
+    sources: evidence.map((item) => ({
+      id: item.id,
+      type: item.status,
+      url: item.url,
+      date: item.period,
+      review_status: item.status === "observed" ? "reviewed" : item.status,
+      limitations: item.limitations,
+    })),
+    assumptions: (assessment?.assumptions || []).map((assumption) => ({ assumption })),
+    diagnosis: [],
+    recommendations: (assessment?.opportunities || []).map((item, index) => ({
+      id: `rec_${index + 1}`,
+      recommendation: item.tryOrConfirm,
+      evidence_level: item.status,
+      evidence_refs: [item.evidenceId],
+      rationale: item.observation,
+      owner: "owner to confirm",
+      timing: "30 days",
+      cost: null,
+      measure: assessment?.action?.measure || null,
+      stop_condition: "Stop if the measure worsens or evidence contradicts the observation.",
+    })),
+    actions: assessment?.action ? [{
+      action: assessment.action.description,
+      owner: "owner to confirm",
+      phase: "days 1-30",
+      status: "proposed",
+      budget: null,
+      cost: null,
+      hours: null,
+      measure: assessment.action.measure,
+      review: "30 days",
+      stop_condition: "Stop if qualified inquiries fall or quality is harmed.",
+    }] : [],
+    metrics: [],
+    calculations: [],
+    market_research: [],
+    experiments: [],
+    decisions: [],
+    report_sections: [],
+    meeting: {
+      objective: assessment?.type === "paid" ? "45-minute assessment walkthrough" : "15-minute complimentary review conversation",
+      agenda: assessment?.type === "paid" ? ["Confirm goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"] : ["Confirm decision", "Review evidence gaps", "Agree next evidence step"],
+      questions: assessment?.questions || [],
+    },
+    plan: { horizon_days: 90, phases: [] },
+    extensions: {
+      source_system: "Smart Web Advisors Business Development",
+      prospect_organization_id: org.id,
+      integration_boundary: "separate client record handoff; not a hosted API write",
+    },
+    next_review: null,
+  };
+}
+
+export function validateBgaClientRecord(record) {
+  const errors = [];
+  if (!record || typeof record !== "object") errors.push("record must be an object");
+  if (record?.schema_version !== 2) errors.push("schema_version must be 2");
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(record?.client_id || "")) errors.push("client_id must be schema-v2 slug format");
+  if (!record?.profile?.business_name) errors.push("profile.business_name is required");
+  if (!Array.isArray(record?.evidence)) errors.push("evidence must be an array");
+  if (!Array.isArray(record?.sources)) errors.push("sources must be an array");
+  return { valid: errors.length === 0, errors };
+}
+
+export function buildBgaHandoff(state, org, assessment = null) {
+  const record = buildBgaClientRecord(state, org, assessment);
+  const validation = validateBgaClientRecord(record);
+  return {
+    mode: "manual",
+    status: validation.valid ? "ready-for-local-runtime" : "invalid",
+    validation,
+    expectedInterface: "schema-v2 client record through skills/client-workspace/scripts/bga_runtime/workflow.py operations capabilities/validate/report",
+    prompt: `Use Business Growth Advisor locally. First run capabilities, then validate this schema-v2 client record. Preserve nulls, evidence IDs, assumptions and source references. Return structured JSON only; do not send anything or claim hosted API access.\n\n${JSON.stringify(record, null, 2)}`,
+    record,
+  };
+}
+
+export function estimateFunnelMetrics(inquiries = []) {
+  const rows = Array.isArray(inquiries) ? inquiries : [];
+  const total = rows.length;
+  const qualified = rows.filter((row) => row.qualified === true).length;
+  const estimates = rows.filter((row) => row.estimateIssued === true).length;
+  const open = rows.filter((row) => row.estimateIssued === true && row.outcome === "open").length;
+  const won = rows.filter((row) => row.outcome === "won").length;
+  const lost = rows.filter((row) => row.outcome === "lost").length;
+  const decided = won + lost;
+  return {
+    total,
+    qualified,
+    estimates,
+    open,
+    won,
+    lost,
+    decided,
+    winRate: decided ? won / decided : null,
+    winRateLabel: decided ? `${Math.round((won / decided) * 100)}% of decided estimates won` : "unavailable — no decided estimates",
+  };
+}
+
+export function contributionSummary(jobs = []) {
+  const rows = Array.isArray(jobs) ? jobs : [];
+  const complete = rows.filter((job) => Number.isFinite(Number(job.revenue)) && Number.isFinite(Number(job.variableCost)));
+  if (!rows.length || complete.length !== rows.length) {
+    return {
+      status: "unavailable",
+      reason: "Revenue and variable cost are required for every completed job before a contribution claim can be made.",
+      revenuePerJob: null,
+      variableCostPerJob: null,
+      contributionPerJob: null,
+    };
+  }
+  const revenue = rows.reduce((sum, job) => sum + Number(job.revenue), 0);
+  const variable = rows.reduce((sum, job) => sum + Number(job.variableCost), 0);
+  return {
+    status: "calculated",
+    reason: "Calculated from supplied completed-job records; this is contribution, not net profit or cash on hand.",
+    revenuePerJob: revenue / rows.length,
+    variableCostPerJob: variable / rows.length,
+    contributionPerJob: (revenue - variable) / rows.length,
+  };
+}
+
+function evidenceConflicts(ev) {
+  const conflicts = [];
+  const positive = ev.filter((item) => /works|clear|visible|strong|publishes/i.test(item.fact || ""));
+  const negative = ev.filter((item) => /missing|broken|not visible|unclear|no longer|contradicts/i.test(item.fact || ""));
+  positive.forEach((a) => negative.forEach((b) => {
+    if (a.id !== b.id) conflicts.push({ type: "possible-contradiction", evidenceIds: [a.id, b.id], note: "Positive and negative observations may conflict; operator review required." });
+  }));
+  return conflicts;
+}
+
+export function comprehensiveAssessment(state, org, intake = {}) {
+  if (!intake.scopeConfirmed || !intake.engagementConfirmed) {
+    return {
+      title: `Business Growth Assessment — ${org.name}`,
+      type: "paid",
+      status: "blocked",
+      preparedFor: org.name,
+      branch: org.branch || "Main",
+      preparedAt: isoNow(),
+      sections: ["Paid assessment blocked: Larry must confirm scope and engagement before private inputs are processed."],
+      privateBriefing: { evidenceGaps: ["Scope and engagement confirmation missing"], objections: [], followUp: "Confirm scope, records, timing, fee and implementation responsibility before processing.", engagementRecommendation: "No sale or processing until scope is confirmed." },
+    };
+  }
+  const complimentary = complimentaryReview(state, org);
+  const funnel = estimateFunnelMetrics(intake.inquiries);
+  const contribution = contributionSummary(intake.jobs);
+  const conflicts = evidenceConflicts(state.evidence.filter((item) => item.organizationId === org.id));
+  const unknowns = uniqueStrings([
+    intake.goal ? "" : "Owner decision/goal unknown",
+    intake.currency ? "" : "Currency unknown",
+    intake.period ? "" : "Source period unknown",
+    contribution.status === "unavailable" ? contribution.reason : "",
+    intake.capacity ? "" : "Available capacity unknown",
+    intake.cashTiming ? "" : "Cash timing unknown",
+  ]);
+  const firstPriority = complimentary.action?.description || "Collect the missing decision and evidence before operational changes.";
+  const priorities = uniqueStrings([
+    firstPriority,
+    funnel.decided || funnel.open ? "Separate open estimates from decided outcomes and review follow-up on stalled quotes." : "",
+    contribution.status === "calculated" ? "Use contribution and available capacity to decide whether more lead generation is worthwhile." : "Complete missing job-cost records before making a profitability or lead-investment claim.",
+  ]).slice(0, 3);
+  const plan = [
+    { when: "Days 1–30", action: firstPriority, owner: intake.owner || "Owner to confirm", resources: "Hours/cost unknown until scoped", measure: complimentary.action?.measure || "Baseline unavailable", stopRule: "Pause if quality, margin or capacity worsens; extend if too few cases exist." },
+    { when: "Days 31–60", action: priorities[1] || "Review evidence before adding a second priority.", owner: intake.owner || "Owner to confirm", resources: "Spending limit unknown", measure: funnel.winRateLabel, stopRule: "Revise if the leading explanation is contradicted." },
+    { when: "Days 61–90", action: priorities[2] || "Document, expand or stop based on evidence.", owner: intake.owner || "Owner to confirm", resources: "Ongoing hours unknown", measure: "Compare with baseline; no target invented.", stopRule: "Stop if contribution, quality or cash timing cannot support expansion." },
+  ];
+  const sections = [
+    `The decision facing the owner: ${intake.goal || "Unavailable — the owner has not confirmed the decision."}`,
+    `Our recommendation: ${priorities[0]} Main uncertainty: ${unknowns[0] || "owner confirmation and baseline quality"}.`,
+    `Three priorities for the next 90 days: ${priorities.map((item, index) => `${index + 1}. ${item}`).join(" ") || "Unavailable — no supported priorities."}`,
+    `Inquiry funnel: ${funnel.total} total; ${funnel.qualified} qualified; ${funnel.estimates} estimates; ${funnel.open} open; ${funnel.winRateLabel}.`,
+    `Profitability and delivery: ${contribution.status === "calculated" ? `Revenue per job ${contribution.revenuePerJob}, variable cost ${contribution.variableCostPerJob}, contribution ${contribution.contributionPerJob}.` : contribution.reason}`,
+    `30/60/90-day plan: ${plan.map((item) => `${item.when}: ${item.action} Owner: ${item.owner}. Resources: ${item.resources}. Measure: ${item.measure}. Stop: ${item.stopRule}`).join(" ")}`,
+    `Evidence and limits: ${complimentary.sections[complimentary.sections.length - 1]} Conflicts: ${conflicts.length ? conflicts.map((item) => item.note).join(" ") : "none detected"}. Unknowns: ${unknowns.join(" ") || "none recorded"}.`,
+  ];
+  return {
+    ...complimentary,
+    title: `Business Growth Assessment — ${org.name}`,
+    type: "paid",
+    status: "draft",
+    preparedAt: isoNow(),
+    intake: {
+      goal: intake.goal || null,
+      period: intake.period || null,
+      currency: intake.currency || null,
+      scopeConfirmed: true,
+      engagementConfirmed: true,
+    },
+    funnel,
+    contribution,
+    conflicts,
+    priorities,
+    plan,
+    walkthrough: {
+      durationMinutes: 45,
+      agenda: ["Confirm the goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"],
+    },
+    unknowns,
+    privateBriefing: {
+      evidenceGaps: unknowns,
+      objections: ["Small samples can suggest a test but cannot establish a recurring pattern.", "Contribution does not establish net profit or cash on hand."],
+      followUp: "Use the 45-minute walkthrough to confirm the decision, choose one test and assign owner/resources before recommending consulting.",
+      engagementRecommendation: unknowns.length ? "No sale recommended until missing records are supplied or the scope is narrowed." : "A narrowly scoped implementation review may be appropriate if the owner confirms capacity and budget.",
+    },
+    sections,
+  };
+}
+
 export function exportCsv(state) {
   const headers = ["organization", "domain", "email", "status", "score", "first_source", "referral_partner"];
   const rows = state.organizations.map((org) => {
