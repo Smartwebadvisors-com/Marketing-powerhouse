@@ -22,6 +22,8 @@ test('shows the fictional demo queue with requested reviews first and pause cont
   expect(screen.getByText(/Demo mode: every business uses fictional/i)).toBeInTheDocument();
   expect(screen.getAllByText(/\.example/).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/Requested review \/ interested reply/i).length).toBeGreaterThan(0);
+  expect(screen.getByText('Requested service')).toBeInTheDocument();
+  expect(screen.getByText('Complimentary website review')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /pause all/i })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /pause all/i }));
   expect(await screen.findByText(/Paused: draft and research actions are disabled/i)).toBeInTheDocument();

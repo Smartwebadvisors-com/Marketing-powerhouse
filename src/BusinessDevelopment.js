@@ -590,6 +590,7 @@ export default function BusinessDevelopment() {
       {org.reviewRequested ? <div className="bd-priority">Requested review / interested reply</div> : null}
       {shared.map((d) => <div className="bd-warning" key={d.type + d.key}>{d.note}</div>)}
       <dl className="bd-facts">
+        {org.requestedService ? <><dt>Requested service</dt><dd>{org.requestedService}</dd></> : null}
         <dt>Website</dt><dd>{org.website ? <a href={org.website} target="_blank" rel="noreferrer">{org.website}</a> : "Unavailable"}</dd>
         <dt>Evidence source</dt><dd>{ev[0]?.sourceUrl ? <a href={ev[0].sourceUrl} target="_blank" rel="noreferrer">{ev[0].sourceUrl}</a> : "Missing evidence source"}</dd>
         <dt>Observed fact</dt><dd>{ev[0]?.fact || "Missing evidence"}</dd>

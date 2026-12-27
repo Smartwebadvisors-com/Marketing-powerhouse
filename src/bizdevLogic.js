@@ -315,7 +315,7 @@ export function seedDemoState() {
     { ...demoOrganization("solidrockcontracting-east", "Solid Rock Contracting", "Home Services", "East Branch", { source: "csv-import" }), domain: "solidrockcontracting.example", website: "https://solidrockcontracting.example/east" },
     demoOrganization("mapleoptout", "Maple Opt-Out Shop", "Retail", "Main", { source: "csv-import", status: "suppressed" }),
     demoOrganization("quietmissingevidence", "Quiet Missing Evidence LLC", "Professional Services", "Main", { source: "manual-url" }),
-    demoOrganization("inboundreviewrequest", "Inbound Review Request Co", "Home Services", "Main", { source: "inbound", inbound: true, interested: true, reviewRequested: true }),
+    { ...demoOrganization("inboundreviewrequest", "Inbound Review Request Co", "Home Services", "Main", { source: "inbound", inbound: true, interested: true, reviewRequested: true }), requestedService: "Complimentary website review" },
   ];
   state.contacts = [
     { id: "ct_solid", organizationId: "solidrockcontracting", name: "Demo Owner", email: "owner@solidrockcontracting.example", phone: "5550101", role: "owner", createdAt: isoNow() },
