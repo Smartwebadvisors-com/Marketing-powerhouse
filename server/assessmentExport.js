@@ -50,6 +50,54 @@ function needsDemoDisclosure(data) {
   return data.demoData && !data.sections.some((section) => /fictional demo records/i.test(String(section)));
 }
 
+function normalizedRecommendation(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function sameRecommendation(a, b) {
+  const left = normalizedRecommendation(a);
+  const right = normalizedRecommendation(b);
+  return Boolean(left && right && (left === right || left.includes(right) || right.includes(left)));
+}
+
+function sentencePart(label, value) {
+  const body = clean(value).replace(/[.!?]+$/, "");
+  return body ? `${label}: ${body}.` : `${label}: unavailable.`;
+}
+
+function sourceExportLine(item, demoData = false) {
+  const date = String(item.observedAt || "").slice(0, 10) || "date unavailable";
+  const source = item.url || "source unavailable";
+  const retrieval = String(item.retrievalStatus || "");
+  const status = String(item.status || "unavailable");
+  const fixture = item.evidenceOrigin === "fixture" || retrieval === "fixture-not-retrieved" || (demoData && /\.example(?:\/|$)/i.test(source));
+  if (retrieval === "retrieved") return `${source} — retrieved successfully ${date} — ${item.excerpt || "no excerpt"}`;
+  if (fixture) return `${source} — fixture example dated ${date}; not retrieved — ${item.excerpt || "no excerpt"}`;
+  if (status === "owner-reported" || retrieval === "owner-statement") return `${source} — owner statement dated ${date}; not independently retrieved — ${item.excerpt || "no excerpt"}`;
+  if (status === "unavailable" || retrieval === "failed" || retrieval === "not-retrieved") {
+    const access = item.accessState === "blocked" ? "blocked by retrieval safeguards or access limits" : item.accessState === "missing" ? "missing or unreachable" : "unavailable";
+    return `${source} — not retrieved; evidence ${access} — ${item.excerpt || "no excerpt"}`;
+  }
+  return `${source} — recorded ${date}; retrieval not verified — ${item.excerpt || "no excerpt"}`;
+}
+
+function unicodeFontPath() {
+  const candidates = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+  ];
+  return candidates.find((candidate) => {
+    try { return require("fs").existsSync(candidate); } catch { return false; }
+  }) || "";
+}
+
+function pdfText(text, unicodeReady) {
+  const cleaned = clean(text);
+  if (unicodeReady) return cleaned;
+  return cleaned.replace(/→/g, "->").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/—/g, "-").replace(/•/g, "*");
+}
+
 function heading(text) {
   return new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 180, after: 80 }, children: [new TextRun({ text, bold: true, color: "17365D", size: 24 })] });
 }
@@ -88,7 +136,7 @@ function docxChildren(data) {
     if (data.opportunities.length) {
       data.opportunities.slice(0, 3).forEach((item, index) => {
         children.push(bullet(`${index + 1}. Observed: ${item.observation}`));
-        children.push(bullet(`Try or confirm: ${item.tryOrConfirm}`));
+        if (!sameRecommendation(item.tryOrConfirm, data.action?.description)) children.push(bullet(`Try or confirm: ${item.tryOrConfirm}`));
         children.push(bullet(`Owner question: ${item.ownerQuestion}`));
       });
     } else children.push(para("Unavailable until supported evidence is collected. No padding is added."));
@@ -104,9 +152,10 @@ function docxChildren(data) {
   } else {
     children.push(heading("Assessment summary"));
     data.sections.forEach((section) => children.push(para(section)));
-    if (data.plan.length) {
+    const planInSections = data.sections.some((section) => /Days 1–30:/.test(String(section)));
+    if (data.plan.length && !planInSections) {
       children.push(heading("90-day action plan"));
-      data.plan.forEach((item) => children.push(bullet(`${item.when}: ${item.action} Owner: ${item.owner}. Resources: ${item.resources}. Measure: ${item.measure}. Stop rule: ${item.stopRule}`)));
+      data.plan.forEach((item) => children.push(bullet([`${item.when}: ${clean(item.action).replace(/[.!?]+$/, "")}.`, sentencePart("Owner", item.owner), sentencePart("Resources", item.resources), sentencePart("Measure", item.measure), sentencePart("Stop rule", item.stopRule)].join(" "))));
     }
     if (data.walkthrough?.agenda) {
       children.push(heading("45-minute walkthrough agenda"));
@@ -116,7 +165,7 @@ function docxChildren(data) {
   children.push(heading("Assumptions, unknowns and evidence"));
   [...data.assumptions, ...data.unknowns].forEach((item) => children.push(bullet(item)));
   if (data.conflicts.length) data.conflicts.forEach((item) => children.push(bullet(`Evidence conflict: ${item.note}`)));
-  if (data.sources.length) data.sources.forEach((item) => children.push(bullet(`${item.url || "source unavailable"} — checked ${String(item.observedAt || "").slice(0, 10) || "date unavailable"} — ${item.excerpt || "no excerpt"}`)));
+  if (data.sources.length) data.sources.forEach((item) => children.push(bullet(sourceExportLine(item, data.demoData))));
   else children.push(para("No public sources reviewed."));
   children.push(para("Public information alone cannot establish lost sales, profitability or how quickly staff respond."));
   return children;
@@ -131,7 +180,7 @@ async function buildDocxBuffer(assessment) {
     sections: [{
       properties: {},
       footers: {
-        default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Smart Web Advisors — client report — page ", size: 16 }), new TextRun({ children: [PageNumber.CURRENT], size: 16 })] })] }),
+        default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Smart Web Advisors — client report — page ", size: 16 }), new TextRun({ children: [PageNumber.CURRENT], size: 16 }), new TextRun({ text: " of ", size: 16 }), new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16 })] })] }),
       },
       children: docxChildren(data),
     }],
@@ -152,7 +201,7 @@ function pdfWriteText(doc, text, options = {}) {
   const size = options.size || 10;
   const indent = options.indent || 0;
   const width = pdfContentWidth(doc, indent);
-  const cleaned = clean(text);
+  const cleaned = pdfText(text, doc._swaUnicodeReady);
   doc.fontSize(size);
   const height = Math.max(14, doc.heightOfString(cleaned, { width, indent }) + 7);
   pdfEnsureSpace(doc, height);
@@ -162,10 +211,11 @@ function pdfWriteText(doc, text, options = {}) {
 
 function pdfWriteHeading(doc, text) {
   doc.fontSize(12);
-  const height = Math.max(20, doc.heightOfString(clean(text), { width: pdfContentWidth(doc) }) + 13);
-  pdfEnsureSpace(doc, height);
+  const rendered = pdfText(text, doc._swaUnicodeReady);
+  const height = Math.max(20, doc.heightOfString(rendered, { width: pdfContentWidth(doc) }) + 13);
+  pdfEnsureSpace(doc, height + 26);
   doc.moveDown(0.25);
-  doc.fontSize(12).fillColor("#17365D").text(clean(text), { width: pdfContentWidth(doc) });
+  doc.fontSize(12).fillColor("#17365D").text(rendered, { width: pdfContentWidth(doc) });
   doc.moveDown(0.15);
 }
 
@@ -184,7 +234,10 @@ function pdfAddFooters(doc) {
 function buildPdfBuffer(assessment) {
   const data = clientPayload(assessment);
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "LETTER", margins: { top: 54, bottom: 54, left: 54, right: 54 }, info: { Title: data.title, Author: "Smart Web Advisors" } });
+    const doc = new PDFDocument({ size: "LETTER", bufferPages: true, margins: { top: 54, bottom: 54, left: 54, right: 54 }, info: { Title: data.title, Author: "Smart Web Advisors" } });
+    const fontPath = unicodeFontPath();
+    doc._swaUnicodeReady = Boolean(fontPath);
+    if (fontPath) doc.font(fontPath);
     const chunks = [];
     doc.on("data", (chunk) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
@@ -218,7 +271,7 @@ function buildPdfBuffer(assessment) {
       writeHeading("Opportunities to discuss");
       if (data.opportunities.length) data.opportunities.slice(0, 3).forEach((item, index) => {
         writeBullet(`${index + 1}. Observed: ${item.observation}`);
-        writeBullet(`Try or confirm: ${item.tryOrConfirm}`);
+        if (!sameRecommendation(item.tryOrConfirm, data.action?.description)) writeBullet(`Try or confirm: ${item.tryOrConfirm}`);
         writeBullet(`Owner question: ${item.ownerQuestion}`);
       });
       else pdfWriteText(doc, "Unavailable until supported evidence is collected. No padding is added.");
@@ -234,8 +287,9 @@ function buildPdfBuffer(assessment) {
     } else {
       writeHeading("Assessment summary");
       data.sections.forEach((section) => pdfWriteText(doc, section));
-      writeHeading("90-day action plan");
-      data.plan.forEach((item) => writeBullet(`${item.when}: ${item.action} Owner: ${item.owner}. Resources: ${item.resources}. Measure: ${item.measure}. Stop rule: ${item.stopRule}`));
+      const planInSections = data.sections.some((section) => /Days 1–30:/.test(String(section)));
+      if (!planInSections) writeHeading("90-day action plan");
+      if (!planInSections) data.plan.forEach((item) => writeBullet([`${item.when}: ${clean(item.action).replace(/[.!?]+$/, "")}.`, sentencePart("Owner", item.owner), sentencePart("Resources", item.resources), sentencePart("Measure", item.measure), sentencePart("Stop rule", item.stopRule)].join(" ")));
       if (data.walkthrough?.agenda) {
         writeHeading("45-minute walkthrough agenda");
         data.walkthrough.agenda.forEach(writeBullet);
@@ -244,7 +298,7 @@ function buildPdfBuffer(assessment) {
     writeHeading("Assumptions, unknowns and evidence");
     [...data.assumptions, ...data.unknowns].forEach(writeBullet);
     data.conflicts.forEach((item) => writeBullet(`Evidence conflict: ${item.note}`));
-    if (data.sources.length) data.sources.forEach((item) => writeBullet(`${item.url || "source unavailable"} — checked ${String(item.observedAt || "").slice(0, 10) || "date unavailable"} — ${item.excerpt || "no excerpt"}`));
+    if (data.sources.length) data.sources.forEach((item) => writeBullet(sourceExportLine(item, data.demoData)));
     else pdfWriteText(doc, "No public sources reviewed.");
     pdfWriteText(doc, "Public information alone cannot establish lost sales, profitability or how quickly staff respond.");
     pdfAddFooters(doc);
@@ -252,4 +306,4 @@ function buildPdfBuffer(assessment) {
   });
 }
 
-module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren };
+module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren, sourceExportLine, sameRecommendation };

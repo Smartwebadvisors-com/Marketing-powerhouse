@@ -272,6 +272,9 @@ function demoEvidence(id, organizationId, fact, implication, question, daysAgo, 
     extractionStatus,
     confidence,
     gaps: confidence === "high" ? "" : "Owner confirmation needed",
+    evidenceOrigin: "fixture",
+    retrievalStatus: extractionStatus === "observed" ? "fixture-not-retrieved" : extractionStatus === "owner-reported" ? "owner-statement" : "not-retrieved",
+    dateKind: "fixture date",
   };
 }
 
@@ -324,7 +327,7 @@ export function seedDemoState() {
     { id: "ct_inbound", organizationId: "inboundreviewrequest", name: "Inbound Owner", email: "owner@inboundreviewrequest.example", phone: "", role: "owner", createdAt: isoNow() },
   ];
   state.evidence = [
-    demoEvidence("ev_solid", "solidrockcontracting", "The estimate page explains remodeling services but the contact step is below several long sections.", "A ready customer may not notice the estimate action quickly.", "Which jobs would you like more of this season?", 4),
+    demoEvidence("ev_solid", "solidrockcontracting", "The estimate page explains remodeling services but the contact step is below several long sections.", "A ready customer may not notice the estimate action quickly.", "Which form fields do homeowners complete before deciding to call?", 4),
     demoEvidence("ev_cafe", "bluelanterncafe", "The cafe publishes weekly specials and a visible phone number.", "A clear existing strength is fresh, specific information.", "Which nights need more bookings?", 6),
     demoEvidence("ev_cedar", "cedarhilladvisors", "The referral partner says the firm wants more retirement-planning inquiries.", "Owner-reported interest makes this a referral candidate, not a cold prospect.", "Would an introduction be useful this week?", 2, "medium", "", "owner-reported"),
     demoEvidence("ev_inbound", "inboundreviewrequest", "The owner asked for a complimentary review through the demo inbound form.", "A requested review should be prepared before any outreach sequence.", "What decision should the review help you make?", 0, "medium", "", "owner-reported"),
@@ -420,7 +423,7 @@ function evidenceInsights(evidence) {
     action = {
       title: `Make the ${serviceLabel.toLowerCase()} action prominent`,
       description: `Add a prominent “Request a ${serviceLabel}” button near the top of the relevant page and keep the existing detailed service explanation below it.`,
-      measure: "For 30 days, compare qualified requests with the prior 30-day baseline before treating the change as successful.",
+      measure: "For 30 days, compare qualified inquiries with the prior 30-day baseline before treating the change as successful.",
       hypotheses: [
         "Simplify form inputs to project type, location and timeline, then verify whether qualified completion improves.",
         "Track inquiry → appointment → estimate → job won before attributing any result to the page change.",
@@ -443,7 +446,17 @@ function uniqueStrings(items) {
 
 function sourceLine(e) {
   const date = String(e.observedAt || e.retrievedAt || "").slice(0, 10) || "date unavailable";
-  return `${e.sourceUrl || e.url || "source unavailable"} checked ${date}`;
+  const source = e.sourceUrl || e.url || "source unavailable";
+  const status = String(e.extractionStatus || "unavailable");
+  const retrieval = String(e.retrievalStatus || "");
+  if (retrieval === "retrieved") return `${source} retrieved successfully ${date}`;
+  if (e.evidenceOrigin === "fixture" || retrieval === "fixture-not-retrieved") return `${source} fixture example dated ${date}; not retrieved`;
+  if (status === "owner-reported" || retrieval === "owner-statement") return `${source} owner statement dated ${date}; not independently retrieved`;
+  if (status === "unavailable" || retrieval === "failed" || retrieval === "not-retrieved") {
+    const access = e.accessState === "blocked" ? "blocked by retrieval safeguards or access limits" : e.accessState === "missing" ? "missing or unreachable" : "unavailable";
+    return `${source} not retrieved; evidence ${access}${date === "date unavailable" ? "" : ` as of ${date}`}`;
+  }
+  return `${source} recorded ${date}; retrieval not verified`;
 }
 
 export function scoreOrganization(state, org) {
@@ -579,12 +592,13 @@ export function complimentaryReview(state, org) {
       "How much spare capacity does the team have?",
     ]
     : [];
-  const questions = uniqueStrings([
-    intent ? "What decision should this review help you make?" : "Which kind of work would you like more of?",
-    intent ? "Which missing public page, screenshot or measurement evidence should Larry review first?" : "What happened after the last inquiry that went quiet?",
-    ...opportunities.map((item) => item.ownerQuestion),
-    ...contractorQuestions,
-  ]).slice(0, 8);
+  const questions = uniqueStrings(contractorQuestions.length
+    ? contractorQuestions
+    : [
+      intent ? "What decision should this review help you make?" : "Which kind of work would you like more of?",
+      intent ? "Which missing public page, screenshot or measurement evidence should Larry review first?" : "What happened after the last inquiry that went quiet?",
+      ...opportunities.map((item) => item.ownerQuestion),
+    ]).slice(0, 8);
   const sources = ev.map((item) => ({
     evidenceId: item.id,
     url: item.sourceUrl || "unavailable",
@@ -593,13 +607,18 @@ export function complimentaryReview(state, org) {
     status: item.extractionStatus || "unavailable",
     confidence: item.confidence || "low",
     gaps: item.gaps || "",
+    retrievalStatus: item.retrievalStatus || "",
+    accessState: item.accessState || "",
+    evidenceOrigin: item.evidenceOrigin || "",
+    dateKind: item.dateKind || "",
   }));
   const assumptions = [];
   if (!state.setupComplete) assumptions.push("Service fit, territory and industry matching are demo/unconfirmed because setup is incomplete.");
   if (state.mode === "demo") assumptions.push("All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.");
   const unknowns = uniqueStrings([
-    strengths.length ? "" : "No verified strength is available.",
-    opportunities.length ? "" : "No supported opportunity is available.",
+    strengths.length || opportunities.length ? "" : "No verified strength or supported opportunity is available yet.",
+    strengths.length && !opportunities.length ? "No supported opportunity is available." : "",
+    !strengths.length && opportunities.length ? "No verified strength is available." : "",
     intent ? "The owner’s decision and supporting evidence are unknown." : "",
   ]);
   const privateBriefing = {
@@ -608,10 +627,18 @@ export function complimentaryReview(state, org) {
     followUp: intent ? "Ask for the decision, screenshots/text and one recent inquiry outcome before preparing findings." : "Use the 15-minute conversation to confirm the owner’s priority, capacity and baseline before any paid recommendation.",
     engagementRecommendation: opportunities.length ? "No paid sale is justified until the owner confirms the decision, baseline and access to inquiry records." : "No sale recommended from the current evidence.",
   };
-  const sections = [
+  const intakeOnly = Boolean(intent) && !strengths.length && !opportunities.length;
+  const sections = intakeOnly ? [
+    "Thank you for requesting a complimentary review. We recorded the request as interest only (intent only), not as evidence of a business strength or problem.",
+    "Decision needed: what decision should this review help you make? One useful evidence request: please send the public page text, a screenshot, or one recent inquiry outcome that shows what is happening.",
+    "Measure: track whether the owner supplies the decision and requested evidence; do not treat the request itself as a business problem.",
+    "For the 15-minute conversation: confirm the decision, choose the first evidence item, and agree what would make the review useful.",
+    `Assumptions and unknowns: ${[...assumptions, ...unknowns].join(" ") || "None recorded."}`,
+    `What we reviewed: ${sources.map(sourceLine).join("; ") || "No public evidence reviewed"}. Public information alone cannot establish lost sales, profitability or response speed.`,
+  ] : [
     `What already works: ${strengths[0]?.text || "Unavailable — no verified strength has been recorded."}`,
     opportunities.length
-      ? opportunities.map((item, index) => `Opportunity ${index + 1}: ${item.observation} What to try or confirm: ${item.tryOrConfirm} Owner question: ${item.ownerQuestion}`).join("\n")
+      ? opportunities.map((item, index) => `Opportunity ${index + 1}: ${item.observation} Why it matters: ${item.implication} Owner question: ${item.ownerQuestion}`).join("\n")
       : "Opportunities: unavailable until supported evidence is collected.",
     intent ? `Intent recorded: ${intent.fact} This is interest only, not evidence of a strength or problem.` : "",
     `One improvement to try this week: ${action.title} — ${action.description}`,
@@ -668,13 +695,13 @@ export function buildBgaClientRecord(state, org, assessment = null) {
       business_name: org.name,
       industry: org.industry || null,
       territory: org.serviceArea || state.setup.territory || null,
-      goal: null,
+      goal: assessment?.intake?.goal || null,
       timeframe: "90 days",
       challenge: null,
       constraints: null,
       capacity: null,
-      period: null,
-      currency: null,
+      period: assessment?.intake?.period || null,
+      currency: assessment?.intake?.currency || null,
       mode: "consultant",
     },
     intake: {
@@ -694,15 +721,27 @@ export function buildBgaClientRecord(state, org, assessment = null) {
     diagnosis: [],
     recommendations: (assessment?.opportunities || []).map((item, index) => ({
       id: `rec_${index + 1}`,
-      recommendation: item.tryOrConfirm,
-      evidence_level: item.status,
-      evidence_refs: [item.evidenceId],
+      problem: item.observation,
+      evidence: item.evidenceId,
+      change: item.tryOrConfirm,
+      mechanism: item.implication || null,
+      confidence: item.status,
       rationale: item.observation,
       owner: "owner to confirm",
       timing: "30 days",
-      cost: null,
+      dependencies: null,
+      one_time_cost: null,
+      recurring_cost: null,
+      hours: null,
       measure: assessment?.action?.measure || null,
+      baseline: "prior 30 days where available",
+      target: null,
+      review: "30 days",
       stop_condition: "Stop if the measure worsens or evidence contradicts the observation.",
+      recommendation: item.tryOrConfirm,
+      evidence_level: item.status,
+      evidence_refs: [item.evidenceId],
+      cost: null,
     })),
     actions: assessment?.action ? [{
       action: assessment.action.description,
@@ -724,6 +763,7 @@ export function buildBgaClientRecord(state, org, assessment = null) {
     report_sections: [],
     meeting: {
       objective: assessment?.type === "paid" ? "45-minute assessment walkthrough" : "15-minute complimentary review conversation",
+      decisions_required: assessment?.type === "paid" ? ["Confirm goal, action owner, resources and review date"] : ["Confirm decision and first evidence item"],
       agenda: assessment?.type === "paid" ? ["Confirm goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"] : ["Confirm decision", "Review evidence gaps", "Agree next evidence step"],
       questions: assessment?.questions || [],
     },
@@ -755,7 +795,7 @@ export function buildBgaHandoff(state, org, assessment = null) {
     mode: "manual",
     status: validation.valid ? "ready-for-local-runtime" : "invalid",
     validation,
-    expectedInterface: "schema-v2 client record through skills/client-workspace/scripts/bga_runtime/workflow.py operations capabilities/validate/report",
+    expectedInterface: "schema-v2 client record through the supported local JSON workflow operations capabilities/validate/report",
     prompt: `Use Business Growth Advisor locally. First run capabilities, then validate this schema-v2 client record. Preserve nulls, evidence IDs, assumptions and source references. Return structured JSON only; do not send anything or claim hosted API access.\n\n${JSON.stringify(record, null, 2)}`,
     record,
   };
@@ -852,13 +892,18 @@ export function comprehensiveAssessment(state, org, intake = {}) {
     { when: "Days 31–60", action: priorities[1] || "Review evidence before adding a second priority.", owner: intake.owner || "Owner to confirm", resources: "Spending limit unknown", measure: funnel.winRateLabel, stopRule: "Revise if the leading explanation is contradicted." },
     { when: "Days 61–90", action: priorities[2] || "Document, expand or stop based on evidence.", owner: intake.owner || "Owner to confirm", resources: "Ongoing hours unknown", measure: "Compare with baseline; no target invented.", stopRule: "Stop if contribution, quality or cash timing cannot support expansion." },
   ];
+  const planSentence = (item) => {
+    const part = (label, value) => `${label}: ${String(value || "unavailable").replace(/[.!?]+$/, "")}.`;
+    return `${item.when}: ${String(item.action).replace(/[.!?]+$/, "")}. ${part("Owner", item.owner)} ${part("Resources/cost", item.resources)} ${part("Measure", item.measure)} ${part("Stop rule", item.stopRule)}`;
+  };
   const sections = [
     `The decision facing the owner: ${intake.goal || "Unavailable — the owner has not confirmed the decision."}`,
-    `Our recommendation: ${priorities[0]} Main uncertainty: ${unknowns[0] || "owner confirmation and baseline quality"}.`,
-    `Three priorities for the next 90 days: ${priorities.map((item, index) => `${index + 1}. ${item}`).join(" ") || "Unavailable — no supported priorities."}`,
+    `Our recommendation: implement the first action in the 90-day plan below. Main uncertainty: ${String(unknowns[0] || "owner confirmation and baseline quality").replace(/[.!?]+$/, "")}.`,
+    "90-day focus: complete the first conversion action, close the biggest evidence gap, then document, expand or stop based on evidence.",
     `Inquiry funnel: ${funnel.total} total; ${funnel.qualified} qualified; ${funnel.estimates} estimates; ${funnel.open} open; ${funnel.winRateLabel}.`,
     `Profitability and delivery: ${contribution.status === "calculated" ? `Revenue per job ${contribution.revenuePerJob}, variable cost ${contribution.variableCostPerJob}, contribution ${contribution.contributionPerJob}.` : contribution.reason}`,
-    `30/60/90-day plan: ${plan.map((item) => `${item.when}: ${item.action} Owner: ${item.owner}. Resources: ${item.resources}. Measure: ${item.measure}. Stop: ${item.stopRule}`).join(" ")}`,
+    "30/60/90-day plan covers Days 1–30, Days 31–60 and Days 61–90; each phase is listed once with owner, resources/cost, measure and stop rule.",
+    ...plan.map(planSentence),
     `Evidence and limits: ${complimentary.sections[complimentary.sections.length - 1]} Conflicts: ${conflicts.length ? conflicts.map((item) => item.note).join(" ") : "none detected"}. Unknowns: ${unknowns.join(" ") || "none recorded"}.`,
   ];
   return {
@@ -871,6 +916,10 @@ export function comprehensiveAssessment(state, org, intake = {}) {
       goal: intake.goal || null,
       period: intake.period || null,
       currency: intake.currency || null,
+      unitPrice: intake.unitPrice || null,
+      variableCostPerJob: intake.variableCostPerJob || null,
+      units: intake.units || null,
+      periodFixedCosts: intake.periodFixedCosts || null,
       scopeConfirmed: true,
       engagementConfirmed: true,
     },

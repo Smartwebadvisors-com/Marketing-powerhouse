@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import BusinessDevelopment from './BusinessDevelopment';
+import BusinessDevelopment, { mergeAdapterOutputs } from './BusinessDevelopment';
 import { seedDemoState } from './bizdevLogic';
 
 function mockFetch() {
@@ -161,11 +161,13 @@ test('switching paid assessment businesses clears the prior goal and confirmatio
   const business = await screen.findByLabelText(/^Business$/);
   fireEvent.change(business, { target: { value: 'solidrockcontracting' } });
   fireEvent.change(screen.getByLabelText(/Owner decision\/goal/i), { target: { value: 'Prior goal' } });
+  fireEvent.change(screen.getByLabelText(/Currency for scenario/i), { target: { value: 'USD' } });
   fireEvent.click(screen.getByLabelText(/Scope confirmed/i));
   fireEvent.click(screen.getByLabelText(/Engagement confirmed/i));
   expect(screen.getByLabelText(/Scope confirmed/i)).toBeChecked();
   fireEvent.change(business, { target: { value: 'bluelanterncafe' } });
   expect(screen.getByLabelText(/Owner decision\/goal/i).value).toBe('');
+  expect(screen.getByLabelText(/Currency for scenario/i).value).toBe('');
   expect(screen.getByLabelText(/Scope confirmed/i)).not.toBeChecked();
   expect(screen.getByLabelText(/Engagement confirmed/i)).not.toBeChecked();
 });
@@ -178,4 +180,17 @@ test('staging inbound form separates review consent from marketing consent and l
   fireEvent.click(screen.getByRole('button', { name: 'Import' }));
   expect(await screen.findByText(/Use screenshots, copied page text or owner reports/i)).toBeInTheDocument();
   expect(screen.getByLabelText(/Evidence type/i)).toBeInTheDocument();
+});
+
+
+test('adapter calculation output enters paid client report only as labeled scenario arithmetic', () => {
+  const merged = mergeAdapterOutputs({ type: 'paid', sections: ['Base'], unknowns: [] }, {
+    integration: { businessGrowthAdvisor: { status: 'runtime-report' } },
+    bgaCalculation: { model: 'unit_economics', input: { evidence_status: 'scenario' }, output: { results: { contribution_per_unit: '350', contribution_margin: '0.35', operating_result: '700', limits: 'stable costs only' } } },
+    bgaReport: { readiness: { gaps: [{ field: 'constraints', reason: 'required for review' }] } },
+  });
+  expect(merged.sections.join(' ')).toMatch(/scenario arithmetic only/i);
+  expect(merged.sections.join(' ')).not.toMatch(/verified profit|invented profit/i);
+  expect(merged.contributionScenario.contributionPerUnit).toBe('350');
+  expect(merged.unknowns.join(' ')).toMatch(/constraints unknown/i);
 });

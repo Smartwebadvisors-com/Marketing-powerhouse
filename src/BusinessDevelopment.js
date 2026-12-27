@@ -22,6 +22,41 @@ import {
 } from "./bizdevLogic";
 import "./BusinessDevelopment.css";
 
+const EMPTY_PAID_FORM = { organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false, currency: "", period: "", unitPrice: "", variableCostPerJob: "", units: "", periodFixedCosts: "" };
+
+export function mergeAdapterOutputs(content, data) {
+  const readinessGaps = data.bgaReport?.readiness?.gaps || data.bgaValidation?.runtime?.readiness?.gaps || [];
+  const adapterUnknowns = readinessGaps.slice(0, 3).map((gap) => `BGA schema-v2 readiness: ${gap.field} unknown — ${gap.reason}`);
+  const calculation = data.bgaCalculation || null;
+  const results = calculation?.output?.results || calculation?.output || null;
+  const sections = [...(content.sections || [])];
+  let contributionScenario = null;
+  if (content.type === "paid" && results && results.contribution_per_unit !== undefined) {
+    contributionScenario = {
+      model: calculation.model || calculation.input?.model || "unit_economics",
+      evidenceStatus: calculation.evidence_status || calculation.input?.evidence_status || "scenario",
+      contributionPerUnit: String(results.contribution_per_unit),
+      contributionMargin: results.contribution_margin == null ? null : String(results.contribution_margin),
+      operatingResult: results.operating_result == null ? null : String(results.operating_result),
+      limits: results.limits || calculation.limitations || "Arithmetic is not business validation.",
+    };
+    sections.push(`BGA unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.`);
+  }
+  return {
+    ...content,
+    sections,
+    contributionScenario,
+    unknowns: [...new Set([...(content.unknowns || []), ...adapterUnknowns])],
+    integration: data.integration,
+    adapterSynthesis: {
+      marketingPowerhouse: data.mpOutput || null,
+      businessGrowthAdvisorIntake: data.bgaIntake || null,
+      businessGrowthAdvisorCalculation: data.bgaCalculation || null,
+      businessGrowthAdvisorReport: data.bgaReport || null,
+    },
+  };
+}
+
 const TABS = [
   ["today", "Today"],
   ["prospects", "Prospects"],
@@ -83,7 +118,7 @@ export default function BusinessDevelopment() {
   const [mapping, setMapping] = useState({ name: "name", website: "website", email: "email", phone: "phone", industry: "industry", serviceArea: "serviceArea", referralPartner: "referralPartner" });
   const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
   const [integrations, setIntegrations] = useState(null);
-  const [paidForm, setPaidForm] = useState({ organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false });
+  const [paidForm, setPaidForm] = useState(EMPTY_PAID_FORM);
   const [manualEvidence, setManualEvidence] = useState({ organizationId: "", evidenceType: "owner-reported", fact: "", implication: "", ownerQuestion: "", confidence: "medium" });
   const [inboundForm, setInboundForm] = useState({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
   const [serverSynced, setServerSynced] = useState(false);
@@ -283,7 +318,7 @@ export default function BusinessDevelopment() {
         id: uid("ev"), organizationId: id, sourceUrl: org.website || "manual entry", retrievedAt: isoNow(), observedAt: isoNow(),
         fact: manual.type === "inbound" ? "The owner requested a review through the manual inbound route." : "The record was entered manually; no public claim has been verified.",
         implication: manual.type === "inbound" ? "Prepare the requested review before any outreach." : "Collect evidence before treating this as qualified.",
-        ownerQuestion: "What decision should this review help you make?", extractionStatus: manual.type === "inbound" ? "owner-reported" : "unavailable", confidence: manual.type === "inbound" ? "medium" : "low", gaps: "Manual entry",
+        ownerQuestion: "What decision should this review help you make?", extractionStatus: manual.type === "inbound" ? "owner-reported" : "unavailable", confidence: manual.type === "inbound" ? "medium" : "low", gaps: "Manual entry", retrievalStatus: manual.type === "inbound" ? "owner-statement" : "not-retrieved", evidenceOrigin: "manual-entry", dateKind: "operator-entered date",
       });
       addActivity(draft, id, "created", `${manual.type} record added manually`);
     }, "Record added. No outreach was sent.");
@@ -419,13 +454,41 @@ export default function BusinessDevelopment() {
     addActivity(draft, org.id, "interested-reply", "Simulated interested reply received; remaining follow-up cancelled");
   }, "Interested reply simulated. It is now in the requested-review lane in Today.");
 
-  const generateReview = (org) => {
+  const integrateAssessmentContent = async (workspace, org, content) => {
+    const handoff = buildBgaHandoff(workspace, org, content);
+    const localFallback = (detail) => ({
+      ...content,
+      integration: {
+        ...(content.integration || {}),
+        marketingPowerhouse: { mode: "unavailable", status: "server-integration-unavailable", executedInference: false, plainEnglish: detail },
+        businessGrowthAdvisor: { mode: "manual-handoff", status: "server-integration-unavailable", plainEnglish: detail },
+        synthesis: "local deterministic synthesis only; server-side adapters were not proven for this assessment",
+      },
+    });
+    if (!serverSynced) return localFallback("The authenticated server is unavailable, so this assessment used local deterministic synthesis and manual handoff labels.");
+    try {
+      const res = await fetch("/api/bizdev/assessment-integrations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ organizationId: org.id, assessment: content, bgaRecord: handoff.record, evidenceSnapshot: (workspace.evidence || []).filter((item) => item.organizationId === org.id) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.integration) throw new Error(data.error || "server adapter validation failed");
+      return mergeAdapterOutputs(content, data);
+    } catch (error) {
+      return localFallback(`The server-side adapter check did not complete: ${error.message}`);
+    }
+  };
+
+  const generateReview = async (org) => {
+    const working = clone(state);
+    const review = complimentaryReview(working, org);
+    const integrated = await integrateAssessmentContent(working, org, review);
     const assessmentId = uid("assess");
     update((draft) => {
-      const review = complimentaryReview(draft, org);
-      draft.assessments.unshift({ id: assessmentId, organizationId: org.id, type: "complimentary", status: "draft", content: review, createdAt: isoNow(), updatedAt: isoNow() });
+      draft.assessments.unshift({ id: assessmentId, organizationId: org.id, type: "complimentary", status: "draft", content: integrated, createdAt: isoNow(), updatedAt: isoNow() });
       draft.tasks = draft.tasks.map((t) => t.organizationId === org.id && t.kind === "requested-review" ? { ...t, status: "done" } : t);
-      addActivity(draft, org.id, "review-generated", "Complimentary review generated locally");
+      addActivity(draft, org.id, "review-generated", integrated.integration?.synthesis || "Complimentary review generated locally");
     }, "Complimentary review generated. View assessment opened; nothing was sent.");
     setSelectedAssessmentId(assessmentId);
     setTab("assessments");
@@ -514,7 +577,7 @@ export default function BusinessDevelopment() {
         draft.evidence.unshift({
           id: uid("ev"), organizationId: manualEvidence.organizationId, sourceUrl: org?.website || "manual-entry", retrievedAt: isoNow(), observedAt: isoNow(),
           fact: manualEvidence.fact, implication: manualEvidence.implication, ownerQuestion: manualEvidence.ownerQuestion,
-          extractionStatus: manualEvidence.evidenceType, confidence: manualEvidence.confidence, gaps: "Manual offline evidence entry; operator verification required.",
+          extractionStatus: manualEvidence.evidenceType, confidence: manualEvidence.confidence, gaps: "Manual offline evidence entry; operator verification required.", retrievalStatus: manualEvidence.evidenceType === "owner-reported" ? "owner-statement" : "not-retrieved", evidenceOrigin: "manual-entry", dateKind: "operator-entered date",
         });
         addActivity(draft, manualEvidence.organizationId, "manual-evidence", "Manual evidence added offline; no retrieval claimed");
       }, "Manual evidence added offline.");
@@ -533,18 +596,20 @@ export default function BusinessDevelopment() {
     setManualEvidence({ ...manualEvidence, fact: "", implication: "", ownerQuestion: "" });
   };
 
-  const generatePaidAssessment = (event) => {
+  const generatePaidAssessment = async (event) => {
     event.preventDefault();
     const org = state.organizations.find((item) => item.id === paidForm.organizationId);
     if (!org) {
       setNotice("Choose a business for the paid assessment first.");
       return;
     }
+    const working = clone(state);
+    const content = comprehensiveAssessment(working, org, { ...paidForm, inquiries: [], jobs: [] });
+    const integrated = content.status === "blocked" ? content : await integrateAssessmentContent(working, org, content);
     const assessmentId = uid("assess");
     update((draft) => {
-      const content = comprehensiveAssessment(draft, org, { ...paidForm, inquiries: [], jobs: [] });
-      draft.assessments.unshift({ id: assessmentId, organizationId: org.id, type: "paid", status: content.status, content, createdAt: isoNow(), updatedAt: isoNow() });
-      addActivity(draft, org.id, "paid-assessment", content.status === "blocked" ? "Paid assessment blocked until scope and engagement are confirmed" : "Paid assessment draft generated locally");
+      draft.assessments.unshift({ id: assessmentId, organizationId: org.id, type: "paid", status: integrated.status, content: integrated, createdAt: isoNow(), updatedAt: isoNow() });
+      addActivity(draft, org.id, "paid-assessment", integrated.status === "blocked" ? "Paid assessment blocked until scope and engagement are confirmed" : integrated.integration?.synthesis || "Paid assessment draft generated locally");
     }, paidForm.scopeConfirmed && paidForm.engagementConfirmed ? "Paid assessment draft generated. No private inputs were processed beyond the demo records." : "Paid assessment correctly blocked: confirm scope and engagement first.");
     setSelectedAssessmentId(assessmentId);
     setTab("assessments");
@@ -645,15 +710,24 @@ export default function BusinessDevelopment() {
     {tab === "assessments" ? <section><h2>Assessments</h2>
       <div className="bd-integration-panel">
         <h3>Integration status</h3>
-        <p><strong>Marketing Powerhouse:</strong> {integrations?.marketingPowerhouse?.status || "manual/fixture"} — {integrations?.marketingPowerhouse?.mode || "internal instructions"}; no hosted API claim.</p>
-        <p><strong>Business Growth Advisor:</strong> {integrations?.businessGrowthAdvisor?.adapter?.status || "unconfigured"} — {integrations?.businessGrowthAdvisor?.adapter?.mode || "manual handoff"}. Use the handoff download for the local schema-v2 runtime when Larry supplies it.</p>
+        <p><strong>Marketing Powerhouse:</strong> {integrations?.marketingPowerhouse?.adapter?.status || integrations?.marketingPowerhouse?.status || "manual/fixture"} — package {integrations?.marketingPowerhouse?.adapter?.packageVersion || "unknown"}, runtime {integrations?.marketingPowerhouse?.adapter?.runtimeVersion || "not reported"}, expected {integrations?.marketingPowerhouse?.adapter?.expectedVersion || "0.9.22"}. {integrations?.marketingPowerhouse?.adapter?.plainEnglish || "No hosted API claim."}</p>
+        <p><strong>Business Growth Advisor:</strong> {integrations?.businessGrowthAdvisor?.adapter?.status || "unconfigured"} — package {integrations?.businessGrowthAdvisor?.adapter?.packageVersion || "unknown"}, runtime {integrations?.businessGrowthAdvisor?.adapter?.runtimeVersion || "not reported"}, expected {integrations?.businessGrowthAdvisor?.adapter?.expectedVersion || "0.9.0"}. {integrations?.businessGrowthAdvisor?.adapter?.plainEnglish || "Use the handoff download for the local schema-v2 runtime when Larry supplies it."}</p>
         <p><strong>Recurring research:</strong> {integrations?.recurringResearch?.enabled ? "enabled" : "disabled"}; operator-initiated retrieval only. Fixtures/manual evidence are labeled and are never silent generic fallback.</p>
       </div>
       <form className="bd-form bd-paid-form" onSubmit={generatePaidAssessment}>
         <h3>Paid comprehensive assessment</h3>
         <p className="bd-muted">Blocked until Larry confirms scope and engagement. Demo inquiries/jobs are empty, so cost and funnel answers remain unavailable rather than invented.</p>
-        <Field label="Business"><select value={paidForm.organizationId} onChange={(e) => setPaidForm({ ...paidForm, organizationId: e.target.value, goal: "", scopeConfirmed: false, engagementConfirmed: false })}><option value="">Choose business</option>{state.organizations.map((org) => <option key={org.id} value={org.id}>{org.name} — {org.branch}</option>)}</select></Field>
+        <Field label="Business"><select value={paidForm.organizationId} onChange={(e) => setPaidForm({ ...EMPTY_PAID_FORM, organizationId: e.target.value })}><option value="">Choose business</option>{state.organizations.map((org) => <option key={org.id} value={org.id}>{org.name} — {org.branch}</option>)}</select></Field>
         <Field label="Owner decision/goal"><input value={paidForm.goal} onChange={(e) => setPaidForm({ ...paidForm, goal: e.target.value })} placeholder="Example: decide whether to increase remodeling inquiries" /></Field>
+        <div className="bd-grid bd-paid-inputs">
+          <Field label="Currency for scenario"><input value={paidForm.currency} onChange={(e) => setPaidForm({ ...paidForm, currency: e.target.value })} placeholder="USD" /></Field>
+          <Field label="Source period"><input value={paidForm.period} onChange={(e) => setPaidForm({ ...paidForm, period: e.target.value })} placeholder="Prior 30 days" /></Field>
+          <Field label="Average job price"><input type="number" min="0" step="0.01" value={paidForm.unitPrice} onChange={(e) => setPaidForm({ ...paidForm, unitPrice: e.target.value })} /></Field>
+          <Field label="Variable cost per job"><input type="number" min="0" step="0.01" value={paidForm.variableCostPerJob} onChange={(e) => setPaidForm({ ...paidForm, variableCostPerJob: e.target.value })} /></Field>
+          <Field label="Completed jobs in period"><input type="number" min="0" step="1" value={paidForm.units} onChange={(e) => setPaidForm({ ...paidForm, units: e.target.value })} /></Field>
+          <Field label="Period fixed costs"><input type="number" min="0" step="0.01" value={paidForm.periodFixedCosts} onChange={(e) => setPaidForm({ ...paidForm, periodFixedCosts: e.target.value })} /></Field>
+        </div>
+        <p className="bd-muted">Optional unit economics are labeled scenario inputs. Empty or unknown costs stay unknown; no profit claim or BGA calculation is invented.</p>
         <label className="bd-check"><input type="checkbox" checked={paidForm.scopeConfirmed} onChange={(e) => setPaidForm({ ...paidForm, scopeConfirmed: e.target.checked })} /> Scope confirmed</label>
         <label className="bd-check"><input type="checkbox" checked={paidForm.engagementConfirmed} onChange={(e) => setPaidForm({ ...paidForm, engagementConfirmed: e.target.checked })} /> Engagement confirmed</label>
         <button type="submit">Prepare paid assessment</button>
@@ -668,6 +742,16 @@ export default function BusinessDevelopment() {
           <h3>{content.title || "Untitled assessment"}{isNewest ? " — newest" : ""}</h3>
           <p>Prepared for {org?.name || content.preparedFor || "Unknown business"} · branch {org?.branch || content.branch || "Main"} · prepared {content.preparedAt || assessment.createdAt ? new Date(content.preparedAt || assessment.createdAt).toLocaleString() : "date unavailable"} · status {content.status || assessment.status} · type {content.type || assessment.type || "complimentary"}</p>
           <div className="bd-provenance">Evidence boundary: observed, owner-reported, calculated, hypothetical and unavailable items are labeled. Manual handoff/fixture status is explicit; no hosted integration is claimed.</div>
+          {content.integration ? <details><summary>Adapter execution and provenance</summary>
+            <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {content.integration.marketingPowerhouse?.executedInference ? "real runtime inference executed" : "no plugin runtime inference executed"}</p>
+            <p><strong>Loaded MP skills:</strong> {(content.integration.marketingPowerhouse?.loadedSkills || []).join(", ") || "none"}</p>
+            <p><strong>MP workflow loader:</strong> {content.integration.marketingPowerhouse?.provenance?.contractVersion || content.integration.marketingPowerhouse?.capabilities?.workflowLoaderVersion || "mp-evidence-recommendation-v1"} · inference {content.integration.marketingPowerhouse?.provenance?.modelInference || content.integration.marketingPowerhouse?.capabilities?.modelInterface?.missingDependency || "not verified"}</p>
+            <p><strong>BGA:</strong> {content.integration.businessGrowthAdvisor?.status || "unavailable"} · package {content.integration.businessGrowthAdvisor?.packageVersion || "unknown"} / runtime {content.integration.businessGrowthAdvisor?.runtimeVersion || "unreported"} / expected {content.integration.businessGrowthAdvisor?.expectedVersion || "0.9.0"} · validation {content.integration.businessGrowthAdvisor?.validationStatus || "not run"}</p>
+            <p>{content.integration.businessGrowthAdvisor?.plainEnglish || content.integration.marketingPowerhouse?.plainEnglish || "Integration fallback is labeled."}</p>
+            <p><strong>BGA operations:</strong> validation {content.integration.businessGrowthAdvisor?.validationStatus || "not run"} · intake {content.integration.businessGrowthAdvisor?.intakeStatus || "not run"} · report {content.integration.businessGrowthAdvisor?.reportStatus || "not run"}</p>
+            <p><strong>BGA calculation:</strong> {content.integration.businessGrowthAdvisor?.calculationSupport?.status || "not run"} — {content.integration.businessGrowthAdvisor?.calculationSupport?.detail || "No calculation details."}</p>
+            {content.adapterSynthesis?.businessGrowthAdvisorCalculation?.output ? <p><strong>Scenario output:</strong> contribution per unit {content.adapterSynthesis.businessGrowthAdvisorCalculation.output.results?.contribution_per_unit || content.adapterSynthesis.businessGrowthAdvisorCalculation.output.contribution_per_unit || "unavailable"} · included in client report as labeled scenario arithmetic only</p> : null}
+          </details> : null}
           <h4>Editable client preview</h4>
           {sections.map((section, i) => <Field key={`${assessment.id}-${i}`} label={`Client section ${i + 1}`}><textarea value={section} rows={Math.min(8, Math.max(3, Math.ceil(section.length / 140)))} onChange={(e) => patchAssessmentSection(assessment.id, i, e.target.value)} /></Field>)}
           {content.strengths?.length || content.opportunities?.length ? <details><summary>Structured findings</summary>
@@ -714,7 +798,7 @@ export default function BusinessDevelopment() {
     <div className="bd-form"><h3>Provider and research boundary</h3>
       <p>Public retrieval is operator-initiated, capped, and uses safe public URL checks. Optional recurring research is disabled: {String(integrations?.recurringResearch?.enabled === true)}.</p>
       <p>BGA runtime status: {integrations?.businessGrowthAdvisor?.adapter?.detail || "Not configured; manual handoff remains available."}</p>
-      <p>MP version: {integrations?.marketingPowerhouse?.version || "Reference workflow; installed plugin version unavailable here."}</p>
+      <p>MP connection: {integrations?.marketingPowerhouse?.adapter?.plainEnglish || "Reference workflow; installed plugin version unavailable here."}</p>
     </div></section> : null}
 
     {tab === "import" ? <section><h2>Import and manual entry</h2>

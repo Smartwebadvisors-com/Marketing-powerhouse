@@ -8,7 +8,7 @@ const path = require("path");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
 const { mountBizdev, mountPublicBizdev, emptyState } = require("../server/bizdevStore");
-const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren } = require("../server/assessmentExport");
+const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExportLine } = require("../server/assessmentExport");
 const { MAX_BYTES, analyzeRetrievedText, fetchLimited, parsePublicUrl, pinnedLookup, privateIp, resolvePublicAddresses } = require("../server/research");
 
 function listen(app) {
@@ -41,6 +41,8 @@ describe("milestone 2 server boundaries", () => {
   const originalPassword = process.env.STUDIO_PASSWORD;
   const originalData = process.env.BIZDEV_DATA_PATH;
   const originalRequired = process.env.STUDIO_AUTH_REQUIRED;
+  const envKeys = ["BGA_RUNTIME_PATH", "BGA_PLUGIN_PATH", "BGA_DISABLE_DISCOVERY", "MP_PLUGIN_PATH", "MP_RUNTIME_PATH", "MP_DISABLE_DISCOVERY"];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   let server;
   let dataFile;
 
@@ -49,7 +51,9 @@ describe("milestone 2 server boundaries", () => {
     process.env.BIZDEV_DATA_PATH = dataFile;
     process.env.STUDIO_PASSWORD = "studio-pass";
     process.env.STUDIO_AUTH_REQUIRED = "1";
-    delete process.env.BGA_RUNTIME_PATH;
+    envKeys.forEach((key) => delete process.env[key]);
+    process.env.BGA_DISABLE_DISCOVERY = "1";
+    process.env.MP_DISABLE_DISCOVERY = "1";
   });
 
   afterEach(async () => {
@@ -59,6 +63,10 @@ describe("milestone 2 server boundaries", () => {
     else process.env.BIZDEV_DATA_PATH = originalData;
     if (originalRequired === undefined) delete process.env.STUDIO_AUTH_REQUIRED;
     else process.env.STUDIO_AUTH_REQUIRED = originalRequired;
+    envKeys.forEach((key) => {
+      if (originalEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = originalEnv[key];
+    });
     if (server) await new Promise((resolve) => server.close(resolve));
     server = null;
   });
@@ -121,6 +129,124 @@ describe("milestone 2 server boundaries", () => {
     expect(JSON.parse(validation.body.toString()).status).toBe("manual-validated");
   });
 
+
+  test("server-side assessment adapters validate client isolation, versions, runtime execution and labeled fallback", async () => {
+    const port = await start();
+    const headers = await authHeaders(port);
+    const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-adapter-fixture-"));
+    const mpRoot = path.join(fixtureRoot, "marketing-powerhouse");
+    for (const skill of ["source-intelligence", "brand-profile", "strategy", "local-services", "quality-review"]) {
+      fs.mkdirSync(path.join(mpRoot, "skills", skill), { recursive: true });
+      fs.writeFileSync(path.join(mpRoot, "skills", skill, "SKILL.md"), `---\nname: ${skill}\ndescription: fixture skill\n---\n# fixture\n`);
+    }
+    fs.writeFileSync(path.join(mpRoot, "plugin.json"), JSON.stringify({ name: "marketing-powerhouse", version: "0.9.19" }));
+    const bgaRoot = path.join(fixtureRoot, "business-growth-advisor");
+    fs.mkdirSync(bgaRoot, { recursive: true });
+    fs.writeFileSync(path.join(bgaRoot, "plugin.json"), JSON.stringify({ name: "business-growth-advisor", version: "0.8.0" }));
+    const runtime = path.join(fixtureRoot, "workflow.py");
+    fs.writeFileSync(runtime, `import json,sys
+req=json.load(sys.stdin)
+op=req.get('operation')
+if op=='capabilities': print(json.dumps({'python_runtime': True, 'schema_versions': [2]}))
+elif op=='validate': print(json.dumps({'record': req['record'], 'readiness': {'status': 'ready', 'gaps': []}}))
+elif op=='intake': print(json.dumps({'record': req['record'], 'next_questions': [{'field': 'goal', 'question': 'What outcome matters most?'}], 'readiness': {'status': 'needs_confirmation', 'gaps': []}}))
+elif op=='report': print(json.dumps({'report_markdown': '# Runtime report', 'record': req['record'], 'readiness': {'status': 'ready', 'gaps': []}}))
+elif op=='calculate': print(json.dumps({'record': req['record'], 'calculation': {'id': req['calculation_id'], 'model': req['input'].get('model'), 'output': {'contribution_per_unit': '40'}, 'source_refs': req.get('source_refs', [])}}))
+else:
+ print(json.dumps({'error': 'unknown operation'}), file=sys.stderr); sys.exit(2)
+`);
+    process.env.MP_PLUGIN_PATH = mpRoot;
+    process.env.BGA_PLUGIN_PATH = bgaRoot;
+    process.env.BGA_RUNTIME_PATH = runtime;
+    const workspace = emptyState();
+    workspace.organizations.push({ id: "org1", name: "Solid Test Co", branch: "Main", website: "https://solidtest.example", domain: "solidtest.example" });
+    workspace.organizations.push({ id: "org2", name: "Other Co", branch: "Main" });
+    workspace.evidence.push({ id: "ev1", organizationId: "org1", fact: "The estimate action is buried.", extractionStatus: "observed", retrievalStatus: "fixture-not-retrieved", evidenceOrigin: "fixture", sourceUrl: "https://solidtest.example", observedAt: new Date().toISOString() });
+    workspace.evidence.push({ id: "ev2", organizationId: "org2", fact: "Other client evidence.", extractionStatus: "observed" });
+    await request(port, "PUT", "/api/bizdev", workspace, headers);
+    const assessment = { title: "Review", type: "paid", preparedFor: "Solid Test Co", status: "draft", sections: ["safe"], strengths: [], opportunities: [], action: {}, questions: [], assumptions: [], unknowns: [], sources: [] };
+    const record = { schema_version: 2, client_id: "swa-org1", profile: { business_name: "Solid Test Co" }, evidence: [{ id: "ev1" }], sources: [{ id: "ev1" }], extensions: { prospect_organization_id: "org1" } };
+    const result = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment, bgaRecord: record, calculationRequest: { calculation_id: "calc-test", input: { client_id: "swa-org1", model: "unit_economics", currency: "USD", period: "30 days", price: 100, fixed_dollar_variable_cost: 60 }, source_refs: [] } }, headers);
+    expect(result.status).toBe(200);
+    const parsed = JSON.parse(result.body.toString());
+    expect(parsed.integration.marketingPowerhouse.packageVersion).toBe("0.9.19");
+    expect(parsed.integration.marketingPowerhouse.expectedVersion).toBe("0.9.22");
+    expect(parsed.integration.marketingPowerhouse.exactVersionAvailable).toBe(false);
+    expect(parsed.integration.marketingPowerhouse.executedInference).toBe(false);
+    expect(parsed.integration.marketingPowerhouse.loadedSkills).toEqual(expect.arrayContaining(["source-intelligence", "brand-profile", "quality-review"]));
+    expect(parsed.integration.marketingPowerhouse.dependencyNeeded).toMatch(/0\.9\.22/);
+    expect(parsed.integration.businessGrowthAdvisor.packageVersion).toBe("0.8.0");
+    expect(parsed.integration.businessGrowthAdvisor.expectedVersion).toBe("0.9.0");
+    expect(parsed.integration.businessGrowthAdvisor.validationStatus).toBe("runtime-validated-version-mismatch");
+    expect(parsed.integration.businessGrowthAdvisor.reportStatus).toBe("runtime-report-version-mismatch");
+    expect(parsed.integration.businessGrowthAdvisor.intakeStatus).toBe("runtime-intake-version-mismatch");
+    expect(parsed.integration.businessGrowthAdvisor.calculationStatus).toBe("runtime-calculation-version-mismatch");
+    expect(parsed.bgaIntake.nextQuestions[0].question).toMatch(/outcome/i);
+    expect(parsed.bgaCalculation.output.contribution_per_unit).toBe("40");
+    expect(parsed.integration.businessGrowthAdvisor.calculationSupport.status).toBe("runtime-calculation-executed-version-mismatch");
+    expect(parsed.bgaReport.reportExcerpt).toContain("Runtime report");
+
+    const mpRuntime = path.join(fixtureRoot, "mp-runtime.py");
+    fs.writeFileSync(mpRuntime, `#!/usr/bin/env python3
+import json,sys
+req=json.load(sys.stdin)
+if req.get('operation')=='capabilities': print(json.dumps({'runtime': True}))
+elif req.get('operation')=='assess': print(json.dumps({'runtimeFindings': ['executed runtime finding'], 'clientSafe': True, 'workflowCoverage': [{'workflow': 'source intelligence', 'skill': 'source-intelligence', 'appliedChecks': ['source dates']}, {'workflow': 'brand and message clarity', 'skill': 'brand-profile', 'appliedChecks': ['client isolation']}, {'workflow': 'customer journey', 'skill': 'strategy', 'appliedChecks': ['customer next step']}, {'workflow': 'conversion and measurement', 'skill': 'local-services', 'appliedChecks': ['qualified inquiry baseline']}, {'workflow': 'quality review', 'skill': 'quality-review', 'appliedChecks': ['no padding']}]}))
+else:
+ print(json.dumps({'error': 'unknown operation'}), file=sys.stderr); sys.exit(2)
+`);
+    fs.chmodSync(mpRuntime, 0o755);
+    process.env.MP_RUNTIME_PATH = mpRuntime;
+    const executed = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment, bgaRecord: record }, headers);
+    const executedParsed = JSON.parse(executed.body.toString());
+    expect(executedParsed.integration.marketingPowerhouse.status).toBe("real-runtime-executed");
+    expect(executedParsed.integration.marketingPowerhouse.executedInference).toBe(true);
+    expect(executedParsed.integration.marketingPowerhouse.exactVersionAvailable).toBe(false);
+    expect(executedParsed.mpOutput.runtimeFindings).toEqual(["executed runtime finding"]);
+
+    const assessmentWithCalc = { ...assessment, intake: { goal: "Decide", currency: "USD", period: "30 days", unitPrice: "1000", variableCostPerJob: "650", units: "2", periodFixedCosts: "0" } };
+    const derived = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment: assessmentWithCalc, bgaRecord: record }, headers);
+    const derivedParsed = JSON.parse(derived.body.toString());
+    expect(derivedParsed.integration.businessGrowthAdvisor.calculationStatus).toBe("runtime-calculation-version-mismatch");
+    expect(derivedParsed.integration.businessGrowthAdvisor.calculationSupport.status).toBe("runtime-calculation-executed-version-mismatch");
+    const incompleteCalc = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment: { ...assessment, intake: { currency: "USD", unitPrice: "1000" } }, bgaRecord: record }, headers);
+    expect(JSON.parse(incompleteCalc.body.toString()).integration.businessGrowthAdvisor.calculationSupport.detail).toMatch(/missing or invalid.*period/i);
+
+    fs.writeFileSync(path.join(mpRoot, "plugin.json"), JSON.stringify({ name: "marketing-powerhouse", version: "0.9.22" }));
+    fs.writeFileSync(path.join(bgaRoot, "plugin.json"), JSON.stringify({ name: "business-growth-advisor", version: "0.9.0" }));
+    delete process.env.MP_RUNTIME_PATH;
+    const exact = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment: assessmentWithCalc, bgaRecord: record }, headers);
+    const exactParsed = JSON.parse(exact.body.toString());
+    expect(exactParsed.integration.marketingPowerhouse.status).toBe("skills-loaded-runtime-missing");
+    expect(exactParsed.integration.marketingPowerhouse.exactVersionAvailable).toBe(true);
+    expect(exactParsed.integration.marketingPowerhouse.executedInference).toBe(false);
+    expect(exactParsed.integration.businessGrowthAdvisor.validationStatus).toBe("runtime-validated");
+    expect(exactParsed.integration.businessGrowthAdvisor.reportStatus).toBe("runtime-report");
+    expect(exactParsed.integration.businessGrowthAdvisor.intakeStatus).toBe("runtime-intake");
+    expect(exactParsed.integration.businessGrowthAdvisor.calculationStatus).toBe("runtime-calculation");
+    expect(exactParsed.integration.businessGrowthAdvisor.calculationSupport.status).toBe("runtime-calculation-executed");
+    expect(JSON.stringify(exactParsed)).not.toMatch(/mp-adapter-fixture|\/tmp\/|\/home\//);
+
+    fs.writeFileSync(runtime, "print('not-json')\n");
+    const beforeMalformedStore = fs.readFileSync(dataFile, "utf8");
+    const malformed = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment, bgaRecord: record }, headers);
+    const malformedParsed = JSON.parse(malformed.body.toString());
+    expect(malformed.status).toBe(200);
+    expect(JSON.stringify(malformedParsed.integration.businessGrowthAdvisor)).toMatch(/malformed structured JSON|manual-required|not-run/);
+    expect(fs.readFileSync(dataFile, "utf8")).toBe(beforeMalformedStore);
+
+    const wrongIdentity = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment: { ...assessment, preparedFor: "Other Co" }, bgaRecord: record }, headers);
+    expect(wrongIdentity.status).toBe(400);
+    const crossClient = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment, bgaRecord: { ...record, evidence: [{ id: "ev2" }], sources: [{ id: "ev2" }] } }, headers);
+    expect(crossClient.status).toBe(400);
+    expect(JSON.parse(crossClient.body.toString()).error).toMatch(/outside the selected client/i);
+    const snapshotRecord = { ...record, evidence: [{ id: "evsnap" }], sources: [{ id: "evsnap" }] };
+    const validSnapshot = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment, bgaRecord: snapshotRecord, evidenceSnapshot: [{ id: "evsnap", organizationId: "org1", fact: "snapshot evidence" }] }, headers);
+    expect(validSnapshot.status).toBe(200);
+    const crossSnapshot = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "org1", assessment, bgaRecord: snapshotRecord, evidenceSnapshot: [{ id: "evsnap", organizationId: "org2", fact: "cross client" }] }, headers);
+    expect(crossSnapshot.status).toBe(400);
+  });
+
   test("research on a reserved demo domain records unavailable evidence instead of fabricating findings", async () => {
     const port = await start();
     const headers = await authHeaders(port);
@@ -134,6 +260,7 @@ describe("milestone 2 server boundaries", () => {
     expect(parsed.status).toBe("unavailable");
     expect(parsed.evidence.extractionStatus).toBe("unavailable");
     expect(parsed.evidence.fact).toMatch(/unavailable/i);
+    expect(["missing", "unavailable"]).toContain(parsed.evidence.accessState);
   });
 
   test("anonymous intake flags shared-website duplicates without altering existing branches", async () => {
@@ -210,9 +337,9 @@ describe("milestone 2 server boundaries", () => {
   });
 });
 
-test("client export payload excludes private briefing and pricing strategy", () => {
-  const payload = clientPayload({ title: "x", sections: ["client"], privateBriefing: { engagementRecommendation: "PRIVATE" }, internalPriceStrategy: "PRIVATE" });
-  expect(JSON.stringify(payload)).not.toMatch(/PRIVATE|privateBriefing|internalPriceStrategy/);
+test("client export payload excludes private briefing, sales information, integration provenance and pricing strategy", () => {
+  const payload = clientPayload({ title: "x", sections: ["client"], privateBriefing: { engagementRecommendation: "PRIVATE" }, internalPriceStrategy: "PRIVATE", integration: { businessGrowthAdvisor: { runtimePath: "PRIVATE_PATH" } }, adapterSynthesis: { businessGrowthAdvisorReport: { reportExcerpt: "PRIVATE_REPORT" } } });
+  expect(JSON.stringify(payload)).not.toMatch(/PRIVATE|privateBriefing|internalPriceStrategy|integration|adapterSynthesis/);
 });
 
 test("docx and pdf builders paginate long text and produce binary formats", async () => {
@@ -274,6 +401,59 @@ test("pinned research lookup returns only validated addresses", () => {
   lookup("other.test", {}, (error) => {
     expect(error.message).toMatch(/unpinned/i);
   });
+});
+
+
+test("exports distinguish fixture, owner, unavailable and successful retrieval without false checked claims", () => {
+  const at = "2026-12-27T12:00:00.000Z";
+  expect(sourceExportLine({ url: "https://fixture.example", observedAt: at, excerpt: "fixture", evidenceOrigin: "fixture", retrievalStatus: "fixture-not-retrieved", status: "observed" })).toMatch(/fixture example dated 2026-12-27; not retrieved/);
+  expect(sourceExportLine({ url: "https://owner.example", observedAt: at, excerpt: "owner", retrievalStatus: "owner-statement", status: "owner-reported" })).toMatch(/owner statement dated 2026-12-27; not independently retrieved/);
+  expect(sourceExportLine({ url: "https://blocked.example", observedAt: at, excerpt: "missing", retrievalStatus: "failed", status: "unavailable" })).toMatch(/not retrieved; evidence unavailable/);
+  expect(sourceExportLine({ url: "https://blocked.example", observedAt: at, excerpt: "blocked", retrievalStatus: "failed", status: "unavailable", accessState: "blocked" })).toMatch(/blocked by retrieval safeguards/);
+  expect(sourceExportLine({ url: "https://missing.example", observedAt: at, excerpt: "missing", retrievalStatus: "failed", status: "unavailable", accessState: "missing" })).toMatch(/missing or unreachable/);
+  expect(sourceExportLine({ url: "https://public.example", observedAt: at, excerpt: "retrieved", retrievalStatus: "retrieved", status: "observed" })).toMatch(/retrieved successfully 2026-12-27/);
+  expect(JSON.stringify([
+    sourceExportLine({ url: "https://fixture.example", observedAt: at, evidenceOrigin: "fixture" }),
+    sourceExportLine({ url: "https://owner.example", observedAt: at, status: "owner-reported" }),
+    sourceExportLine({ url: "https://blocked.example", observedAt: at, status: "unavailable" }),
+  ])).not.toMatch(/checked/i);
+});
+
+test("concise complimentary PDF remains one page and repeated recommendations are not duplicated", async () => {
+  const recommendation = "Add a prominent Request a Remodeling Estimate button near the top of the relevant page.";
+  const payload = {
+    title: "Business Growth Opportunity Review — Solid Rock Contracting",
+    type: "complimentary",
+    preparedFor: "Solid Rock Contracting",
+    branch: "Main",
+    preparedAt: "2026-12-27T12:00:00.000Z",
+    status: "draft",
+    demoData: true,
+    strengths: [{ text: "The page clearly explains remodeling services." }],
+    opportunities: [{ observation: "The contact step is below several long sections.", tryOrConfirm: recommendation, ownerQuestion: "Which project types are most profitable?" }],
+    action: { title: "Make the remodeling estimate action prominent", description: recommendation, measure: "For 30 days, compare qualified inquiries with the prior 30-day baseline." },
+    questions: ["Which project types are most profitable?", "How many estimate requests arrive in a typical month?"],
+    hypotheses: ["Simplify form inputs to project type, location and timeline.", "Track inquiry → appointment → estimate → job won."],
+    assumptions: ["All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred."],
+    unknowns: [],
+    sources: [{ url: "https://solidrockcontracting.example", observedAt: "2026-12-23T12:00:00.000Z", excerpt: "Fixture evidence", evidenceOrigin: "fixture", retrievalStatus: "fixture-not-retrieved", status: "observed" }],
+    sections: [],
+  };
+  const pdf = await buildPdfBuffer(payload);
+  const pageObjects = pdf.toString("latin1").match(/\/Type \/Page(?!s)/g) || [];
+  expect(pageObjects.length).toBe(1);
+  const text = docxChildren(clientPayload(payload)).map((item) => JSON.stringify(item)).join("\n");
+  expect(text.match(/Try or confirm/g)).toBeNull();
+  expect(text).toContain("fixture example dated");
+  expect(text).not.toMatch(/checked/i);
+});
+
+test("paid sections carry detailed plan rows once in branded export content", () => {
+  const row = "Days 1–30: Add the estimate action. Owner: Owner. Resources/cost: Hours unknown. Measure: Compare qualified inquiries. Stop rule: Pause if quality worsens.";
+  const payload = { title: "Paid", type: "paid", preparedFor: "Co", sections: ["summary", row], plan: [{ when: "Days 1–30", action: "Add the estimate action.", owner: "Owner", resources: "Hours unknown", measure: "Compare qualified inquiries.", stopRule: "Pause if quality worsens." }], sources: [], assumptions: [], unknowns: [], questions: [], priorities: [] };
+  const text = docxChildren(clientPayload(payload)).map((item) => JSON.stringify(item)).join("\n");
+  expect(text).toContain("Resources/cost: Hours unknown");
+  expect((text.match(/Days 1–30:/g) || []).length).toBe(2);
 });
 
 test("edited client preview is what branded exports render", async () => {
