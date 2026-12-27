@@ -1,4 +1,4 @@
-# Smart Web Advisors AI Business Development Assistant — Milestone 1
+# Smart Web Advisors AI Business Development Assistant — Milestones 1 and 2
 
 ## Repository and deployment match
 
@@ -11,6 +11,32 @@ Evidence and caution:
 - The user-supplied project identifier is `Larry-MarketingPowerhouse.P2PSites.com`. That exact host could not be content-verified from this VM because Cloudflare returned error 1010 to both that name and the previously recorded `larry-powerhouse.p2psites.com`. No DNS or production record was changed.
 - The repository has a remote `baseline/live-2026-12-21` branch containing production-only Creative Studio/fleet additions not present on `main`. The repository match is strong, but the canonical branch is unclear: `main` is the default branch while the deployment records match the live baseline. This Milestone 1 branch therefore uses the live baseline and targets it for review, so the diff does not include the unrelated production catch-up payload. The branch-baseline governance gap still needs Larry/reviewer confirmation before any merge or deployment.
 - `.github/workflows/ci.yml` runs on pull requests and pushes to `main` only. Pushing this feature branch does not deploy. The separate `swa-tool` repository documents Hostinger auto-deploy for that repository only and was treated as read-only.
+
+
+## Milestone 2 additions on this branch
+
+Milestone 2 is implemented on top of the Milestone 1 review head. It remains fictional/demo-only and non-deploying.
+
+What works now:
+
+- Evidence-aware complimentary reviews distinguish observed, owner-reported, calculated, hypothetical and unavailable evidence. Inbound interest is intent only, not a strength or business problem. Supported observations can produce a strength and a separate opportunity; unsupported industries are not padded with generic findings.
+- Operator-initiated public page research uses safe URL parsing, DNS/private-network checks, redirect limits, content-type limits, a 300 KB page cap, per-day quota accounting and instruction-like text filtering. Retrieval failures create explicitly unavailable evidence and a manual-evidence fallback; they never fabricate findings. Recurring research is modeled as disabled and cannot be enabled through workspace sync.
+- Manual evidence entry labels provenance, confidence, implications, owner questions and access limits.
+- Public staging review-request page: `/review-request`; JSON/form endpoint: `/api/public/review-request`. It includes a privacy notice, honeypot, rate limit, duplicate handling, and a separate optional marketing-consent checkbox. Submitting does not enroll the requester in marketing, send outreach or contact anyone.
+- Assessment generation now opens the assessment view immediately and shows business, branch, prepared date/time, status and type. The client preview is editable.
+- Branded DOCX and PDF export endpoints are authenticated. Exports use a client-safe payload that excludes private advisor briefing, sales strategy and pricing rationale. PDF pagination/footer behavior is regression-tested with long text; the complimentary export fits one page for the standard fictional examples.
+- Paid comprehensive assessments are blocked until scope and engagement are both confirmed. When confirmed, they include explicit unknowns, inquiry funnel math with open estimates separated from decided outcomes, contribution only when every job has revenue and variable cost, evidence conflicts, owners/resources/costs/stop rules, a 30/60/90-day plan and a 45-minute walkthrough agenda. No net-profit, cash or lost-sale claim is invented.
+- Private advisor briefing remains visible to the operator in a clearly marked section but is omitted from DOCX/PDF payloads and client text download.
+- Business Growth Advisor handoff produces a schema-v2 client record with nulls preserved, evidence/source references, a copyable prompt and manual JSON import. Imports validate schema and client identity before merging. No hosted API or installed 0.9.0 runtime is claimed.
+- Integration status distinguishes internal/manual fixture synthesis, manual handoff, unavailable configured runtime and disabled recurring research.
+
+Actual integration status:
+
+- Marketing Powerhouse: repository workflow/reference bundle 0.9.19; user-observed installed 0.9.22 was not available in this repository environment. This branch implements local structured synthesis and does not claim a live MP adapter call.
+- Business Growth Advisor: marketplace reference runtime observed 0.8.0; user-observed installed 0.9.0 was not available here. `BGA_RUNTIME_PATH` can point to a local `workflow.py`; without it validation is manual-labeled. A reference runtime capabilities call succeeded locally, but no production runtime or credential exists in this branch.
+- No provider enrollment, paid API usage, hosted plugin API, live schedule, crawl campaign or outreach exists.
+
+Milestone 2 regression coverage includes both corrected assessment cases, an unseen industry, unavailable sources, duplicate branches, unknown costs, open estimates/zero denominators, evidence conflicts, cross-client handoff isolation, authenticated exports, private-payload exclusion, public intake consent handling, research fallback, SSRF protections, injection-like text filtering and PDF pagination.
 
 ## What is working in this milestone
 
@@ -99,7 +125,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# 11 passed, 11 total; 72 passed, 72 total
+# Milestone 2 current: 12 passed, 12 total; 92 passed, 92 total
 
 npm run build
 # Compiled successfully
@@ -124,7 +150,7 @@ Decisions needed before Milestone 2:
 Revised effort estimate after inspecting the host and completing the first vertical slice:
 
 - Milestone 1 remaining hardening and hostname/authentication confirmation: 0.5–1 focused session.
-- Milestone 2 research evidence, inbound form, review DOCX and assessment workflow: 3–5 focused sessions.
+- Milestone 2 remaining review hardening, browser evidence review and integration/runtime provisioning if Larry supplies the real plugins: 1–2 focused sessions.
 - Milestone 3 supervised mailbox/outbox automation with compliance and reconciliation: 4–7 focused sessions.
 - Production hardening (true accounts, tenant isolation, deployment reconciliation, migration rehearsal): 2–4 focused sessions.
 
