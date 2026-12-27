@@ -97,12 +97,13 @@ function stableRecordKey(item, index) {
 
 const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches"];
 const TIMESTAMP_KEYS = new Set(["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"]);
+const ADDITIVE_DISPLAY_KEYS = new Set(["requestedService"]);
 let canonicalSeedCache = null;
 
 function stableMergeValue(value) {
   if (Array.isArray(value)) return value.map(stableMergeValue);
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.keys(value).sort().filter((key) => !TIMESTAMP_KEYS.has(key) && key !== "revision").map((key) => [key, stableMergeValue(value[key])]));
+    return Object.fromEntries(Object.keys(value).sort().filter((key) => !TIMESTAMP_KEYS.has(key) && !ADDITIVE_DISPLAY_KEYS.has(key) && key !== "revision").map((key) => [key, stableMergeValue(value[key])]));
   }
   return value;
 }

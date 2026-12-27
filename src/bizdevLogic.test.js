@@ -188,6 +188,20 @@ test('conflict merge keeps newest assessments first and newer local content', ()
   expect(merged.assessments[0].content.sections[0]).toBe('local newer edit');
 });
 
+test('older cached demo records missing additive display fields remain canonical', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  const serverInbound = server.organizations.find((item) => item.id === 'inboundreviewrequest');
+  const localInbound = local.organizations.find((item) => item.id === 'inboundreviewrequest');
+  serverInbound.status = 'rejected';
+  serverInbound.updatedAt = '2026-01-01T00:00:00.000Z';
+  delete localInbound.requestedService;
+  localInbound.updatedAt = '2026-01-03T00:00:00.000Z';
+  local.updatedAt = '2026-01-03T00:00:00.000Z';
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.organizations.find((item) => item.id === 'inboundreviewrequest').status).toBe('rejected');
+});
+
 test('newer explicit resume wins over an older paused copy', () => {
   const server = seedDemoState();
   server.paused = true;
