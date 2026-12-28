@@ -221,7 +221,8 @@ npm install
 npm run build
 # optional private exact runtimes, with paths supplied only in the operator environment:
 #   MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path>
-#   BGA_PLUGIN_PATH=<private Business Growth Advisor 0.9.0 path>
+#   BGA_PLUGIN_PATH=<private Business Growth Advisor 0.9.0 package path>
+#   or BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path>
 PORT=3001 STUDIO_PASSWORD=<choose-a-local-password> STUDIO_AUTH_REQUIRED=1 node server.js
 # in another terminal, optionally with the same private plugin variables:
 node scripts/pilot-check.cjs
@@ -237,7 +238,7 @@ Five-minute walkthrough:
 6. Use **Import** for a small UTF-8 fictional CSV; inspect mapping, duplicate review and undo. Use **Inbound** for a staging `.example` request and confirm no marketing enrollment.
 7. Open **Results** and confirm demo-only counts remain separated from sent/replied/booked/won claims. There are no live sends.
 
-Pilot checklist covered by `scripts/pilot-check.cjs`: authenticated access isolation, demo seed, inbound intake, duplicate branch preservation, opt-out blocking, transparent scores, local editable drafts, complimentary and paid assessment generation, explicit Qwen/MP fallback or validated loopback inference when configured, BGA runtime/manual status, branded PDF/DOCX exports, restart persistence, backup creation, rollback in isolated data, no-send behavior, fictional-domain isolation and demo pipeline counts. The script exits nonzero if a check fails and writes `private-pilot-report.json` inside its isolated pilot directory.
+Pilot checklist covered by `scripts/pilot-check.cjs`: authenticated access isolation, demo seed, inbound intake, duplicate branch preservation, opt-out blocking, transparent scores, local editable drafts, exact approval invalidation without sends, CSV import preview/duplicate/suppression/undo behavior, complimentary and paid assessment generation, explicit Qwen/MP fallback or validated loopback inference when configured, BGA runtime/manual status, branded PDF/DOCX exports, restart persistence, backup creation, exact backup restoration and server reload after rollback in isolated data, no-send behavior, fictional-domain isolation and demo pipeline counts. The script exits nonzero if a check fails and writes `private-pilot-report.json` inside its isolated pilot directory.
 
 Explicit launch blockers after a passing pilot:
 
@@ -254,7 +255,12 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2.5 dedupe/capacity/quality follow-up: 12 passed, 12 total; 129 passed, 129 total; no Jest open-handle warning
+# Milestone 2.5/private-pilot follow-up: 12 passed, 12 total; 134 passed, 134 total; no Jest open-handle warning
+
+MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path> \
+BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path> \
+PILOT_ROOT=<isolated local pilot directory> node scripts/pilot-check.cjs
+# private fictional pilot: pass, 20 checks; loopback HTTP only, fictional .example records, no live inference claim unless a validated local model is configured
 
 npm run build
 # Compiled successfully

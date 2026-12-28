@@ -37,7 +37,7 @@ function loadEsModule(file) {
 }
 
 const logic = loadEsModule(path.join(SRC, "bizdevLogic.js"));
-const { mergeAdapterOutputs } = loadEsModule(path.join(SRC, "BusinessDevelopment.js"));
+const { mergeAdapterOutputs, previewImportRecords, addImportRows } = loadEsModule(path.join(SRC, "BusinessDevelopment.js"));
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -166,6 +166,50 @@ async function main() {
     const noSentDrafts = seededDrafts.every((draft) => !draft.sentAt && !/sent|queued|delivered/.test(String(draft.status || "")));
     check("editable-drafts", seededDrafts.length >= 2 && noSentDrafts, `${seededDrafts.length} local editable drafts; no send state`);
 
+    workspace.suppressions.push({ id: "sup_pilot_import", email: "owner@suppressedimport.example", domain: "suppressedimport.example", phone: "", reason: "opt-out", createdAt: new Date().toISOString(), source: "pilot setup" });
+    const csvText = [
+      "name,website,email,phone,industry,serviceArea,referralPartner",
+      "Pilot Import Co,pilotimport.example,owner@pilotimport.example,,Home Services,Demo County,",
+      "Solid Rock Contracting,solidrockcontracting.example,owner@solidrockcontracting.example,,Home Services,Demo County,",
+      "Suppressed Import Co,suppressedimport.example,owner@suppressedimport.example,,Retail,Demo County,",
+      ",missingcontact.example,,,Home Services,Demo County,",
+    ].join("\n");
+    const parsedCsv = logic.parseCsv(csvText);
+    const importMapping = { name: "name", website: "website", email: "email", phone: "phone", industry: "industry", serviceArea: "serviceArea", referralPartner: "referralPartner" };
+    const preview = previewImportRecords(parsedCsv.records, importMapping, workspace);
+    const importable = preview.filter((row) => !row.errors.length && !row.duplicate);
+    addImportRows(workspace, importable, preview.length, "pilot-import.csv");
+    workspace = await saveWorkspace(port, workspace, headers);
+    const pilotImported = workspace.organizations.find((org) => org.name === "Pilot Import Co");
+    const suppressedImported = workspace.organizations.find((org) => org.name === "Suppressed Import Co");
+    const solidCount = workspace.organizations.filter((org) => org.name === "Solid Rock Contracting").length;
+    const importBatch = workspace.importBatches.find((batch) => batch.fileName === "pilot-import.csv");
+    check("import-duplicates-optouts", Boolean(pilotImported && suppressedImported?.status === "suppressed" && importBatch) && solidCount === 2 && importable.length === 2, `${importable.length} rows imported; duplicate Solid row skipped; suppressed import stayed suppressed; malformed row rejected`);
+    if (importBatch) {
+      importBatch.undone = true;
+      workspace.organizations = workspace.organizations.filter((org) => !importBatch.organizationIds.includes(org.id));
+      workspace.contacts = workspace.contacts.filter((contact) => !importBatch.contactIds.includes(contact.id));
+      workspace = await saveWorkspace(port, workspace, headers);
+      const undoPreservedSuppression = workspace.suppressions.some((item) => item.id === "sup_pilot_import");
+      check("import-undo", importBatch.undone === true && !workspace.organizations.some((org) => importBatch.organizationIds.includes(org.id)) && undoPreservedSuppression, "import undo removed only imported rows and preserved suppression");
+    }
+
+    const editableDraft = workspace.drafts[0];
+    if (editableDraft) {
+      editableDraft.status = "approved-local";
+      editableDraft.approvalValid = true;
+      workspace.approvals.push({ id: "approval_pilot_exact", draftId: editableDraft.id, organizationId: editableDraft.organizationId, subject: editableDraft.subject, body: editableDraft.body, recipient: "owner@solidrockcontracting.example", sender: "Larry — manual copy/export only", channel: "email", timing: "not-scheduled", approvedAt: new Date().toISOString(), immutable: true });
+      const approvedBody = editableDraft.body;
+      editableDraft.body = `${editableDraft.body}\nPilot edit.`;
+      editableDraft.approvalValid = false;
+      editableDraft.updatedAt = new Date().toISOString();
+      workspace = await saveWorkspace(port, workspace, headers);
+      const savedDraft = workspace.drafts.find((draft) => draft.id === editableDraft.id);
+      const approval = workspace.approvals.find((item) => item.id === "approval_pilot_exact");
+      const noExternalSend = !savedDraft.sentAt && !approval.sentAt && approval.timing === "not-scheduled";
+      check("draft-approval-invalidation-no-send", savedDraft.approvalValid === false && approval.body === approvedBody && noExternalSend, "exact approval snapshot immutable; edit invalidated approval; approval/send fields caused zero sends");
+    }
+
     async function integrateAndStore(org, content, type) {
       const handoff = logic.buildBgaHandoff(workspace, org, content);
       const evidenceSnapshot = workspace.evidence.filter((item) => item.organizationId === org.id);
@@ -239,7 +283,9 @@ async function main() {
       const backup = path.join(root, backups[backups.length - 1]);
       const rollback = spawnSync(process.execPath, [path.join(__dirname, "bizdev-rollback.cjs"), backup], { encoding: "utf8" });
       const restored = fs.existsSync(dataFile) ? fs.readFileSync(dataFile, "utf8") : "";
-      check("rollback", rollback.status === 0 && restored.includes("workspaces"), `rollback exit ${rollback.status}; ${path.basename(backup)} restored in isolated pilot data`);
+      const exactRestore = restored === fs.readFileSync(backup, "utf8");
+      const afterRollback = json(await request(port, "GET", "/api/bizdev", null, headers));
+      check("rollback", rollback.status === 0 && exactRestore && Array.isArray(afterRollback.organizations), `rollback exit ${rollback.status}; exact backup restore ${exactRestore}; server reloaded ${afterRollback.organizations?.length || 0} organizations`);
     }
 
     const allFictional = workspace.organizations.every((org) => !org.domain || org.domain.endsWith(".example")) && workspace.contacts.every((contact) => !contact.email || contact.email.endsWith(".example"));
