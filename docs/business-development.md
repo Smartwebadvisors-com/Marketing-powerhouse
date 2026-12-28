@@ -1,4 +1,4 @@
-# Smart Web Advisors AI Business Development Assistant — Milestones 1 and 2
+# Smart Web Advisors AI Business Development Assistant — Milestones 1, 2 and 2.5
 
 ## Repository and deployment match
 
@@ -32,11 +32,31 @@ What works now:
 
 Actual integration status:
 
-- Marketing Powerhouse: repository workflow/reference bundle 0.9.19; user-observed installed 0.9.22 was not available in this repository environment. This branch implements local structured synthesis and does not claim a live MP adapter call.
-- Business Growth Advisor: marketplace reference runtime observed 0.8.0; user-observed installed 0.9.0 was not available here. `BGA_RUNTIME_PATH` can point to a local `workflow.py`; without it validation is manual-labeled. A reference runtime capabilities call succeeded locally, but no production runtime or credential exists in this branch.
+- Marketing Powerhouse: exact private package `0.9.22` is verified for local adapter use. Fifteen skill files load server-side; no executable assessment/model inference runtime is included or claimed. The committed `0.9.19` bundle remains only a labeled fallback when exact files are absent.
+- Business Growth Advisor: exact private package `0.9.0` is verified for local adapter use. Its workflow runtime interface reports `0.7.0`; capabilities, intake, validation, assessment report and calculation executed through the app in local fictional-data smoke tests. The older `0.8.0` reference is no longer auto-discovered or required.
 - No provider enrollment, paid API usage, hosted plugin API, live schedule, crawl campaign or outreach exists.
 
 Milestone 2 regression coverage includes both corrected assessment cases, an unseen industry, unavailable sources, duplicate branches, unknown costs, open estimates/zero denominators, evidence conflicts, cross-client handoff isolation, authenticated exports, edited-preview export behavior, private-payload exclusion, owner-reported intake staying out of findings, public intake consent/privacy handling, stale-save conflicts, research fallback, DNS-pinned SSRF protections, injection-like text filtering, touch-target sizing and PDF pagination.
+
+## Milestone 2.5 adapter additions on this branch
+
+Milestone 2.5 remains fictional/demo-only and non-deploying. It does not upload or commit private plugin source archives.
+
+What works now:
+
+- Server-side adapter checks are configurable and visible in plain English. Marketing Powerhouse uses `MP_PLUGIN_PATH`/`MARKETING_POWERHOUSE_PLUGIN_PATH` for an authorized plugin directory and optional `MP_RUNTIME_PATH`/`MP_RUNTIME_ARGS` for a JSON stdin/stdout runtime. If no directory is configured, the already committed project bundle `src/plugin-bundle.json` is loaded as authorized reference material.
+- Marketing Powerhouse exact package `0.9.22` was privately supplied and verified locally. Source-intelligence, brand-profile, strategy/customer-journey, local-services/conversion, prospecting and quality-review skill files are loaded and hashed server-side. This is real skill loading, not model inference. No executable assessment/model inference runtime is present in the handoff, so live inference remains unavailable and is labeled as such; no simulated live success is shown.
+- Business Growth Advisor exact package `0.9.0` was privately supplied and verified locally. `BGA_RUNTIME_PATH` can point to its supported local `workflow.py`; the adapter exercises capabilities, schema-v2 intake, validation, report generation and, only with explicit financial scenario inputs, calculation. Inputs and outputs are bounded JSON objects with a timeout, fixed operation allowlist, no shell interpolation and no request-controlled runtime paths.
+- Exact endpoint smoke verification through the app succeeded locally: BGA `0.9.0` package with runtime interface `0.7.0` executed intake, validation, report and a paid unit-economics calculation; the fictional $1,000 price / $650 variable-cost scenario returned contribution per unit `350`. The missing-data inbound case executed intake/validation/report with readiness `needs_confirmation`, 4 readiness gaps, 3 intake questions and no calculation. Arithmetic is not business validation.
+- Complimentary and paid generation call the server integration endpoint while using the current operator workspace. Evidence snapshots are validated to the selected client only, are never written by the endpoint, and cannot reference another client's evidence. Per-client identity, assessment business and BGA client ID mismatches are rejected.
+- Adapter output is private operator provenance. Client DOCX/PDF/text payloads exclude integration metadata, runtime paths, advisor notes, pricing/sales strategy and private briefing.
+- Evidence wording now distinguishes successful retrieval, fixture examples that were not retrieved, owner statements, blocked evidence, missing/unreachable evidence and unavailable evidence. Reports only claim retrieval when retrieval succeeded.
+- Inbound complimentary review remains interest-only and uses a friendly intake summary, one decision question and one useful evidence request instead of repeated unavailable fields.
+- The paid plan keeps the prominent remodeling-estimate recommendation once in the structured plan, uses concise 30/60/90 ownership/resources/measure/stop-rule lines, separates the two labeled hypotheses, and removes repeated recommendation text and near-duplicate questions.
+- Branded PDF exports use buffered accurate page totals, a Unicode font when available, punctuation cleanup, heading space reservation and duplicate recommendation suppression. The concise complimentary sample remains one page.
+- Optional paid unit-economics inputs are scenario inputs only. Empty or unknown currency, period, price or cost fields do not become profit claims and do not run a calculation.
+
+Milestone 2.5 regression coverage adds adapter version mismatch, configured executable runtime execution, missing/unconfigured runtime, BGA capabilities/intake/validation/report/calculation, evidence-snapshot client isolation, cross-client rejection, derived and incomplete financial inputs, retrieval-state export labels, accurate one-page complimentary export behavior, duplicate recommendation suppression, private integration provenance exclusion, evidence changes in an unseen industry, and zero-send preservation.
 
 ## What is working in this milestone
 
@@ -68,14 +88,46 @@ Milestone 2 regression coverage includes both corrected assessment cases, an uns
 | Source | Version/commit inspected | Working interface or pattern | Reused? | Evidence | Gap / fallback |
 | --- | --- | --- | --- | --- | --- |
 | `Marketing-powerhouse` | live baseline `4e96c8a`; default `main` `5300f91` also inspected | React 19 + Express, `server/studio.js` auth and JSON persistence, existing plugin/fleet workflows | Yes | tests/build below | Default main is stale relative to the live baseline; merge governance requires review |
-| `src/plugin-bundle.json` | bundle `0.9.19`, marketplace commit `a6d720ae…` | quality/campaign/prospecting instruction bundle | Reference only | existing Powerhouse workflow tests pass | User kit observed installed package `0.9.22`; repository bundle is `0.9.19`, so no direct integration claimed |
+| `src/plugin-bundle.json` | bundle `0.9.19`, marketplace commit `a6d720ae…` | source-intelligence, brand, strategy/journey, conversion and quality instruction bundle | Yes — loaded server-side as labeled guidance | adapter tests and endpoint smoke verification | Required package is `0.9.22`; loaded instructions are not executed inference |
 | `swa-plugin-marketplace` | `b5410e3` | downloadable plugin ZIPs; Marketing Powerhouse ZIP is also `0.9.19` | Instructions/reference only | inspected inventory and archives | Archives are not web APIs; no unreviewed archive executed |
 | Email Conversion Architect | `0.2.1+bundle.7785…` | concise invitation/copy guidance | Conceptual only | inspected archive metadata | Not a runtime API |
 | Inbox Ready Email Architect | `0.3.1+bundle.0db1…` | email review guidance | Conceptual only | inspected archive metadata | Not a runtime API |
 | Directconnect | `613d540` | Supabase user-scoped contacts, statuses, source filtering | Patterns only | inspected `src/pages/Contacts.tsx` | Separate CRM/users/records; no migration or second CRM |
 | cited | `b8f6cf7` | SSRF-safe public scan concept, dated scan facts and scoring | Not used in M1 | inspected README and `src/lib/scan/analyze.ts` | Optional provider interface belongs to M2; no visibility score used as revenue-loss evidence |
 | swa-tool | `1346aca` | auto-deploy warning/reference | No | inspected README | Treated read-only; no deployment trigger used |
-| Business Growth Advisor runtime | user kit says `0.9.0` local Python JSON interface | Not present in this repository | No | not found locally in inspected host repo | Manual handoff gap remains |
+| Business Growth Advisor runtime | exact privately supplied `0.9.0`; workflow runtime interface `0.7.0` | local Python JSON stdin/stdout `workflow.py` operations | Yes — exact local runtime through server adapter | endpoint smoke: capabilities/intake/validation/report/calculation executed | Source remains private/outside version control; no hosted or durable storage claimed |
+
+## Private adapter setup guide
+
+Private plugin sources must remain outside version control, static assets, browser bundles, logs, client exports and pull requests. `/vendor` and `SWA-Milestone-*.zip` are ignored locally, but the preferred install location is an operator-controlled directory outside the repository.
+
+1. Verify the archive checksums locally before use. In this handoff one filename had a ZIP filename-encoding mismatch; its bytes matched the listed checksum, the filename was normalized locally, and all 144 listed files then passed `sha256sum -c`.
+2. Extract privately; do not copy the archive or source tree into `src`, `public`, `build`, a commit, a PR description or generated client reports.
+3. Start the server with version-pinned environment variables, replacing the illustrative install root only on the operator machine:
+
+```sh
+MP_PLUGIN_PATH=<authorized-local-plugin-path> \
+BGA_RUNTIME_PATH=<authorized-local-workflow-runtime-path> \
+node server.js
+```
+
+`BGA_PLUGIN_PATH`/`BUSINESS_GROWTH_ADVISOR_PLUGIN_PATH` may instead point to the exact package root. Do not set `MP_RUNTIME_PATH` unless a separate executable assessment interface has been reviewed; loading skill text is not inference. No ChatGPT credential is assumed or transferred.
+4. Open **Integration status**. Expected exact local status is MP package `0.9.22` with skills loaded and inference not executed, plus BGA package `0.9.0`, runtime interface `0.7.0`, capabilities verified. Any version mismatch, missing runtime or malformed output remains labeled and manual fallback continues.
+5. Filesystem paths are redacted from adapter API responses. Runtime hashes/versions and operation provenance remain visible to the operator only; client exports exclude integration provenance entirely.
+
+## Actual vs fallback verification matrix
+
+| Area | Result in local fictional-data verification | Execution type | Remaining limitation |
+| --- | --- | --- | --- |
+| MP package/manifest | `0.9.22` exact, 15 skills loaded and hashed | Real local file loading through app endpoint | No assessment/model inference runtime included |
+| MP workflow contract | structured evidence/recommendation synthesis produced with source, brand, journey, conversion and quality checks | Labeled deterministic fallback guided by loaded skills | Not model inference; requires verified free/local model endpoint or explicit approved model interface |
+| MP utilities | campaign/social utility scripts inventoried but not run | Not applicable to assessment contract | No false utility execution claimed |
+| BGA capabilities | package `0.9.0`, runtime interface `0.7.0`, capabilities verified | Real local runtime execution through app endpoint | Local only; no hosted/durable storage |
+| BGA intake/validation/report | exact runtime statuses `runtime-intake`, `runtime-validated`, `runtime-report` | Real execution through app endpoint | Missing inputs remain gaps/questions |
+| BGA paid calculation | fictional scenario returned contribution per unit `350` | Real execution through app endpoint | Scenario arithmetic only, not validation/ROI/profit |
+| BGA missing-data complimentary case | readiness `needs_confirmation`, 4 gaps, 3 intake questions, calculation not run | Real execution through app endpoint | Correctly awaits owner evidence |
+| Version mismatch/missing/malformed runtime | covered by fixture regressions | Labeled fallback/error handling | Exact private fixtures are not committed |
+| Client exports | deterministic DOCX/PDF rendering of edited previews | Real local export generation | Visual source documents are structure references, not embedded assets |
 
 ## Migration and rollback
 
@@ -125,7 +177,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2 current: 12 passed, 12 total; 102 passed, 102 total
+# Milestone 2.5 current: 12 passed, 12 total; 107 passed, 107 total
 
 npm run build
 # Compiled successfully
@@ -136,6 +188,8 @@ The test suite covers demo seed shape, normalization, duplicate/shared-domain de
 ## UI demo verification
 
 A browser-driven local demo was recorded against the unauthenticated `/api/bizdev` fallback. It verified the five fictional candidates, requested-review ordering, source/evidence/score display, draft approval invalidation with immutable approval history, zero-send approval behavior, rejection, simulated interested reply, complimentary review generation, pause controls, and desktop/tablet/mobile responsiveness (1440px, 768px and 390px). No horizontal overflow was found; measured controls and inputs met the 44px/16px responsive checks.
+
+Milestone 2.5 exact-runtime browser verification used the production build, isolated fictional `.example` data and privately configured local adapters. It verified automatic assessment opening, MP `0.9.22` exact skill loading with no inference, BGA `0.9.0` / runtime `0.7.0` real intake/validation/report/calculation, contribution per unit `350` for the fictional scenario, inbound intent-only handling, corrected evidence wording, edited-preview DOCX/PDF authority, accurate PDF page totals, readable Unicode punctuation, detailed 30/60/90 owner/resources/cost/measure/stop-rule rows, the 45-minute agenda, responsive behavior at 1440/768/390, no private path/archive leakage in UI or exports, and zero sends/external outreach. A focused closure retest confirmed detailed plan rows appear exactly once in edited exports.
 
 ## Remaining decisions and revised estimate
 
@@ -150,7 +204,7 @@ Decisions needed before Milestone 2:
 Revised effort estimate after inspecting the host and completing the first vertical slice:
 
 - Milestone 1 remaining hardening and hostname/authentication confirmation: 0.5–1 focused session.
-- Milestone 2 remaining review hardening, browser evidence review and integration/runtime provisioning if Larry supplies the real plugins: 1 focused session.
+- Milestone 2.5 remaining review hardening and production-install reconciliation: 0.5–1 focused session.
 - Milestone 3 supervised mailbox/outbox automation with compliance and reconciliation: 4–7 focused sessions.
 - Production hardening (true accounts, tenant isolation, deployment reconciliation, migration rehearsal): 2–4 focused sessions.
 

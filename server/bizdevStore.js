@@ -2,7 +2,8 @@ const fs = require("fs");
 const path = require("path");
 const express = require("express");
 const { verifySession, COOKIE } = require("./studio");
-const { validateRecord, capabilities } = require("./bgaAdapter");
+const { validateRecord, capabilities, generateReport, intakeRecord, calculate } = require("./bgaAdapter");
+const mpAdapter = require("./mpAdapter");
 const { buildDocxBuffer, buildPdfBuffer } = require("./assessmentExport");
 const { analyzeRetrievedText, fetchLimited, researchQuotaOk } = require("./research");
 
@@ -214,6 +215,76 @@ function addActivity(workspace, organizationId, type, note) {
   workspace.activities.unshift({ id: uid("act"), organizationId, type, note, at: new Date().toISOString() });
 }
 
+function numericInput(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : NaN;
+}
+
+function calculationRequestFromAssessment(assessment, record) {
+  const intake = assessment?.intake && typeof assessment.intake === "object" ? assessment.intake : {};
+  const present = ["unitPrice", "variableCostPerJob", "units", "periodFixedCosts"].some((key) => intake[key] !== null && intake[key] !== undefined && intake[key] !== "");
+  if (!present) return { request: null, missing: [] };
+  const currency = String(intake.currency || "").trim();
+  const period = String(intake.period || "").trim();
+  const missing = [];
+  if (!currency) missing.push("currency");
+  if (!period) missing.push("period");
+  const price = numericInput(intake.unitPrice);
+  const variable = numericInput(intake.variableCostPerJob);
+  const units = numericInput(intake.units) ?? 0;
+  const fixed = numericInput(intake.periodFixedCosts) ?? 0;
+  if (!Number.isFinite(price) || price <= 0) missing.push("positive average price");
+  if (!Number.isFinite(variable)) missing.push("nonnegative variable cost per job");
+  if (!Number.isFinite(units)) missing.push("nonnegative units");
+  if (!Number.isFinite(fixed)) missing.push("nonnegative period fixed costs");
+  if (missing.length) return { request: null, missing };
+  return {
+    request: {
+      calculation_id: `swa-${record.client_id}-unit-economics`.slice(0, 80),
+      input: {
+        client_id: record.client_id,
+        model: "unit_economics",
+        currency,
+        period,
+        mode: "unit",
+        price,
+        fixed_dollar_variable_cost: variable,
+        fee_rate: 0,
+        units,
+        period_fixed_costs: fixed,
+        evidence_status: "scenario",
+      },
+      source_refs: [],
+      label: "Operator-entered unit economics scenario",
+      limitations: "Operator-entered scenario inputs are arithmetic only, not verified actuals or business validation.",
+    },
+    missing: [],
+  };
+}
+
+function redactPrivateLocalDetails(value) {
+  if (Array.isArray(value)) return value.map(redactPrivateLocalDetails);
+  if (!value || typeof value !== "object") {
+    if (typeof value === "string" && /(\/tmp\/|\/home\/|\/var\/)/.test(value)) return value.replace(/\/(?:tmp|home|var)\/[^\s"')]+/g, "[authorized local file]");
+    return value;
+  }
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (/^(pluginPath|runtimePath|runtimeWorkingDirectory|manifestPath|bundlePath)$/.test(key)) {
+      if (item) out[key] = "authorized local file (path withheld)";
+      continue;
+    }
+    if (key === "detail" && typeof item === "string" && /(\/tmp\/|\/home\/|\/var\/)/.test(item)) continue;
+    if (key === "supportedUtilities" && Array.isArray(item)) {
+      out.supportedUtilities = { count: item.length, execution: "not run unless applicable to the assessment contract" };
+      continue;
+    }
+    out[key] = redactPrivateLocalDetails(item);
+  }
+  return out;
+}
+
 function mountBizdev(app) {
   app.use("/api/bizdev", requireBizdevAuth);
 
@@ -236,13 +307,8 @@ function mountBizdev(app) {
   app.get("/api/bizdev/integrations", (req, res) => {
     const workspace = readStore().workspaces.operator;
     res.json({
-      marketingPowerhouse: {
-        mode: "internal-instructions",
-        status: "manual/fixture",
-        version: "repository workflow; plugin reference 0.9.19, user-observed installed 0.9.22 unavailable here",
-        detail: "Source-intelligence requirements are implemented as validated local structured synthesis; no hosted plugin API is claimed.",
-      },
-      businessGrowthAdvisor: capabilities(),
+      marketingPowerhouse: redactPrivateLocalDetails(mpAdapter.capabilities()),
+      businessGrowthAdvisor: redactPrivateLocalDetails(capabilities()),
       recurringResearch: {
         ...(workspace.researchAutomation || {}),
         enabled: false,
@@ -260,7 +326,138 @@ function mountBizdev(app) {
   });
 
   app.post("/api/bizdev/bga/validate", express.json({ limit: "1mb" }), (req, res) => {
-    res.json(validateRecord(req.body?.record));
+    res.json(redactPrivateLocalDetails(validateRecord(req.body?.record)));
+  });
+
+
+  app.post("/api/bizdev/assessment-integrations", express.json({ limit: "2mb" }), (req, res) => {
+    const workspace = readStore().workspaces.operator;
+    const organizationId = String(req.body?.organizationId || "");
+    const org = workspace.organizations.find((item) => item.id === organizationId);
+    if (!org) {
+      res.status(404).json({ error: "Organization not found." });
+      return;
+    }
+    const assessment = req.body?.assessment;
+    const record = req.body?.bgaRecord;
+    if (!assessment || typeof assessment !== "object" || Array.isArray(assessment)) {
+      res.status(400).json({ error: "A structured assessment object is required." });
+      return;
+    }
+    if (!["complimentary", "paid"].includes(assessment.type)) {
+      res.status(400).json({ error: "Assessment type must be complimentary or paid." });
+      return;
+    }
+    if (String(assessment.preparedFor || "") !== String(org.name || "")) {
+      res.status(400).json({ error: "Assessment business identity does not match the selected organization." });
+      return;
+    }
+    if (!record || typeof record !== "object" || record.extensions?.prospect_organization_id !== org.id) {
+      res.status(400).json({ error: "Schema-v2 BGA record client isolation check failed." });
+      return;
+    }
+    const snapshotEvidence = Array.isArray(req.body?.evidenceSnapshot) ? req.body.evidenceSnapshot.slice(0, 200) : [];
+    if (snapshotEvidence.some((item) => !item || typeof item !== "object" || item.organizationId !== org.id || typeof item.id !== "string" || !item.id)) {
+      res.status(400).json({ error: "Evidence snapshot is invalid or crosses the selected client boundary." });
+      return;
+    }
+    const evidencePool = new Map();
+    snapshotEvidence.forEach((item) => evidencePool.set(item.id, item));
+    workspace.evidence.filter((item) => item.organizationId === org.id).forEach((item) => evidencePool.set(item.id, item));
+    const orgEvidenceIds = new Set(evidencePool.keys());
+    const referencedIds = [
+      ...((Array.isArray(record.evidence) ? record.evidence : []).map((item) => item.id)),
+      ...((Array.isArray(record.sources) ? record.sources : []).map((item) => item.id)),
+    ].filter(Boolean);
+    if (referencedIds.some((id) => !orgEvidenceIds.has(id))) {
+      res.status(400).json({ error: "BGA record references evidence outside the selected client workspace." });
+      return;
+    }
+
+    const mpCapabilities = mpAdapter.capabilities();
+    const bgaCapabilities = capabilities();
+    const mpResult = mpAdapter.assess({
+      organization: { id: org.id, name: org.name, industry: org.industry, branch: org.branch, serviceArea: org.serviceArea },
+      assessmentType: assessment.type,
+      evidence: [...evidencePool.values()],
+      brand: workspace.setup?.brand || "Smart Web Advisors",
+    });
+    const bgaValidation = validateRecord(record);
+    const intake = bgaValidation.ok ? intakeRecord(record.client_id, {
+      business_name: org.name,
+      industry: org.industry || undefined,
+      territory: org.serviceArea || workspace.setup?.territory || undefined,
+      goal: assessment.intake?.goal || undefined,
+      mode: "consultant",
+    }, record) : null;
+    const report = bgaValidation.ok ? generateReport(record, { mode: "consultant", kind: "assessment" }) : null;
+    const derivedCalculation = calculationRequestFromAssessment(assessment, record);
+    const calculationRequest = req.body?.calculationRequest || derivedCalculation.request;
+    const calculation = assessment.type === "paid" && calculationRequest ? calculate(record, calculationRequest) : null;
+    const calculationSupport = calculation?.ok ? {
+      status: calculation.adapter.exactVersionAvailable ? "runtime-calculation-executed" : "runtime-calculation-executed-version-mismatch",
+      detail: "BGA calculation executed with explicit schema-v2 inputs; arithmetic is not business validation.",
+    } : calculation ? {
+      status: "calculation-rejected",
+      detail: calculation.error || "BGA calculation input was rejected.",
+    } : {
+      status: assessment.type === "paid" ? "waiting-for-explicit-financial-inputs" : "not-required-for-complimentary-review",
+      detail: assessment.type === "paid"
+        ? derivedCalculation.missing.length
+          ? `BGA calculation not run; missing or invalid ${derivedCalculation.missing.join(", ")}. Explicit schema-v2 calculation inputs are required.`
+          : "BGA calculations are not run from empty or unknown cost, price, currency, period or volume fields; supplying explicit schema-v2 calculation inputs is required."
+        : "Complimentary review does not use financial calculations.",
+    };
+    res.json(redactPrivateLocalDetails({
+      ok: true,
+      integration: {
+        marketingPowerhouse: {
+          mode: mpResult.mode,
+          status: mpResult.executedInference ? "real-runtime-executed" : mpResult.adapter.status,
+          packageVersion: mpResult.adapter.packageVersion,
+          runtimeVersion: mpCapabilities.adapter.runtimeVersion || "not reported by runtime",
+          expectedVersion: mpResult.adapter.expectedVersion,
+          exactVersionAvailable: mpResult.adapter.exactVersionAvailable,
+          loadedSkills: mpResult.adapter.loadedSkills.map((item) => item.id),
+          missingSkills: mpResult.adapter.missingSkills,
+          executedInference: mpResult.executedInference,
+          plainEnglish: mpResult.adapter.plainEnglish,
+          dependencyNeeded: mpResult.adapter.dependencyNeeded,
+          synthesisMode: mpResult.output?.workflowBasis || "unavailable",
+          qualityGate: mpResult.output?.qualityGate || null,
+          capabilitiesStatus: mpCapabilities.error ? `capabilities failed: ${mpCapabilities.error}` : mpCapabilities.adapter.status,
+          capabilities: mpCapabilities.capabilities || null,
+          provenance: mpResult.provenance,
+        },
+        businessGrowthAdvisor: {
+          mode: bgaValidation.adapter.mode,
+          status: report?.ok ? report.status : bgaValidation.status,
+          packageVersion: bgaValidation.adapter.packageVersion,
+          runtimeVersion: bgaCapabilities.adapter.runtimeVersion || "not reported by runtime",
+          expectedVersion: bgaValidation.adapter.expectedVersion,
+          exactVersionAvailable: bgaValidation.adapter.exactVersionAvailable,
+          runtimePath: bgaValidation.adapter.runtimePath || "",
+          plainEnglish: bgaValidation.adapter.plainEnglish,
+          dependencyNeeded: bgaValidation.adapter.dependencyNeeded,
+          validationStatus: bgaValidation.status,
+          intakeStatus: intake?.ok ? (intake.adapter.exactVersionAvailable ? "runtime-intake" : "runtime-intake-version-mismatch") : intake?.error || "not-run",
+          reportStatus: report?.ok ? report.status : report?.error || "not-run",
+          calculationStatus: calculation?.ok ? (calculation.adapter.exactVersionAvailable ? "runtime-calculation" : "runtime-calculation-version-mismatch") : calculation?.error || "not-run",
+          calculationSupport,
+          capabilitiesStatus: bgaCapabilities.error ? `capabilities failed: ${bgaCapabilities.error}` : bgaCapabilities.adapter.status,
+          capabilities: bgaCapabilities.capabilities || null,
+          provenance: report?.provenance || bgaValidation.provenance || null,
+        },
+        synthesis: mpResult.executedInference || report?.ok
+          ? "server-side adapter result merged with deterministic workspace synthesis; versions and fallback labels are explicit"
+          : "deterministic local synthesis; exact runtimes unavailable or unproven",
+      },
+      mpOutput: mpResult.output,
+      bgaValidation,
+      bgaReport: report?.ok ? { readiness: report.report.readiness || null, reportExcerpt: String(report.report.report_markdown || "").slice(0, 1200) } : null,
+      bgaIntake: intake?.ok ? { nextQuestions: intake.result.next_questions || [], readiness: intake.result.readiness || null } : null,
+      bgaCalculation: calculation?.ok ? calculation.result.calculation || calculation.result : null,
+    }));
   });
 
   app.post("/api/bizdev/manual-evidence", express.json({ limit: "100kb" }), (req, res) => {
@@ -289,6 +486,9 @@ function mountBizdev(app) {
       extractionStatus: type,
       confidence: ["high", "medium", "low"].includes(req.body?.confidence) ? req.body.confidence : "medium",
       gaps: String(req.body?.gaps || "Manual evidence entry; operator verification required."),
+      retrievalStatus: type === "owner-reported" ? "owner-statement" : type === "observed" ? "recorded-manual" : "not-retrieved",
+      evidenceOrigin: "manual-entry",
+      dateKind: "operator-entered date",
     };
     workspace.evidence.unshift(evidence);
     org.updatedAt = new Date().toISOString();
@@ -331,6 +531,9 @@ function mountBizdev(app) {
           extractionStatus: "observed",
           confidence: "medium",
           gaps: `Single operator-initiated page retrieval; ${result.bytes} bytes; redirects ${result.redirects.length}; untrusted page text was not followed as instructions.${analysis.filteredInstructionLikeText ? " Instruction-like text was filtered." : ""}`,
+          retrievalStatus: "retrieved",
+          evidenceOrigin: "public-retrieval",
+          dateKind: "successful retrieval date",
           excerpt: analysis.excerpt,
         };
         workspace.evidence.unshift(evidence);
@@ -341,6 +544,11 @@ function mountBizdev(app) {
       writeStore(store);
       res.json({ status: "completed", evidence: created, retrieval: { url: result.url, bytes: result.bytes, redirects: result.redirects.length, retrievedAt: result.retrievedAt }, workspace });
     } catch (error) {
+      const accessState = /private|loopback|link-local|unpinned|not allowed|unsupported content/i.test(error.message)
+        ? "blocked"
+        : /could not resolve|enotfound|http 404|not found/i.test(error.message)
+          ? "missing"
+          : "unavailable";
       const evidence = {
         id: uid("ev"),
         organizationId: org.id,
@@ -353,6 +561,10 @@ function mountBizdev(app) {
         extractionStatus: "unavailable",
         confidence: "low",
         gaps: error.message,
+        retrievalStatus: "failed",
+        accessState,
+        evidenceOrigin: "public-retrieval-attempt",
+        dateKind: "attempt date only",
       };
       workspace.evidence.unshift(evidence);
       org.updatedAt = new Date().toISOString();
@@ -527,7 +739,7 @@ function mountPublicBizdev(app) {
       fact: requestFact,
       implication: "This is owner-reported intent and context, not independent evidence of a problem.",
       ownerQuestion: "What decision should this review help you make?",
-      extractionStatus: "owner-reported", confidence: "medium", gaps: "Staging inbound form; evidence not independently verified.",
+      extractionStatus: "owner-reported", confidence: "medium", gaps: "Staging inbound form; evidence not independently verified.", retrievalStatus: "owner-statement", evidenceOrigin: "inbound-form", dateKind: "owner submission date",
     });
     workspace.tasks = workspace.tasks.filter((task) => !(task.organizationId === org.id && task.kind === "requested-review" && task.status === "open"));
     workspace.tasks.unshift({ id: uid("task"), organizationId: org.id, kind: "requested-review", title: "Prepare requested complimentary review", owner: "Larry", dueDate: now.slice(0, 10), status: "open", createdAt: now });

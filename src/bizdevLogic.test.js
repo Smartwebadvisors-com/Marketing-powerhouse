@@ -225,8 +225,14 @@ test('inbound review request is intent only and setup assumptions stay unconfirm
   expect(review.sections.join('\n')).toMatch(/intent only/i);
   expect(review.sections.join('\n')).not.toMatch(/what already works: the owner asked/i);
   const score = scoreOrganization(state, org);
+  expect(score.total).toBe(50);
   expect(score.components.find((c) => c.key === 'serviceFit').reason).toMatch(/demo or unconfirmed/i);
   expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(0);
+  expect(review.sections.join('\n')).toMatch(/Thank you for requesting/);
+  expect(review.sections.join('\n')).toMatch(/One useful evidence request/);
+  expect(review.sections.join('\n')).not.toMatch(/What already works: Unavailable/);
+  expect(review.sections.join('\n')).not.toMatch(/checked/i);
+  expect(review.sections.join('\n')).toMatch(/fixture example dated .*not retrieved/i);
 });
 
 test('owner-reported booking difficulty asks for evidence instead of recommending the fix', () => {
@@ -255,8 +261,13 @@ test('solid rock evidence separates explanation strength from buried estimate op
   expect(review.questions.join(' ')).toMatch(/profitable/i);
   expect(review.questions.join(' ')).toMatch(/spare capacity/i);
   const score = scoreOrganization(state, org);
+  expect(score.total).toBe(80);
   expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(30);
   expect(score.evidenceSufficiency).toBe('supported-opportunity');
+  expect(review.questions).toHaveLength(5);
+  expect([...review.questions, ...review.opportunities.map((item) => item.ownerQuestion || '')].join(' ')).not.toMatch(/Which jobs would you like more of this season/i);
+  expect(review.sections.join('\n')).not.toMatch(/What to try or confirm/i);
+  expect(review.sections.join('\n')).not.toMatch(/checked/i);
   expect(findDuplicateGroups(state).some((group) => group.organizationIds.includes('solidrockcontracting-east'))).toBe(true);
 });
 
@@ -296,6 +307,9 @@ test('missing costs prevent profit claims and confirmed paid scope produces a 30
   expect(assessment.funnel.winRate).toBe(0.5);
   expect(assessment.contribution.contributionPerJob).toBe(500);
   expect(assessment.sections.join(' ')).toMatch(/Days 1–30/);
+  expect(assessment.sections.join(' ')).toMatch(/Owner: Owner/);
+  expect(assessment.sections.join(' ')).toMatch(/Resources\/cost:/);
+  expect(assessment.sections.join(' ')).toMatch(/Stop rule:/);
   expect(assessment.sections.join(' ')).not.toMatch(/net profit/i);
   expect(assessment.privateBriefing.engagementRecommendation).toBeTruthy();
   expect(assessment.sections.join(' ')).not.toContain(assessment.privateBriefing.engagementRecommendation);
