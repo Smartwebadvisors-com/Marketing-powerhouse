@@ -167,7 +167,7 @@ function distinctCriticalDetails(candidate, existing) {
   const labels = ["measure", "stop rule", "resources/cost", "owner"];
   return labels.some((label) => {
     const segments = original.map((text) => {
-      const match = text.match(new RegExp(`${label.replace("/", "\/")}:\\s*([^.]+)`));
+      const match = text.match(new RegExp(`${label}:\\s*([^.]+)`));
       return match ? compareText(match[1]) : "";
     });
     if (!segments[0] || !segments[1] || segments[0] === segments[1]) return false;
