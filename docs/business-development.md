@@ -285,7 +285,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 3 simulated-outreach follow-up: 13 passed, 13 total; 150 passed, 150 total; no Jest open-handle warning
+# Milestone 3 simulated-outreach follow-up: 13 passed, 13 total; 153 passed, 153 total; no Jest open-handle warning
 
 MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path> \
 BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path> \

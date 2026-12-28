@@ -53,6 +53,10 @@ export function outreachIdempotencyKey(message) {
   return `outreach:${message.organizationId}:${message.step}:${outreachApprovalHash(message)}`;
 }
 
+function exactApprovedSnapshot(message) {
+  return stableStringify(outreachSnapshot(message)) === stableStringify(message?.approvedSnapshot || {});
+}
+
 function audit(state, message, type, detail, at = isoNow()) {
   state.outreachAudit = Array.isArray(state.outreachAudit) ? state.outreachAudit : [];
   state.outreachAudit.unshift({
@@ -118,8 +122,8 @@ export function outreachEligibility(state, message, now = isoNow(), adapters = n
   const org = (state.organizations || []).find((item) => item.id === message.organizationId);
   const contact = contactFor(state, message.organizationId);
   if (!org) return { ok: false, final: true, reason: "missing-organization" };
-  if (state.mode === "demo" && (!/\.example$/i.test(normalizeEmail(message.recipient)) || !/\.example$/i.test(normalizeDomain(org.domain || "")))) {
-    return { ok: false, final: true, reason: "demo-requires-fictional-example-recipient" };
+  if (!/\.example$/i.test(normalizeEmail(message.recipient)) || !/\.example$/i.test(normalizeDomain(org.domain || "")) || !/\.example$/i.test(normalizeEmail(message.sender || ""))) {
+    return { ok: false, final: true, reason: "simulation-requires-fictional-example-addresses" };
   }
   if (state.paused) return { ok: false, final: false, reason: "workspace-paused" };
   if (isSuppressed(state, org, contact ? [contact] : [])) return { ok: false, final: true, reason: "suppressed" };
@@ -167,11 +171,11 @@ export function createOutreachSequence(state, organizationId, now = isoNow()) {
     throw new Error("This business already has an active supervised outreach sequence.");
   }
   if (org.interested || org.reviewRequested) throw new Error("Interested or requested-review businesses go to the review lane, not an outreach sequence.");
-  const probe = { organizationId, recipient: contact.email, scheduledFor: now, step: 1, status: "draft", attempts: 0 };
+  const sender = "larry@smartwebadvisors.example";
+  const probe = { organizationId, recipient: contact.email, sender, scheduledFor: now, step: 1, status: "draft", attempts: 0 };
   const eligibility = outreachEligibility(next, probe, now);
   if (!eligibility.ok && eligibility.reason !== "not-due") throw new Error(`Cannot create outreach: ${eligibility.reason}`);
   const evidence = (next.evidence || []).find((item) => item.organizationId === organizationId);
-  const sender = next.mode === "demo" ? "larry@smartwebadvisors.example" : "Larry — manual copy/export only";
   const created = OUTREACH_STEPS.map((step) => {
     const copy = outreachCopy(next, org, evidence, step);
     const scheduledFor = addDays(now, step - 1);
@@ -220,6 +224,7 @@ export function editOutreachMessage(state, messageId, patch, now = isoNow()) {
   const message = (next.outreachMessages || []).find((item) => item.id === messageId);
   if (!message) throw new Error("Outreach message not found.");
   if (!["draft", "approved"].includes(message.status)) throw new Error("Only draft or approved-not-queued copy can be edited.");
+  if (message.stopReason) throw new Error("Stopped follow-up is retained only as an audit record and cannot be edited.");
   ["subject", "body", "recipient", "sender", "timing", "scheduledFor"].forEach((key) => {
     if (patch[key] !== undefined) message[key] = clean(patch[key]);
   });
@@ -284,7 +289,7 @@ export function queueOutreachMessage(state, messageId, now = isoNow()) {
     audit(next, message, "queue-idempotent", "Message was already queued; no duplicate outbox entry created", now);
     return next;
   }
-  if (message.status !== "approved" || !message.approvalValid || outreachApprovalHash(message) !== message.approvalHash) {
+  if (message.status !== "approved" || !message.approvalValid || outreachApprovalHash(message) !== message.approvalHash || !exactApprovedSnapshot(message)) {
     throw new Error("Only unedited exact approved content can be queued.");
   }
   const eligibility = outreachEligibility(next, message, now);
@@ -351,7 +356,7 @@ export function dispatchOutreach(state, options = {}) {
       }
       return;
     }
-    if (outreachApprovalHash(message) !== message.approvalHash) {
+    if (outreachApprovalHash(message) !== message.approvalHash || !exactApprovedSnapshot(message)) {
       markFinal(next, message, entry, "failed", "dispatch blocked: approval no longer matches exact content/recipient/channel/sender/timing", now, adapters);
       results.push({ messageId: message.id, status: "failed", reason: "approval-mismatch" });
       return;
@@ -498,6 +503,13 @@ export function recordOutreachEvent(state, event, now = isoNow()) {
       }
     }
   });
+  (next.tasks || []).forEach((task) => {
+    if (task.organizationId === organizationId && String(task.kind || "").startsWith("outreach-day-") && task.status === "open") {
+      task.status = "cancelled";
+      task.note = `Cancelled after simulated ${type}; no further follow-up is allowed`;
+      task.updatedAt = now;
+    }
+  });
   audit(next, message || { organizationId }, `stop-${type}`, `${type} event recorded; all remaining follow-up is stopped`, now);
   emitLocalAdapters(next, message || { organizationId }, `outreach-${type}`, record.detail, null, now);
   return next;
@@ -547,16 +559,17 @@ export function createSimulatedOutreachAdapters(options = {}) {
         const providerMessageId = `simmail_${shortHash({ idempotencyKey, recipient: message.recipient })}`;
         let response;
         let hiddenOutcome = "delivered";
-        if (options.mailOutcome === "timeout" && timeoutCount === 0) {
-          timeoutCount += 1;
+        const scripted = Array.isArray(options.mailOutcomes) && options.mailOutcomes.length ? options.mailOutcomes[Math.min(timeoutCount, options.mailOutcomes.length - 1)] : null;
+        timeoutCount += 1;
+        if (scripted === "timeout" || (!scripted && options.mailOutcome === "timeout" && timeoutCount === 1)) {
           response = { outcome: "timeout", error: "simulated timeout before delivery confirmation" };
-        } else if (options.mailOutcome === "failed") {
+        } else if (scripted === "failed" || (!scripted && options.mailOutcome === "failed")) {
           response = { outcome: "failed", transient: options.transient !== false, error: options.failureReason || "simulated transient mail failure" };
           hiddenOutcome = "failed";
         } else {
           response = { outcome: "accepted", delivery: { outcome: "delivered" } };
         }
-        sent.set(idempotencyKey, { providerMessageId, response, hiddenOutcome });
+        if (response.outcome !== "failed" || response.transient === false) sent.set(idempotencyKey, { providerMessageId, response, hiddenOutcome });
         return { ...response, providerMessageId };
       },
       reconcile(providerMessageId) {

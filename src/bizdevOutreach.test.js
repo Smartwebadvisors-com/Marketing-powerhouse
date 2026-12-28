@@ -8,6 +8,7 @@ import {
   outreachApprovalHash,
   outreachEligibility,
   outreachFunnelMetrics,
+  outreachIdempotencyKey,
   overrideOutreachMessage,
   queueOutreachMessage,
   reconcileOutreach,
@@ -168,6 +169,28 @@ test("reply optout bounce complaint booking and conversion stop remaining follow
   expect(message(complaint, 5).status).toBe("suppressed");
 });
 
+test("stopped follow-up tasks are cancelled and audit records are not editable", () => {
+  let state = createSequence();
+  state = approveAndQueue(state, 1);
+  state = dispatchOutreach(state, { now: NOW, adapters: createSimulatedOutreachAdapters() }).state;
+  state = recordOutreachEvent(state, { organizationId: "solidrockcontracting", type: "reply" }, LATER);
+  expect(state.tasks.filter((item) => item.organizationId === "solidrockcontracting" && item.status === "cancelled").length).toBeGreaterThan(0);
+  const stopped = (state.outreachMessages || []).find((item) => item.step === 5);
+  expect(() => editOutreachMessage(state, stopped.id, { subject: "changed" }, LATER)).toThrow(/audit record/i);
+});
+
+test("manual mode also permits only fictional example senders recipients and domains", () => {
+  let state = createSequence();
+  state.mode = "manual";
+  expect(() => approveOutreachMessage(state, message(state, 1).id, NOW)).not.toThrow();
+  state = createSequence();
+  state.mode = "manual";
+  const first = (state.outreachMessages || []).find((item) => item.step === 1);
+  first.recipient = "owner@real-business.com";
+  first.idempotencyKey = outreachIdempotencyKey(first);
+  expect(() => approveOutreachMessage(state, first.id, NOW)).toThrow(/fictional example/i);
+});
+
 test("transient failure retries within bounded attempts then delivers", () => {
   let count = 0;
   const healthy = { ok: true, simulated: true };
@@ -241,6 +264,16 @@ test("demo mode fail-closes non-example recipients before approval or queue", ()
   let state = createSequence();
   state = editOutreachMessage(state, message(state, 1).id, { recipient: "owner@realdomain.com" }, NOW);
   expect(() => approveOutreachMessage(state, message(state, 1).id, NOW)).toThrow(/fictional example/i);
+});
+
+test("simulated adapter supports scripted transient retry without treating it as an accepted replay", () => {
+  const adapters = createSimulatedOutreachAdapters({ mailOutcomes: ["failed", "accepted"] });
+  let state = createSequence();
+  state = approveAndQueue(state, 1);
+  state = dispatchOutreach(state, { now: NOW, adapters }).state;
+  expect(message(state, 1).status).toBe("queued");
+  state = dispatchOutreach(state, { now: LATER, adapters }).state;
+  expect(message(state, 1).status).toBe("delivered");
 });
 
 test("bounded attempts end failed instead of retrying forever", () => {
