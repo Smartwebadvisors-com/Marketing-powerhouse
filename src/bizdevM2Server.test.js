@@ -810,6 +810,14 @@ test("baseline-repeat MP rewording is rejected while an evidence-grounded implem
   const repeatedGate = mpAdapter.evaluateConsultingQuality(repeated, input);
   expect(repeatedGate.valid).toBe(false);
   expect(repeatedGate.errors.join(" ")).toMatch(/beyond rewording/);
+  const restatedEvidenceOnly = validEstimateModelOutput();
+  restatedEvidenceOnly.ownerSummary = "The page explains remodeling services but the estimate action is buried, and the owner reported an unusual zebra-colored postcard.";
+  restatedEvidenceOnly.recommendations[0].description = baseline.action.description;
+  restatedEvidenceOnly.recommendations[0].measure = baseline.action.measure;
+  restatedEvidenceOnly.recommendations[0].hypotheses = [...baseline.action.hypotheses];
+  const restatedGate = mpAdapter.evaluateConsultingQuality(restatedEvidenceOnly, input);
+  expect(restatedGate.valid).toBe(false);
+  expect(restatedGate.errors.join(" ")).toMatch(/beyond rewording/);
   const usefulGate = mpAdapter.evaluateConsultingQuality(validEstimateModelOutput(), input);
   expect(usefulGate.valid).toBe(true);
 

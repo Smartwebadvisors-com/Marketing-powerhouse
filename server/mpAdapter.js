@@ -569,8 +569,6 @@ function safeStrings(value) {
 
 function consultingOutputText(output) {
   return [
-    output?.ownerSummary,
-    ...safeObjects(output?.evidenceFindings).map((item) => item.text),
     ...safeObjects(output?.recommendations).flatMap((item) => [item.title, item.description, item.measure, ...safeStrings(item.hypotheses)]),
     ...safeStrings(output?.tradeoffs),
     ...safeObjects(output?.planActions).flatMap((item) => [item.action, item.owner, item.resources, item.measure, item.decisionRule]),
@@ -594,12 +592,21 @@ function consultingBaselineText(input = {}) {
   ].filter(Boolean).join("\n");
 }
 
+function usefulConsultingClause(clause) {
+  const actionVerb = /\b(?:assign|record|track|measure|compare|check|verify|ask|decide|choose|link|place|add|use|send|collect|review|stop|pause|revise|expand|continue|focus|delay)\b/i;
+  const decisionObject = /\b(?:action|button|link|path|source|service|status|tracking|measure|baseline|evidence|example|resource|owner|inquiry|quality|decision|form|page|screenshot)\b/i;
+  const implementation = actionVerb.test(clause) && decisionObject.test(clause);
+  const decisionRule = /\b(?:if|when)\b/i.test(clause) && actionVerb.test(clause);
+  const tradeoff = /\b(?:trade-?off|instead|rather than|until|without)\b/i.test(clause) && actionVerb.test(clause);
+  const targetedQuestion = /\b(?:what|which|who|how)\b/i.test(clause) && /\b(?:ask|decide|choose|clarify|example|evidence|decision)\b/i.test(clause);
+  return implementation || decisionRule || tradeoff || targetedQuestion;
+}
+
 function hasUsefulEvidenceGroundedAddition(output, input = {}) {
   const baselineText = consultingBaselineText(input);
   const baseline = new Set(significantTokens(baselineText, 0));
-  const actionable = /\b(?:if|when|assign|record|track|measure|compare|check|verify|ask|decide|choose|link|place|add|use|send|collect|review|stop|pause|revise|expand|continue|focus|delay|without|quality|owner|weekly)\b/i;
   return outputClausePieces(consultingOutputText(output)).some((clause) => {
-    if (!actionable.test(clause)) return false;
+    if (!usefulConsultingClause(clause)) return false;
     if (clauseNoveltyRatio(clause, baselineText) < 0.45) return true;
     let streak = 0;
     return significantTokens(clause, 0).some((word) => {
