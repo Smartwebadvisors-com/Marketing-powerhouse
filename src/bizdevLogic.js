@@ -162,7 +162,7 @@ function distinctCriticalDetails(candidate, existing) {
   if (numbers[0].size && numbers[1].size && [...numbers[0]].some((item) => !numbers[1].has(item))) return true;
   const devices = original.map((text) => new Set((text.match(/\b(?:mobile|desktop|tablet|phone)\b/g) || [])));
   if (devices[0].size && devices[1].size && [...devices[0]].some((item) => !devices[1].has(item))) return true;
-  const actor = original.map((text) => (text.match(/\b(?:owner|staff|team|employee)\b/g) || []).join(" "));
+  const actor = original.map((text) => [...new Set(text.match(/\b(?:owner|staff|team|employee)\b/g) || [])].sort().join(" "));
   if (actor[0] && actor[1] && actor[0] !== actor[1]) return true;
   const labels = ["measure", "stop rule", "resources/cost", "owner"];
   return labels.some((label) => {

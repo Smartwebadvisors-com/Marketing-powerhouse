@@ -409,6 +409,7 @@ test('generated document dedupe removes paraphrased repeats but preserves distin
   expect(clientTextRepeat('Record source, service and qualified status for each inquiry.', 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.')).toBe(false);
   expect(clientTextRepeat('Days 1–30: place the estimate action first. Owner: owner. Measure: compare qualified inquiries. Stop rule: pause if quality drops.', 'Days 31–60: place the estimate action first. Owner: owner. Measure: compare qualified inquiries. Stop rule: expand only after outcomes are recorded.')).toBe(false);
   expect(clientTextRepeat('The mobile estimate button is below the service details, so phone visitors may miss it.', 'The desktop estimate button is below the service details, so desktop visitors may miss it.')).toBe(false);
+  expect(clientTextRepeat('If the owner owner tracks inquiry source and qualified status weekly, verify completion quality.', 'If the owner tracks inquiry source and qualified status weekly, verify completion quality.')).toBe(true);
   const state = seedDemoState();
   const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
   const review = complimentaryReview(state, org);
