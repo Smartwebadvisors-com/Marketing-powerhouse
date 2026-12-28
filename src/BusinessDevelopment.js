@@ -88,6 +88,12 @@ function intakeSupportClientBlocks(support) {
   ].filter((block) => block.text && !/\.\./.test(block.text));
 }
 
+function decisionInsightClientBlocks(insight) {
+  if (!insight || insight.status !== "propose-insight") return [];
+  const text = `Hypothesis: ${cleanSentence(insight.hypothesis)} ${cleanSentence(insight.alternativeExplanation)} ${cleanSentence(insight.questionOrTest)} ${cleanSentence(insight.answerDependentChange)}`;
+  return [{ kind: "emphasis", text }];
+}
+
 export function mergeAdapterOutputs(content, data) {
   const readinessGaps = data.bgaReport?.readiness?.gaps || data.bgaValidation?.runtime?.readiness?.gaps || [];
   const adapterUnknowns = readinessGaps.slice(0, 3).map((gap) => `BGA schema-v2 readiness: ${gap.field} unknown — ${gap.reason}`);
@@ -115,6 +121,7 @@ export function mergeAdapterOutputs(content, data) {
     const insertion = [];
     const observationInsertion = [];
     const hypothesisInsertion = [];
+    const insightBlocks = decisionInsightClientBlocks(data.mpOutput.decisionInsight);
     if (data.mpOutput.ownerSummary) observationInsertion.push({ kind: "paragraph", text: data.mpOutput.ownerSummary });
     (data.mpOutput.evidenceFindings || []).forEach((item) => observationInsertion.push({ kind: "bullet", text: clientFacingEvidenceText(item.text) }));
     const evidenceCorpus = JSON.stringify([...(content.sources || []).map((item) => item.excerpt || ""), ...(content.strengths || []).map((item) => item.text || ""), ...(content.opportunities || []).map((item) => `${item.observation || ""} ${item.implication || ""}`)]);
@@ -126,7 +133,7 @@ export function mergeAdapterOutputs(content, data) {
     });
     if (hasDiagnostic) {
       const diagnostic = data.mpOutput.diagnosticStep;
-      insertion.unshift({ kind: "emphasis", text: `Diagnostic: ${cleanSentence(diagnostic.step)} Failure consequences: ${cleanSentence(diagnostic.decisionIfFails)} Working-route consequence: ${cleanSentence(diagnostic.decisionIfWorks)} This shows ${lowerInitial(diagnostic.learn)}.` });
+      insertion.unshift({ kind: "emphasis", text: `Diagnostic: ${cleanSentence(diagnostic.step)} Failure: ${cleanSentence(diagnostic.decisionIfFails)} Working: ${cleanSentence(diagnostic.decisionIfWorks)}${insightBlocks.length ? "" : ` This shows ${lowerInitial(diagnostic.learn)}.`}` });
     }
     if (content.type === "paid") {
       const decisionInsertion = [...observationInsertion, ...insertion, ...hypothesisInsertion];
@@ -152,7 +159,7 @@ export function mergeAdapterOutputs(content, data) {
     } else {
       const intakeOnly = content.intakeOnly === true;
       const intakeBlocks = intakeOnly && data.mpOutput.intakeSupport ? intakeSupportClientBlocks(data.mpOutput.intakeSupport) : [];
-      const actionBlocks = intakeOnly ? [...filterNovelClientBlocks(observationInsertion, []), ...(intakeBlocks.length ? intakeBlocks : insertion), ...hypothesisInsertion] : insertion;
+      const actionBlocks = intakeOnly ? [...filterNovelClientBlocks(observationInsertion, []), ...(intakeBlocks.length ? intakeBlocks : insertion), ...insightBlocks, ...hypothesisInsertion] : [...insertion, ...insightBlocks];
       clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "primary-action", "One improvement to try this week", actionBlocks);
       if (!intakeOnly) {
         const novelObservations = filterNovelClientBlocks(observationInsertion, clientDocument.blocks);
@@ -1123,14 +1130,14 @@ export default function BusinessDevelopment() {
                 {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.rejectedProposal ? <p><strong>Rejected proposal (redacted):</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.rejectedProposal)}</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.condensedFields || []).length ? <p><strong>Sentence-boundary condensed fields:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.condensedFields.join(", ")} (generated draft only; custom edits are never silently deleted)</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.normalizedFields || []).length ? <p><strong>Branch-condition normalized fields:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.normalizedFields.join(", ")} (redundant field-label wording removed without changing evidence)</p> : null}
-                <p><strong>Semantic value decision:</strong> semantically valid {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.semanticallyValid ? "yes" : "no"} · redundant {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.redundant ? "yes" : "no"} · added value {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.addedValue ? "yes" : "no"} · error stage {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.errorStage || "none"}</p>
+                <p><strong>Semantic value decision:</strong> semantically valid {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.semanticallyValid ? "yes" : "no"} · redundant {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.redundant ? "yes" : "no"} · added value {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.addedValue ? "yes" : "no"} · novel {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.novel ? "yes" : "no"} · consulting value {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.consultingValue ? "yes" : "no"} · error stage {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.errorStage || "none"}</p>
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.valueReasons || []).length ? <p><strong>Added-value assessment:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.valueReasons.join("; ")}</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.applicationLossFields || []).length ? <p><strong>Layout condensation lost meaning in:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.applicationLossFields.join(", ")}</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.repairedFields || []).length || (content.adapterSynthesis.marketingPowerhouseModelReview.contribution.preservedGoodFields || []).length ? <p><strong>Selective retry:</strong> repaired {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.repairedFields || []).join(", ") || "none"} · preserved correct {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.preservedGoodFields || []).join(", ") || "none"}</p> : null}
               </div> : null}
               {(content.adapterSynthesis.marketingPowerhouseModelReview.attemptReviews || []).length ? <details><summary>Per-attempt original/processed validation provenance</summary>
                 {content.adapterSynthesis.marketingPowerhouseModelReview.attemptReviews.map((attempt) => <div key={`attempt-${attempt.attempt}`}>
-                  <p><strong>Attempt {attempt.attempt}:</strong> semantically valid {attempt.semanticallyValid ? "yes" : "no"} · redundant {attempt.redundant ? "yes" : "no"} · added value {attempt.addedValue ? "yes" : "no"} · actual-use candidate {attempt.actualUseCandidate ? "yes" : "no"} · error stage {attempt.errorStage || "none"}</p>
+                  <p><strong>Attempt {attempt.attempt}:</strong> semantically valid {attempt.semanticallyValid ? "yes" : "no"} · redundant {attempt.redundant ? "yes" : "no"} · added value {attempt.addedValue ? "yes" : "no"} · novel {attempt.novel ? "yes" : "no"} · consulting value {attempt.consultingValue ? "yes" : "no"} · actual-use candidate {attempt.actualUseCandidate ? "yes" : "no"} · error stage {attempt.errorStage || "none"}</p>
                   <p><strong>Original meaning:</strong> {describeReviewValue(attempt.original)}</p>
                   <p><strong>Processed meaning:</strong> {describeReviewValue(attempt.processed)}</p>
                   {(attempt.valueReasons || []).length ? <p><strong>Added-value reasons:</strong> {attempt.valueReasons.join("; ")}</p> : null}

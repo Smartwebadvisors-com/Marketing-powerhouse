@@ -67,11 +67,13 @@ function summarize(testCase, run, result) {
     after: contribution.after || review.after || null,
     protectedAction: review.protectedFields?.action || "",
     protectedMeasure: review.protectedFields?.measure || "",
-    narrowAdvice: result.output?.intakeSupport || result.output?.diagnosticStep || null,
+    narrowAdvice: result.output?.decisionInsight || result.output?.intakeSupport || result.output?.diagnosticStep || null,
     classification: contribution.classification || (result.executedInference === true ? "accepted" : review.semanticErrors?.join(" ").match(/fragment|condensed|malformed|timeout|incomplete/i) ? "degraded" : "rejected"),
     semanticallyValid: contribution.semanticallyValid === true,
     redundant: contribution.redundant === true,
     addedValue: contribution.addedValue === true,
+    novel: contribution.novel === true,
+    consultingValue: contribution.consultingValue === true,
     valueReasons: contribution.valueReasons || [],
     errorStage: contribution.errorStage || "",
     applicationLossFields: contribution.applicationLossFields || [],
@@ -97,7 +99,7 @@ function summarize(testCase, run, result) {
   }
   const report = {
     generatedAt: new Date().toISOString(),
-    scope: "repeatable local-only Milestone 2.8 Windows/Qwen 7B benchmark; fictional records only; no external inference, sends or provider writes",
+    scope: "repeatable local-only Milestone 2.9 Windows/Qwen 7B benchmark; fictional records only; no external inference, sends or provider writes",
     fixedModelOptions: { temperature: 0.1, num_ctx: 8192, num_predict: 700, seed: 42 },
     configuredModel: process.env.MP_MODEL_NAME || "qwen2.5:7b-instruct",
     expectedDefaultModel: "qwen2.5:7b-instruct",
@@ -114,8 +116,8 @@ function summarize(testCase, run, result) {
     process.exitCode = 2;
     return;
   }
-  if (results.some((item) => !item.realLoopbackInferenceExecuted)) {
-    console.error("At least one fixed-seed fictional case fell back instead of using validated local model advice. Inspect rejectionReasons, classification and modelRuns in the JSON above; fallback is honest, not a pass.");
+  if (results.some((item) => !item.actuallyUsed)) {
+    console.error("At least one fixed-seed fictional case did not actually use validated added-value local model advice. Inspect rejectionReasons, classification, attemptReviews and modelRuns in the JSON above; fallback or explicit insufficient-evidence is honest, not a pass.");
     process.exitCode = 3;
   }
 })().catch((error) => {

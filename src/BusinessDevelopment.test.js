@@ -268,6 +268,13 @@ test('accepted MP output is routed once across observations action measurement a
         decisionIfWorks: "Separate route clicks from completed qualified requests to locate the drop-off.",
         learn: "Whether to fix the route or investigate qualification drop-off.",
       },
+      decisionInsight: {
+        status: "propose-insight",
+        hypothesis: "Customers may abandon after starting the route.",
+        alternativeExplanation: "Alternatively, customers might continue by phone or another channel.",
+        questionOrTest: "Ask whether one recent customer continued by phone or another channel after starting the route.",
+        answerDependentChange: "If they abandoned, investigate completion friction; if they switched channels, measure channel switching before changing placement.",
+      },
     },
   });
   const text = merged.sections.join('\n');
@@ -280,6 +287,10 @@ test('accepted MP output is routed once across observations action measurement a
   expect(occurrences('Request a Remodeling Estimate')).toBe(1);
   expect(occurrences('compare qualified estimate inquiries with the prior 30-day baseline')).toBe(1);
   expect(occurrences('test the existing estimate route on a phone')).toBe(1);
+  expect(text).toContain('Hypothesis: Customers may abandon after starting the route.');
+  expect(text).toContain('Alternatively, customers might continue by phone or another channel.');
+  expect(text).toContain('If they abandoned, investigate completion friction; if they switched channels, measure channel switching before changing placement.');
+  expect(text).not.toContain('This shows whether to fix the route');
   expect(occurrences('smartwebadvisors.com/contact/')).toBe(1);
   expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
   const hypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text === 'Hypotheses to verify — not findings');
@@ -308,6 +319,13 @@ test('accepted structured intake MP output asks the direct choice and evidence r
         secondDecisionPath: 'Test a revised first reply with one clear next step when the next step is unclear',
         limitation: 'One example is directional only and does not prove a pattern.',
       },
+      decisionInsight: {
+        status: "propose-insight",
+        hypothesis: "The next step may never have been offered in the first reply.",
+        alternativeExplanation: "Alternatively, the next step could have been clearly offered but hard to complete.",
+        questionOrTest: "Ask what happened immediately after the first reply in one redacted example.",
+        answerDependentChange: "If no next step was offered, revise the reply; if completion was hard, simplify that step.",
+      },
       recommendations: [{
         title: 'Choose the useful evidence',
         description: `${evidenceRequest} Use it to clarify whether the page message or the first response needs attention and decide whether to clarify the page offer or test a different first reply. One example is directional only and does not prove a pattern.`,
@@ -329,6 +347,8 @@ test('accepted structured intake MP output asks the direct choice and evidence r
   expect(text).not.toContain('Measure: No business result is claimed');
   expect(text).toContain('If the evidence points to the page or offer, clarify the offer and service scope on the public page.');
   expect(text).toContain('If it points to the first reply or next step, test a revised first reply with one clear next step.');
+  expect(text).toContain('Ask what happened immediately after the first reply in one redacted example.');
+  expect(text).toContain('If no next step was offered, revise the reply; if completion was hard, simplify that step.');
   expect((text.match(/decide whether/g) || []).length).toBeLessThanOrEqual(1);
   expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
 });
