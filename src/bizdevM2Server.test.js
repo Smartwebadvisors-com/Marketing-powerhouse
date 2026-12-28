@@ -785,6 +785,21 @@ test("semantic MP quality gate retries once and uses stronger validated complime
   }
 });
 
+test("malformed null model sections fail validation without aborting semantic review", () => {
+  const malformedOutput = {
+    ownerSummary: null,
+    evidenceFindings: [null, { text: "The estimate step is buried." }],
+    recommendations: [null],
+    tradeoffs: [null],
+    planActions: [null],
+    missingDecisionEvidence: [null],
+    agenda: [null],
+  };
+  const input = { assessmentType: "complimentary", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] };
+  expect(() => mpAdapter.evaluateConsultingQuality(malformedOutput, input)).not.toThrow();
+  expect(Array.isArray(mpAdapter.evaluateConsultingQuality(malformedOutput, input).errors)).toBe(true);
+});
+
 test("baseline-repeat MP rewording is rejected while an evidence-grounded implementation detail passes", () => {
   const baseline = estimateBaseline();
   const repeated = validEstimateModelOutput();

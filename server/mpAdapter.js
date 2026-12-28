@@ -559,16 +559,24 @@ function clauseNoveltyRatio(clause, baselineText) {
   return tokens.filter((token) => baseline.has(token)).length / tokens.length;
 }
 
+function safeObjects(value) {
+  return (Array.isArray(value) ? value : []).filter((item) => item && typeof item === "object" && !Array.isArray(item));
+}
+
+function safeStrings(value) {
+  return (Array.isArray(value) ? value : []).filter((item) => typeof item === "string");
+}
+
 function consultingOutputText(output) {
   return [
     output?.ownerSummary,
-    ...(output?.evidenceFindings || []).map((item) => item.text),
-    ...(output?.recommendations || []).flatMap((item) => [item.title, item.description, item.measure, ...(item.hypotheses || [])]),
-    ...(output?.tradeoffs || []),
-    ...(output?.planActions || []).flatMap((item) => [item.action, item.owner, item.resources, item.measure, item.decisionRule]),
-    ...(output?.missingDecisionEvidence || []),
-    ...(output?.agenda || []),
-  ].filter(Boolean).join("\n");
+    ...safeObjects(output?.evidenceFindings).map((item) => item.text),
+    ...safeObjects(output?.recommendations).flatMap((item) => [item.title, item.description, item.measure, ...safeStrings(item.hypotheses)]),
+    ...safeStrings(output?.tradeoffs),
+    ...safeObjects(output?.planActions).flatMap((item) => [item.action, item.owner, item.resources, item.measure, item.decisionRule]),
+    ...safeStrings(output?.missingDecisionEvidence),
+    ...safeStrings(output?.agenda),
+  ].filter((item) => typeof item === "string" && item.trim()).join("\n");
 }
 
 function consultingBaselineText(input = {}) {
