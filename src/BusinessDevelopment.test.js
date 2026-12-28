@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import BusinessDevelopment, { mergeAdapterOutputs } from './BusinessDevelopment';
-import { seedDemoState } from './bizdevLogic';
+import { complimentaryReview, estimateComplimentaryCapacity, seedDemoState } from './bizdevLogic';
 
 function mockFetch() {
   global.fetch = jest.fn((url, options = {}) => {
@@ -143,6 +143,10 @@ test('generating a review opens an editable client-safe assessment with exports 
   const editor = screen.getAllByLabelText(/Client section 1/i)[0];
   fireEvent.change(editor, { target: { value: 'Larry edited this client-safe section.' } });
   expect(editor.value).toBe('Larry edited this client-safe section.');
+  fireEvent.change(editor, { target: { value: `Larry edited this client-safe section. ${'x'.repeat(900)}` } });
+  expect(await screen.findByText(/exceed the one-page capacity estimate/i)).toBeInTheDocument();
+  expect(editor.value).toContain('Larry edited this client-safe section.');
+  fireEvent.change(editor, { target: { value: 'Larry edited this client-safe section.' } });
   const beforeDelete = screen.getAllByLabelText(/Client section /i).length;
   fireEvent.click(screen.getAllByRole('button', { name: /delete section/i })[0]);
   await waitFor(() => expect(screen.getAllByLabelText(/Client section /i)).toHaveLength(beforeDelete - 1));
@@ -209,9 +213,12 @@ test('validated MP local inference output replaces the complimentary determinist
       blocks: [
         { kind: 'heading', text: 'What is already clear' },
         { kind: 'paragraph', text: 'The page clearly explains remodeling services.' },
+        { kind: 'heading', text: 'What may be getting in the way', sectionKey: 'opportunities' },
+        { kind: 'paragraph', text: 'The contact step is buried below long sections.' },
         { kind: 'heading', text: 'One improvement to try this week' },
         { kind: 'paragraph', text: 'Original deterministic action' },
         { kind: 'emphasis', text: 'Measure: original measure' },
+        { kind: 'heading', text: 'Hypotheses to verify — not findings', sectionKey: 'hypotheses' },
         { kind: 'heading', text: 'Evidence limits' },
       ],
     },
@@ -231,10 +238,46 @@ test('validated MP local inference output replaces the complimentary determinist
   expect(merged.sections.join(' ')).toContain('Make the estimate action prominent');
   expect(merged.sections.join(' ')).toContain('Hypothesis, not finding');
   expect(merged.sections.join(' ')).not.toContain('Original deterministic action');
-  expect(flattened.indexOf('One improvement to try this week')).toBeLessThan(flattened.indexOf('The service description is clear, but the next step may be hard to notice.'));
+  expect(flattened.indexOf('The service description is clear, but the next step may be hard to notice.')).toBeLessThan(flattened.indexOf('One improvement to try this week'));
   expect(flattened.indexOf('The service description is clear, but the next step may be hard to notice.')).toBeLessThan(flattened.indexOf('Evidence limits'));
 });
 
+
+test('accepted MP output is routed once across observations action measurement and hypotheses', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const review = complimentaryReview(state, org);
+  const repeatedFormHypothesis = 'If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.';
+  const repeatedTrackingHypothesis = 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.';
+  const merged = mergeAdapterOutputs(review, {
+    integration: { marketingPowerhouse: { executedInference: true } },
+    mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 1, reason: 'validated useful addition used' },
+    mpOutput: {
+      ownerSummary: 'The contact step is below several long sections, so a ready customer may miss the estimate action.',
+      evidenceFindings: [{ text: 'The contact step is below several long sections.', evidenceIds: [review.opportunities[0].evidenceId] }],
+      recommendations: [{
+        title: 'Make the remodeling estimate action prominent',
+        description: 'Place one prominent “Request a Remodeling Estimate” button above the first service paragraph near the top, link it to the existing contact path, and record source, service and qualified status for each inquiry.',
+        measure: 'For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; if volume rises while quality drops, check source, service fit and response handling before expanding.',
+        evidenceIds: [review.opportunities[0].evidenceId],
+        hypotheses: [repeatedFormHypothesis, repeatedTrackingHypothesis],
+      }],
+    },
+  });
+  const text = merged.sections.join('\n');
+  const occurrences = (needle) => (text.match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
+  expect(occurrences('simplify inputs to project type, location and timeline')).toBe(1);
+  expect(occurrences('Track inquiry → appointment → estimate → job won')).toBe(1);
+  expect(occurrences('contact step is below several long sections')).toBe(1);
+  expect(occurrences('Request a Remodeling Estimate')).toBe(1);
+  expect(occurrences('compare qualified estimate inquiries with the prior 30-day baseline')).toBe(1);
+  expect(occurrences('smartwebadvisors.com/contact/')).toBe(1);
+  expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
+  const hypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text === 'Hypotheses to verify — not findings');
+  const firstHypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text.includes('simplify inputs to project type'));
+  expect(firstHypothesisIndex).toBeGreaterThan(hypothesisIndex);
+
+});
 
 test('unvalidated or weak MP output does not replace the stronger baseline document', () => {
   const merged = mergeAdapterOutputs({

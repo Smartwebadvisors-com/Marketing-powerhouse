@@ -23,6 +23,9 @@ import {
   flattenClientDocument,
   clientDocumentReplaceSectionByKey,
   clientDocumentAppendToSectionByKey,
+  filterNovelClientBlocks,
+  dedupeGeneratedClientDocument,
+  estimateComplimentaryCapacity,
 } from "./bizdevLogic";
 import "./BusinessDevelopment.css";
 
@@ -52,20 +55,23 @@ export function mergeAdapterOutputs(content, data) {
   const mpInferenceUsed = data.integration?.marketingPowerhouse?.executedInference === true && mpReview?.actuallyUsed === true;
   if (mpInferenceUsed) {
     const insertion = [];
-    if (data.mpOutput.ownerSummary) insertion.push({ kind: "paragraph", text: data.mpOutput.ownerSummary });
-    (data.mpOutput.evidenceFindings || []).forEach((item) => insertion.push({ kind: "bullet", text: item.text }));
+    const observationInsertion = [];
+    const hypothesisInsertion = [];
+    if (data.mpOutput.ownerSummary) observationInsertion.push({ kind: "paragraph", text: data.mpOutput.ownerSummary });
+    (data.mpOutput.evidenceFindings || []).forEach((item) => observationInsertion.push({ kind: "bullet", text: item.text }));
     (data.mpOutput.recommendations || []).forEach((item) => {
       insertion.push({ kind: "paragraph", text: `${item.title} — ${item.description}` });
       insertion.push({ kind: "emphasis", text: `Measure: ${item.measure}` });
-      (item.hypotheses || []).forEach((hypothesis) => insertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
+      (item.hypotheses || []).forEach((hypothesis) => hypothesisInsertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
     });
     if (content.type === "paid") {
-      (data.mpOutput.tradeoffs || []).forEach((item) => insertion.push({ kind: "bullet", text: `Trade-off: ${item}` }));
+      const decisionInsertion = [...observationInsertion, ...insertion, ...hypothesisInsertion];
+      (data.mpOutput.tradeoffs || []).forEach((item) => decisionInsertion.push({ kind: "bullet", text: `Trade-off: ${item}` }));
       const ownerGoal = String(content.intake?.goal || "").trim();
       const normalizedGoal = ownerGoal.toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "");
-      const goalIncluded = ownerGoal && insertion.some((block) => String(block.text || "").toLowerCase().replace(/\s+/g, " ").includes(normalizedGoal));
-      if (ownerGoal && !goalIncluded) insertion.unshift({ kind: "paragraph", text: `The decision facing you: ${ownerGoal}` });
-      clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "decision-recommendation", "Decision and recommendation", insertion);
+      const goalIncluded = ownerGoal && decisionInsertion.some((block) => String(block.text || "").toLowerCase().replace(/\s+/g, " ").includes(normalizedGoal));
+      if (ownerGoal && !goalIncluded) decisionInsertion.unshift({ kind: "paragraph", text: `The decision facing you: ${ownerGoal}` });
+      clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "decision-recommendation", "Decision and recommendation", decisionInsertion);
       if ((data.mpOutput.planActions || []).length === 3) {
         clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "plan", "30/60/90-day action plan", [
           { kind: "paragraph", text: "Each phase has owner, resources, measurement and an explicit decision rule." },
@@ -79,15 +85,26 @@ export function mergeAdapterOutputs(content, data) {
         clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "agenda", "45-minute walkthrough agenda", data.mpOutput.agenda.map((item) => ({ kind: "bullet", text: item })));
       }
     } else {
-      clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "primary-action", "One improvement to try this week", insertion);
+      const intakeOnly = content.intakeOnly === true;
+      const actionBlocks = intakeOnly ? [...filterNovelClientBlocks(observationInsertion, []), ...insertion, ...hypothesisInsertion] : insertion;
+      clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "primary-action", "One improvement to try this week", actionBlocks);
+      if (!intakeOnly) {
+        const novelObservations = filterNovelClientBlocks(observationInsertion, clientDocument.blocks);
+        if (novelObservations.length) clientDocument = clientDocumentAppendToSectionByKey(clientDocument, "opportunities", "What may be getting in the way", novelObservations);
+        const novelHypotheses = filterNovelClientBlocks(hypothesisInsertion, clientDocument.blocks);
+        if (novelHypotheses.length) clientDocument = clientDocumentAppendToSectionByKey(clientDocument, "hypotheses", "Hypotheses to verify — not findings", novelHypotheses);
+      }
     }
   }
+  clientDocument = dedupeGeneratedClientDocument(clientDocument);
+  const capacity = estimateComplimentaryCapacity(clientDocument);
   const sections = flattenClientDocument(clientDocument);
   return {
     ...content,
     clientDocument,
     sections,
     contributionScenario,
+    complimentaryCapacity: capacity,
     unknowns: [...new Set([...(content.unknowns || [])])],
     operatorNotes: adapterUnknowns,
     integration: data.integration,
@@ -905,6 +922,7 @@ export default function BusinessDevelopment() {
         const clientDocument = normalizeClientDocument(content);
         const blocks = clientDocument.blocks;
         const sections = flattenClientDocument(clientDocument);
+        const capacity = estimateComplimentaryCapacity(clientDocument);
         const isNewest = selectedAssessmentId === assessment.id;
         const handoff = org ? buildBgaHandoff(state, org, content) : null;
         return <article className={`bd-card ${isNewest ? "bd-selected" : ""}`} key={assessment.id}>
@@ -931,6 +949,7 @@ export default function BusinessDevelopment() {
           </details> : null}
           <h4>Edit client document</h4>
           <p className="bd-muted">This saved document is the single source for the paginated preview, Word and PDF. Technical readiness, provenance, scoring and sales notes stay in the private operator areas below.</p>
+          {capacity.exceedsCapacity ? <p className="bd-warning" role="alert">{capacity.warning}</p> : null}
           {blocks.map((block, i) => <div className="bd-doc-edit-row" key={`${assessment.id}-${block.id}-${i}`}>
             <Field label={`Client section ${i + 1} — ${block.kind}${block.locked ? " (required demo disclosure)" : ""}`}><textarea value={block.text} readOnly={block.locked} rows={Math.min(8, Math.max(2, Math.ceil(block.text.length / 140)))} onChange={(e) => patchAssessmentBlock(assessment.id, i, e.target.value)} /></Field>
             {!block.locked ? <button type="button" className="danger" onClick={() => deleteAssessmentBlock(assessment.id, i)}>Delete section</button> : null}

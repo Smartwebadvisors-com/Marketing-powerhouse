@@ -19,6 +19,9 @@ import {
   seedDemoState,
   workspaceFitsServerLimit,
   workspaceSizeBytes,
+  clientTextRepeat,
+  dedupeGeneratedClientDocument,
+  estimateComplimentaryCapacity,
 } from './bizdevLogic';
 
 test('demo seed uses fictional example domains and puts inbound review first', () => {
@@ -398,4 +401,39 @@ test('paid fallback keeps every 30/60/90 row measurable and frames missing evide
   expect(text).toMatch(/Cash timing unknown — this prevents deciding whether expansion spending is affordable/);
   expect(text).toMatch(/prevents deciding whether lead investment is financially supported/);
   expect(text).toMatch(/Trade-off: focus owner time/);
+});
+
+
+test('generated document dedupe removes paraphrased repeats but preserves distinct evidence details', () => {
+  expect(clientTextRepeat('Track inquiry to appointment, estimate and job won before crediting the page change.', 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.')).toBe(true);
+  expect(clientTextRepeat('Record source, service and qualified status for each inquiry.', 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.')).toBe(false);
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const review = complimentaryReview(state, org);
+  const duplicated = {
+    ...review.clientDocument,
+    blocks: [
+      ...review.clientDocument.blocks,
+      { kind: 'bullet', text: 'If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.' },
+    ],
+  };
+  const deduped = dedupeGeneratedClientDocument(duplicated);
+  expect(deduped.blocks.filter((block) => /simplify inputs to project type/.test(block.text))).toHaveLength(1);
+  expect(deduped.blocks.some((block) => /Track inquiry/.test(block.text))).toBe(true);
+  expect(deduped.blocks.some((block) => /Public information alone cannot show/.test(block.text))).toBe(true);
+});
+
+test('complimentary capacity estimate warns without deleting custom content', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const review = complimentaryReview(state, org);
+  expect(estimateComplimentaryCapacity(review.clientDocument).exceedsCapacity).toBe(false);
+  const edited = {
+    ...review.clientDocument,
+    blocks: [...review.clientDocument.blocks, { kind: 'paragraph', text: `Operator-added detail ${'x'.repeat(500)}` }],
+  };
+  const capacity = estimateComplimentaryCapacity(edited);
+  expect(capacity.exceedsCapacity).toBe(true);
+  expect(capacity.warning).toMatch(/Nothing was deleted/i);
+  expect(edited.blocks.some((block) => /Operator-added detail/.test(block.text))).toBe(true);
 });

@@ -13,6 +13,7 @@ const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExpo
 const { MAX_BYTES, analyzeRetrievedText, fetchLimited, parsePublicUrl, pinnedLookup, privateIp, resolvePublicAddresses } = require("../server/research");
 const mpAdapter = require("../server/mpAdapter");
 const { seedDemoState, complimentaryReview } = require("./bizdevLogic");
+const { mergeAdapterOutputs } = require("./BusinessDevelopment");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -677,8 +678,8 @@ function estimateBaseline() {
     action: {
       title: "Make the remodeling estimate action prominent",
       description: "Add a prominent “Request a Remodeling Estimate” button near the top of the relevant page, keep the existing detailed service explanation below it, and link the button to the existing contact path. Record source, service and qualified status for each inquiry so the change can be tracked.",
-      measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline. Treat an increase as a positive signal only if inquiry quality is maintained; if flat or down, check placement and tracking before further changes.",
-      hypotheses: ["Track inquiry → appointment → estimate → job won before attributing any result to the page change."],
+      measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline. Treat an increase as a positive signal only if inquiry quality is maintained. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
+      hypotheses: ["If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.", "Track inquiry → appointment → estimate → job won before attributing any result to the page change."],
     },
     unknowns: ["Qualified inquiry baseline is missing."],
     questions: ["Which inquiries count as qualified?"],
@@ -695,10 +696,10 @@ function validEstimateModelOutput(evidenceId = "ev-model") {
     evidenceFindings: [{ text: "The page explains remodeling services but the estimate action is buried.", evidenceIds: [evidenceId] }],
     recommendations: [{
       title: "Make the remodeling estimate action prominent",
-      description: "Place one prominent “Request a Remodeling Estimate” button near the top, keep the detailed service explanation below it, link it to the contact path, and record source, service and qualified status for each inquiry.",
-      measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; treat improvement as a signal only if inquiry quality is maintained, and check placement and tracking if flat or down.",
+      description: "Place one prominent “Request a Remodeling Estimate” button above the first service paragraph near the top, link it to the existing contact path, and record source, service and qualified status for each inquiry.",
+      measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; treat improvement as a signal only if inquiry quality is maintained. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
       evidenceIds: [evidenceId],
-      hypotheses: ["A clearer next step may improve qualified completion; verify before expanding."],
+      hypotheses: ["If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.", "Track inquiry → appointment → estimate → job won before attributing any result to the page change.", "A clearer next step may improve qualified completion; verify before expanding."],
     }],
   };
 }
@@ -719,7 +720,7 @@ function validIntakeModelOutput() {
     evidenceFindings: [],
     recommendations: [{
       title: "Choose the useful evidence",
-      description: "Please send one public page, screenshot or inquiry example that shows what is happening. That answer can unlock a specific observation and testable next step.",
+      description: "Please send one public page, screenshot or inquiry example that shows what is happening. Choose an example tied to that decision so Larry can tell whether the issue is message clarity, follow-up or service fit. That answer can unlock a specific observation and testable next step.",
       measure: "No business metric is claimed until the decision and evidence are supplied.",
       evidenceIds: ["ev-model"],
       hypotheses: [],
@@ -782,6 +783,40 @@ test("semantic MP quality gate retries once and uses stronger validated complime
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);
   }
+});
+
+test("baseline-repeat MP rewording is rejected while an evidence-grounded implementation detail passes", () => {
+  const baseline = estimateBaseline();
+  const repeated = validEstimateModelOutput();
+  repeated.recommendations[0].description = baseline.action.description;
+  repeated.recommendations[0].measure = baseline.action.measure;
+  repeated.recommendations[0].hypotheses = [...baseline.action.hypotheses];
+  const input = { assessmentType: "complimentary", consultingBaseline: baseline, evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried." }] };
+  const repeatedGate = mpAdapter.evaluateConsultingQuality(repeated, input);
+  expect(repeatedGate.valid).toBe(false);
+  expect(repeatedGate.errors.join(" ")).toMatch(/beyond rewording/);
+  const usefulGate = mpAdapter.evaluateConsultingQuality(validEstimateModelOutput(), input);
+  expect(usefulGate.valid).toBe(true);
+
+  const unfamiliarBaseline = {
+    intakeOnly: false,
+    action: {
+      title: "Make the consultation action prominent",
+      description: "Add a prominent “Request a Consultation” button near the top, keep the program detail below it, and link it to the existing contact path. Record source, service and qualified status for each inquiry.",
+      measure: "For 30 days, compare qualified consultation inquiries with the prior 30-day baseline. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
+      hypotheses: [],
+    },
+    questions: [],
+    unknowns: [],
+  };
+  const unfamiliarOutput = validEstimateModelOutput();
+  unfamiliarOutput.ownerSummary = "The education program detail is clear, while the consultation next step is easy to miss.";
+  unfamiliarOutput.evidenceFindings = [{ text: "The education program contact step is buried.", evidenceIds: ["ev-model"] }];
+  unfamiliarOutput.recommendations[0].title = "Make the consultation action prominent";
+  unfamiliarOutput.recommendations[0].description = "Place one prominent “Request a Consultation” button above the first program paragraph, link it to the existing contact path, and record source, service and qualified status for each inquiry.";
+  unfamiliarOutput.recommendations[0].measure = unfamiliarBaseline.action.measure;
+  const unfamiliarGate = mpAdapter.evaluateConsultingQuality(unfamiliarOutput, { assessmentType: "complimentary", consultingBaseline: unfamiliarBaseline, evidence: [{ id: "ev-model", fact: "The education program contact step is buried." }] });
+  expect(unfamiliarGate.valid).toBe(true);
 });
 
 test("persistently weak schema-valid MP output is rejected and the evidence-backed baseline is preserved", async () => {
@@ -1125,7 +1160,7 @@ test("model discovery hardening covers localhost IPv6 incomplete responses cloud
     const apiServer = http.createServer((req, res) => {
       res.setHeader("Content-Type", "application/json");
       if (req.method === "GET" && req.url === "/api/tags") {
-        res.end(JSON.stringify({ models: [{ name: "Phi-3 Mini Instruct", digest: "local" }, { name: "gemma4:cloud", digest: "cloud" }] }));
+        res.end(JSON.stringify({ models: [{ name: "Phi-3 Mini Instruct", digest: "local" }, { name: "qwen2.5:7b-instruct", digest: "qwen-local" }, { name: "gemma4:cloud", digest: "cloud" }] }));
         return;
       }
       if (req.method === "POST" && req.url === "/api/generate") {
@@ -1144,7 +1179,9 @@ test("model discovery hardening covers localhost IPv6 incomplete responses cloud
     const localhostDiscovery = await mpAdapter.discoverLocalModels();
     const localhostCandidate = localhostDiscovery.candidates.find((item) => item.id === "configured-ollama");
     expect(localhostCandidate.reachable).toBe(true);
-    expect(localhostDiscovery.availableModels.map((item) => item.name)).toEqual(["Phi-3 Mini Instruct"]);
+    const localhostModels = localhostDiscovery.availableModels.filter((item) => item.candidateId === localhostCandidate.id).map((item) => item.name);
+    expect(localhostModels).toEqual(["Phi-3 Mini Instruct", "qwen2.5:7b-instruct"]);
+    expect(localhostDiscovery.availableModels.filter((item) => item.candidateId === localhostCandidate.id).every((item) => !item.cloudBacked)).toBe(true);
     expect(localhostCandidate.models.find((item) => item.name === "gemma4:cloud").cloudBacked).toBe(true);
 
     const endpoint = `http://127.0.0.1:${port}/api/generate`;
@@ -1283,6 +1320,45 @@ test("validated local logo slot embeds offline in PDF and Word and consultation 
     process.env.SWA_REPORT_LOGO_PATH = path.join(dir, "missing.png");
     const missingChildren = docxChildren(payload).map((item) => JSON.stringify(item)).join("\n");
     expect(missingChildren).toContain("Smart Web Advisors");
+  } finally {
+    delete process.env.SWA_REPORT_LOGO_PATH;
+  }
+});
+
+test("accepted MP merge with repeated hypotheses stays on one logo-present PDF page", async () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === "solidrockcontracting");
+  const review = complimentaryReview(state, org);
+  const repeatedFormHypothesis = "If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.";
+  const repeatedTrackingHypothesis = "Track inquiry → appointment → estimate → job won before attributing any result to the page change.";
+  const merged = mergeAdapterOutputs(review, {
+    integration: { marketingPowerhouse: { executedInference: true } },
+    mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 1, reason: "validated useful addition used" },
+    mpOutput: {
+      ownerSummary: "The contact step is below several long sections, so a ready customer may miss the estimate action.",
+      evidenceFindings: [{ text: "The contact step is below several long sections.", evidenceIds: [review.opportunities[0].evidenceId] }],
+      recommendations: [{
+        title: "Make the remodeling estimate action prominent",
+        description: "Place one prominent “Request a Remodeling Estimate” button above the first service paragraph near the top, link it to the existing contact path, and record source, service and qualified status for each inquiry.",
+        measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; if volume rises while quality drops, check source, service fit and response handling before expanding.",
+        evidenceIds: [review.opportunities[0].evidenceId],
+        hypotheses: [repeatedFormHypothesis, repeatedTrackingHypothesis],
+      }],
+    },
+  });
+  const text = merged.sections.join("\n");
+  expect((text.match(/simplify inputs to project type, location and timeline/g) || [])).toHaveLength(1);
+  expect((text.match(/Track inquiry → appointment → estimate → job won/g) || [])).toHaveLength(1);
+  expect((text.match(/contact step is below several long sections/g) || [])).toHaveLength(1);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "swa-merge-logo-"));
+  const logoFile = path.join(dir, "logo.png");
+  fs.writeFileSync(logoFile, makeLogoSlotPng());
+  process.env.SWA_REPORT_LOGO_PATH = logoFile;
+  try {
+    const pdf = await buildPdfBuffer(merged);
+    expect((pdf.toString("latin1").match(/\/Type \/Page(?!s)/g) || [])).toHaveLength(1);
+    expect(pdf.toString("latin1")).toContain("https://smartwebadvisors.com/contact/");
+    expect(/\/Subtype \/Image/.test(pdf.toString("latin1"))).toBe(true);
   } finally {
     delete process.env.SWA_REPORT_LOGO_PATH;
   }

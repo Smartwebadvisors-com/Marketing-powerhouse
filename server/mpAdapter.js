@@ -439,12 +439,14 @@ You are running the authorized Marketing Powerhouse assessment workflow locally.
 
 Use all five required skill IDs exactly once in this order: source-intelligence, brand-profile, strategy, local-services, quality-review. Give each workflow one distinct, relevant applied check; do not repeat the same check.
 
+For either tier, add a useful evidence-grounded implementation detail, trade-off, decision rule or targeted question that changes what the owner does. Simple rewording is not enough; never invent numbers, forms, projections, diagnosis or evidence.
+
 Assessment type: ${input.assessmentType || "complimentary"}
 Business context: ${JSON.stringify(input.organization || {})}
 Evidence data: ${JSON.stringify(evidenceForPrompt(input.evidence))}
 Evidence-backed baseline draft data: ${JSON.stringify(baseline)}
 
-${paid ? `Paid consulting assignment: return the paid schema only. Prioritize the main bottleneck or evidence gap, practical trade-offs, owner, resources, timing and measurable 30/60/90 actions. Each action needs a baseline or collection plan plus a decision rule for continuing, revising or stopping. Use BGA-style arithmetic only as scenario arithmetic; never turn it into validation or profit claims. Include a useful walkthrough agenda.` : baseline.intakeOnly ? `Complimentary interest-only assignment: ask which decision the review should help the owner make, then request exactly one useful public page, screenshot or inquiry example. Explain what that answer/evidence unlocks. Do not suggest writing a review, comparing unknown previous reviews, auditing, diagnosing, or using an invented baseline.` : `Complimentary action-editing assignment: the baseline draft is the floor, not a fact. Preserve its specific proposed action, metric and time window. You may clarify wording and add one practical implementation or tracking detail, but do not weaken the action or drift the measurement. Separate hypotheses from facts. Do not assume a form exists unless evidence says so.`}
+${paid ? `Paid consulting assignment: return the paid schema only. Prioritize the main bottleneck or evidence gap, practical trade-offs, owner, resources, timing and measurable 30/60/90 actions. Each action needs a baseline or collection plan plus a decision rule for continuing, revising or stopping. Use BGA-style arithmetic only as scenario arithmetic; never turn it into validation or profit claims. Include a useful walkthrough agenda.` : baseline.intakeOnly ? `Complimentary interest-only assignment: ask which one decision the review should help the owner make, then request exactly one useful public page, screenshot or concrete inquiry example tied to that decision. Explain what that answer/evidence will clarify and what it unlocks. Do not invent a diagnosis or suggest writing a review, comparing unknown previous reviews, auditing, or using an invented baseline.` : `Complimentary action-editing assignment: the baseline draft is the floor, not a fact. Preserve its specific proposed action, metric and time window. Add at least one evidence-grounded implementation detail, trade-off, decision rule or targeted question that changes what the owner does; simple rewording is not useful enough. Keep the measurement tied to qualified inquiries over 30 days versus the prior 30 days and explain what to check if volume rises while quality drops. Do not weaken the action, drift the measurement, assume a form exists or invent numbers/projections. Separate hypotheses from facts.`}
 
 Return JSON only matching the requested schema. Evidence IDs must exactly match supplied IDs. Keep complimentary output concise (ownerSummary under 35 words, action description under 55 words, measure under 45 words). Keep paid output concise but complete.
 ${retryFeedback ? `The previous answer failed these quality checks; correct them without changing the evidence: ${retryFeedback}` : ""}`;
@@ -543,6 +545,62 @@ function repeatedSentenceOrQuestion(text) {
   return new Set(parts).size !== parts.length;
 }
 
+function outputClausePieces(text) {
+  return String(text || "")
+    .split(/[.!?;\n]+|,\s+|\s+(?:and then|then)\s+/i)
+    .map((item) => item.trim())
+    .filter((item) => normalizedWords(item).length >= 5);
+}
+
+function clauseNoveltyRatio(clause, baselineText) {
+  const tokens = [...new Set(significantTokens(clause, 0))];
+  if (!tokens.length) return 1;
+  const baseline = new Set(significantTokens(baselineText, 0));
+  return tokens.filter((token) => baseline.has(token)).length / tokens.length;
+}
+
+function consultingOutputText(output) {
+  return [
+    output?.ownerSummary,
+    ...(output?.evidenceFindings || []).map((item) => item.text),
+    ...(output?.recommendations || []).flatMap((item) => [item.title, item.description, item.measure, ...(item.hypotheses || [])]),
+    ...(output?.tradeoffs || []),
+    ...(output?.planActions || []).flatMap((item) => [item.action, item.owner, item.resources, item.measure, item.decisionRule]),
+    ...(output?.missingDecisionEvidence || []),
+    ...(output?.agenda || []),
+  ].filter(Boolean).join("\n");
+}
+
+function consultingBaselineText(input = {}) {
+  const baseline = input.consultingBaseline || {};
+  return [
+    baseline.goal,
+    baseline.action?.title,
+    baseline.action?.description,
+    baseline.action?.measure,
+    ...(baseline.action?.hypotheses || []),
+    ...(baseline.questions || []),
+    ...(baseline.priorities || []).flatMap((item) => [item.title, item.rationale]),
+    ...(baseline.plan || []).flatMap((item) => [item.phase, item.action, item.owner, item.resources, item.measure, item.stopRule]),
+    ...(baseline.unknowns || []),
+  ].filter(Boolean).join("\n");
+}
+
+function hasUsefulEvidenceGroundedAddition(output, input = {}) {
+  const baselineText = consultingBaselineText(input);
+  const baseline = new Set(significantTokens(baselineText, 0));
+  const actionable = /\b(?:if|when|assign|record|track|measure|compare|check|verify|ask|decide|choose|link|place|add|use|send|collect|review|stop|pause|revise|expand|continue|focus|delay|without|quality|owner|weekly)\b/i;
+  return outputClausePieces(consultingOutputText(output)).some((clause) => {
+    if (!actionable.test(clause)) return false;
+    if (clauseNoveltyRatio(clause, baselineText) < 0.45) return true;
+    let streak = 0;
+    return significantTokens(clause, 0).some((word) => {
+      streak = !baseline.has(word) ? streak + 1 : 0;
+      return streak >= 2;
+    });
+  });
+}
+
 function measureDriftErrors(baselineMeasure, candidateMeasure) {
   const errors = [];
   const base = String(baselineMeasure || "").toLowerCase();
@@ -555,6 +613,7 @@ function measureDriftErrors(baselineMeasure, candidateMeasure) {
   if (/prior|previous/.test(base) && !/prior|previous/.test(actual)) errors.push("metric drift: prior-period comparison is missing");
   if (/qualified/.test(base) && !/qualified/.test(actual)) errors.push("metric drift: qualified-inquiry qualifier is missing");
   if (/inquir/.test(base) && !/inquir/.test(actual)) errors.push("metric drift: inquiry measure is missing");
+  if (/volume rises while quality drops/.test(base) && !(/quality/.test(actual) && /check|source|service fit|response handling/.test(actual))) errors.push("metric drift: quality-drop interpretation guidance is missing");
   if (!/compare|track|measure|record|collect/.test(actual)) errors.push("measurement must say how results are compared or collected");
   return [...new Set(errors)];
 }
@@ -693,6 +752,7 @@ function evaluateConsultingQuality(output, input = {}) {
   const combinedRecommendation = `${recommendation.title || ""} ${recommendation.description || ""} ${recommendation.measure || ""}`;
   const combinedOutput = JSON.stringify(output || {});
   if (repeatedSentenceOrQuestion(`${output?.ownerSummary || ""}\n${recommendation.description || ""}`)) errors.push("repeated filler or repeated question detected");
+  if (!hasUsefulEvidenceGroundedAddition(output, input)) errors.push("no useful implementation detail, trade-off, decision rule or targeted question beyond rewording");
   if (/\b(?:we|i)\s+(?:visited|audited|diagnosed)\b|\baudit shows\b|\bdiagnosis shows\b|\bcrawl shows\b|\bprevious reviews\b|\bresponse time\b|\bguaranteed\b|\bproven roi\b/i.test(combinedOutput)) errors.push("unsupported audit, visit, diagnosis, history or certainty claim detected");
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   (output?.evidenceFindings || []).forEach((item) => {
