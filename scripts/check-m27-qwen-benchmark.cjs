@@ -69,6 +69,13 @@ function summarize(testCase, run, result) {
     protectedMeasure: review.protectedFields?.measure || "",
     narrowAdvice: result.output?.intakeSupport || result.output?.diagnosticStep || null,
     classification: contribution.classification || (result.executedInference === true ? "accepted" : review.semanticErrors?.join(" ").match(/fragment|condensed|malformed|timeout|incomplete/i) ? "degraded" : "rejected"),
+    semanticallyValid: contribution.semanticallyValid === true,
+    redundant: contribution.redundant === true,
+    addedValue: contribution.addedValue === true,
+    valueReasons: contribution.valueReasons || [],
+    errorStage: contribution.errorStage || "",
+    applicationLossFields: contribution.applicationLossFields || [],
+    attemptReviews: review.attemptReviews || [],
     modelRuns: review.modelRuns || [],
     protectedRecommendation: result.output?.recommendations?.[0] || null,
     workflowBasis: result.output?.workflowBasis || "deterministic fallback; no model output used",
@@ -90,7 +97,7 @@ function summarize(testCase, run, result) {
   }
   const report = {
     generatedAt: new Date().toISOString(),
-    scope: "repeatable local-only Milestone 2.7 Windows/Qwen 7B benchmark; fictional records only; no external inference, sends or provider writes",
+    scope: "repeatable local-only Milestone 2.8 Windows/Qwen 7B benchmark; fictional records only; no external inference, sends or provider writes",
     fixedModelOptions: { temperature: 0.1, num_ctx: 8192, num_predict: 700, seed: 42 },
     configuredModel: process.env.MP_MODEL_NAME || "qwen2.5:7b-instruct",
     expectedDefaultModel: "qwen2.5:7b-instruct",

@@ -1,0 +1,227 @@
+{
+  "source": "Distilled M27 Windows validation model outputs and analyst controls; prompts, raw attachments and telemetry omitted.",
+  "rows": [
+    {
+      "company": "Inbound Review Request Co",
+      "run": 1,
+      "attempts": [
+        {
+          "attempt": 1,
+          "proposal": {
+            "decisionQuestion": "Are you deciding whether to clarify the service page or improve the initial reply?",
+            "evidenceRequest": "Please provide one recent inquiry and your initial response, with personal details removed.",
+            "decisionEvidenceClarifies": "Whether customer uncertainty about the service offering points to the need for a clearer service page, or a lack of next steps in the reply indicates the need to improve the initial response.",
+            "firstDecisionPath": "Clarify the service page when the customer was unsure about the offered services.",
+            "secondDecisionPath": "Revise the initial reply when the customer understood the services but needed more guidance on what to do next.",
+            "limitation": "One example can help guide a test, but it cannot definitively establish a pattern."
+          }
+        },
+        {
+          "attempt": 2,
+          "proposal": {
+            "decisionQuestion": "Are you deciding whether to clarify the service page or improve the first reply?",
+            "evidenceRequest": "Please share one recent inquiry and your first reply, with personal details removed.",
+            "decisionEvidenceClarifies": "Whether customer uncertainty about the service offering points to the need for a clearer service page, or a missing next step in the reply points to the need for a revised first response.",
+            "firstDecisionPath": "Clarify the service page when the customer was unsure about the offered services.",
+            "secondDecisionPath": "Revise the first reply when the customer understood the offer but needed guidance on what to do next.",
+            "limitation": "One example can guide a test, but it cannot establish a pattern."
+          }
+        }
+      ],
+      "controls": [
+        {
+          "name": "Change verb only",
+          "edit": {
+            "secondDecisionPath": "Improve the first reply when the customer understood the offer but needed guidance on what to do next."
+          }
+        },
+        {
+          "name": "Change condition only",
+          "edit": {
+            "secondDecisionPath": "Revise the first reply when the customer understood the services but needed guidance on what to do next."
+          }
+        },
+        {
+          "name": "Change both",
+          "edit": {
+            "secondDecisionPath": "Improve the first reply when the customer understood the services but needed guidance on what to do next."
+          }
+        },
+        {
+          "name": "Shorten evidence and change both",
+          "edit": {
+            "secondDecisionPath": "Improve the first reply when the customer understood the services but needed guidance on what to do next.",
+            "decisionEvidenceClarifies": "Whether questions about scope point to the service page or an unclear next step points to the first reply."
+          }
+        },
+        {
+          "name": "Wrong action",
+          "edit": {
+            "secondDecisionPath": "Clarify the service page when the next step is missing."
+          }
+        }
+      ]
+    },
+    {
+      "company": "Solid Rock Contracting",
+      "run": 1,
+      "attempts": [
+        {
+          "attempt": 1,
+          "proposal": {
+            "step": "Before changing placement, test the existing remodeling estimate route on a phone to confirm it can be accessed without submitting anything.",
+            "decisionIfFails": "A hard-to-find or missing route consequence: improve visibility to ensure the estimate action is easily accessible on mobile devices.",
+            "decisionIfWorks": "A working route consequence: compare route clicks with completed qualified requests to identify any drop-off points in the process before deciding where to investigate further for improvements in visibility or qualification steps.",
+            "learn": "Whether to improve visibility, repair access, or investigate qualification issues."
+          }
+        },
+        {
+          "attempt": 2,
+          "proposal": {
+            "step": "Before changing placement, test the existing remodeling estimate route on a phone without submitting.",
+            "decisionIfFails": "If the route is missing or hard to find, improve its visibility; if the route is blocked by a first obstacle, fix that issue before judging placement.",
+            "decisionIfWorks": "If the route works, compare route clicks with completed qualified requests to locate any drop-off points for further investigation.",
+            "learn": "whether to improve visibility, repair access, or investigate qualification"
+          }
+        }
+      ],
+      "controls": [
+        {
+          "name": "Compact both outcomes",
+          "edit": {
+            "decisionIfFails": "Hard to find: improve visibility. Blocked: fix the first obstacle before judging placement."
+          }
+        },
+        {
+          "name": "Omit blocked outcome",
+          "edit": {
+            "decisionIfFails": "Missing route: improve visibility of the existing estimate request."
+          }
+        },
+        {
+          "name": "Swap outcomes",
+          "edit": {
+            "decisionIfFails": "Missing route: repair the first obstacle. Blocked route: improve visibility."
+          }
+        },
+        {
+          "name": "Negate both actions",
+          "edit": {
+            "decisionIfFails": "Missing route: do not improve visibility. Blocked route: do not fix the first obstacle."
+          }
+        }
+      ]
+    },
+    {
+      "company": "Inbound Review Request Co",
+      "run": 2,
+      "attempts": [
+        {
+          "attempt": 1,
+          "proposal": {
+            "decisionQuestion": "Are you deciding whether to clarify the service page or improve the initial reply?",
+            "evidenceRequest": "Please provide one recent inquiry and your initial response, with personal details removed.",
+            "decisionEvidenceClarifies": "Whether the customer's uncertainty about the service offering points to the need for page clarification, or a lack of next steps in the reply indicates the need to revise the initial response.",
+            "firstDecisionPath": "Clarify the service page when the customer is unsure about the offered services.",
+            "secondDecisionPath": "Revise the initial reply when the customer understands the offer but needs guidance on the next steps.",
+            "limitation": "One example can help guide a test, but it cannot definitively establish a pattern."
+          }
+        },
+        {
+          "attempt": 2,
+          "proposal": {
+            "decisionQuestion": "Are you deciding whether to clarify the page/offer or improve the first reply?",
+            "evidenceRequest": "Please share one recent inquiry and your first reply, with personal details removed.",
+            "decisionEvidenceClarifies": "Whether customer uncertainty about fit, scope, or what is included points to the service page, or a missing next step points to the reply.",
+            "firstDecisionPath": "Clarify the service page when the customer was unsure what you offer.",
+            "secondDecisionPath": "Revise the first reply when the customer understood the offer but did not know what to do next.",
+            "limitation": "One example can guide a test, but it cannot establish a pattern."
+          }
+        }
+      ],
+      "controls": [
+        {
+          "name": "Change verb only",
+          "edit": {
+            "secondDecisionPath": "Improve the first reply when the customer understood the offer but did not know what to do next."
+          }
+        },
+        {
+          "name": "Change condition only",
+          "edit": {
+            "secondDecisionPath": "Revise the first reply when the customer understood the services but did not know what to do next."
+          }
+        },
+        {
+          "name": "Change both",
+          "edit": {
+            "secondDecisionPath": "Improve the first reply when the customer understood the services but did not know what to do next."
+          }
+        },
+        {
+          "name": "Shorten evidence and change both",
+          "edit": {
+            "secondDecisionPath": "Improve the first reply when the customer understood the services but did not know what to do next.",
+            "decisionEvidenceClarifies": "Whether questions about scope point to the service page or an unclear next step points to the first reply."
+          }
+        },
+        {
+          "name": "Wrong action",
+          "edit": {
+            "secondDecisionPath": "Clarify the service page when the next step is missing."
+          }
+        }
+      ]
+    },
+    {
+      "company": "Solid Rock Contracting",
+      "run": 2,
+      "attempts": [
+        {
+          "attempt": 1,
+          "proposal": {
+            "step": "Before changing placement, test the existing remodeling estimate route on a phone to confirm it can be accessed without submitting anything.",
+            "decisionIfFails": "A hard-to-find or missing route consequence: improve visibility to ensure the estimate action is easily accessible on mobile devices.",
+            "decisionIfWorks": "A working route consequence: compare route clicks with completed qualified requests to identify any drop-off points in the process before deciding where to investigate further for improvements in visibility or qualification steps.",
+            "learn": "Whether to improve visibility, repair access, or investigate qualification issues."
+          }
+        },
+        {
+          "attempt": 2,
+          "proposal": {
+            "step": "Before changing placement, test the existing remodeling estimate route on a phone without submitting.",
+            "decisionIfFails": "If the route is missing or hard to find, improve its visibility; if the route is blocked by a first obstacle, fix that issue before judging placement.",
+            "decisionIfWorks": "If the route works, compare route clicks with completed qualified requests to locate any drop-off points for further investigation.",
+            "learn": "whether to improve visibility, repair access, or investigate qualification"
+          }
+        }
+      ],
+      "controls": [
+        {
+          "name": "Compact both outcomes",
+          "edit": {
+            "decisionIfFails": "Hard to find: improve visibility. Blocked: fix the first obstacle before judging placement."
+          }
+        },
+        {
+          "name": "Omit blocked outcome",
+          "edit": {
+            "decisionIfFails": "Missing route: improve visibility of the existing estimate request."
+          }
+        },
+        {
+          "name": "Swap outcomes",
+          "edit": {
+            "decisionIfFails": "Missing route: repair the first obstacle. Blocked route: improve visibility."
+          }
+        },
+        {
+          "name": "Negate both actions",
+          "edit": {
+            "decisionIfFails": "Missing route: do not improve visibility. Blocked route: do not fix the first obstacle."
+          }
+        }
+      ]
+    }
+  ]
+}

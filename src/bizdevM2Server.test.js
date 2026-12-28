@@ -9,11 +9,12 @@ const zlib = require("zlib");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
 const { mountBizdev, mountPublicBizdev, emptyState } = require("../server/bizdevStore");
-const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExportLine, reportMetaLine, balanceMeasuredLines, clientPresentationText } = require("../server/assessmentExport");
+const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExportLine, reportMetaLine, balanceMeasuredLines, clientPresentationText, splitPdfReportTitle } = require("../server/assessmentExport");
 const { MAX_BYTES, analyzeRetrievedText, fetchLimited, parsePublicUrl, pinnedLookup, privateIp, resolvePublicAddresses } = require("../server/research");
 const mpAdapter = require("../server/mpAdapter");
 const { seedDemoState, complimentaryReview } = require("./bizdevLogic");
 const { mergeAdapterOutputs } = require("./BusinessDevelopment");
+const m28ValidationReplay = require("./bizdevM28ValidationReplay.json");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -287,7 +288,7 @@ else:
       const solidParsed = JSON.parse(solidResult.body.toString());
       expect(solidParsed.mpModelReview.actuallyUsed).toBe(true);
       expect(solidParsed.mpModelReview.before.step).toMatch(/without submitting/i);
-      expect(solidParsed.mpModelReview.after.step).toMatch(/existing estimate route/i);
+      expect(solidParsed.mpModelReview.after.step).toMatch(/existing remodeling estimate route/i);
       expect(solidParsed.mpModelReview.protectedFields.action).toContain("estimate action");
       expect(solidParsed.mpOutput.recommendations[0].measure).toMatch(/prior 30-day baseline/);
       expect(JSON.stringify(solidParsed)).not.toMatch(/mp-route-quality|\/tmp\/|\/home\//);
@@ -709,9 +710,9 @@ function validEstimateModelOutput(evidenceId = "ev-model") {
       hypotheses: ["If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.", "Track inquiry to appointment to estimate to job won before attributing any result to the page change.", "A clearer next step may improve qualified completion; verify before expanding."],
     }],
     diagnosticStep: {
-      step: "Before changing placement, test the existing estimate route on a phone without submitting.",
-      decisionIfFails: "Missing route: improve visibility; blocked route: fix the first obstacle before judging placement.",
-      decisionIfWorks: "Compare route clicks with completed qualified requests to locate the drop-off.",
+      step: "Before changing placement, test the existing remodeling estimate route on a phone through confirmation without submitting, and keep the page unchanged while the checker notes each confirmation step.",
+      decisionIfFails: "Missing route: improve visibility first; blocked route: repair the first obstacle before judging placement. Write down the exact point where the route cannot continue.",
+      decisionIfWorks: "Compare route clicks with completed qualified requests to locate the drop-off, using the same measurement period for both counts.",
       learn: "Whether to improve visibility, repair access or investigate qualification drop-off.",
     },
   };
@@ -742,9 +743,9 @@ function validIntakeModelOutput() {
     intakeSupport: {
       decisionQuestion: "Are you deciding whether to change the page or improve the first follow-up reply?",
       evidenceRequest: "Please send one redacted recent inquiry and your first reply.",
-      decisionEvidenceClarifies: "whether the page message or the first response needs attention",
-      firstDecisionPath: "clarify the page offer",
-      secondDecisionPath: "test a different first reply",
+      decisionEvidenceClarifies: "whether price-framing or what-is-included questions point to the page offer, or an unanswered question or generic response points to the first reply",
+      firstDecisionPath: "clarify the page offer and what is included when the customer was unsure what you offer",
+      secondDecisionPath: "revise the first reply when the response was generic or left the customer without a next step",
       limitation: "One example is directional only and does not prove a pattern.",
     },
   };
@@ -1025,7 +1026,7 @@ test("paired Qwen validation controls distinguish equivalent wording from vague 
   expect(mpAdapter.evaluateConsultingQuality(vagueSolid, solidInput).errors.join(" ")).toMatch(/concrete|what happens|specific/);
 });
 
-test("M2.7 decision rules accept three evidence-path paraphrases and three mobile-route variants", () => {
+test("M2.8 decision rules semantically accept safe paraphrases while classifying redundant wording separately", () => {
   const intakeInput = {
     assessmentType: "complimentary",
     consultingBaseline: { intakeOnly: true, action: null, questions: ["What decision should this review help you make?"], unknowns: [] },
@@ -1096,7 +1097,9 @@ test("M2.7 decision rules accept three evidence-path paraphrases and three mobil
     decisionIfWorks: "If the route works, compare route clicks to qualified completed requests.",
     learn: "whether to improve visibility, repair access or investigate qualification drop-off",
   }, solidInput);
-  expect(equivalentConditional.valid).toBe(true);
+  expect(equivalentConditional.semanticallyValid).toBe(true);
+  expect(equivalentConditional.valid).toBe(false);
+  expect(equivalentConditional.redundant).toBe(true);
   expect(equivalentConditional.normalizedFields).toContain("decisionIfWorks");
   expect(equivalentConditional.contribution.decisionIfWorks).toMatch(/^Compare route clicks/i);
   const labeledWorking = mpAdapter.validateNarrowContribution({
@@ -1105,7 +1108,9 @@ test("M2.7 decision rules accept three evidence-path paraphrases and three mobil
     decisionIfWorks: "Working route: compare route clicks with completed qualified requests to locate the drop-off.",
     learn: "whether to improve visibility, repair access or investigate qualification drop-off",
   }, solidInput);
-  expect(labeledWorking.valid).toBe(true);
+  expect(labeledWorking.semanticallyValid).toBe(true);
+  expect(labeledWorking.valid).toBe(false);
+  expect(labeledWorking.redundant).toBe(true);
   expect(labeledWorking.normalizedFields).toContain("decisionIfWorks");
   expect(labeledWorking.contribution.decisionIfWorks).not.toMatch(/^Working route/i);
 
@@ -1138,9 +1143,9 @@ test("M2.7 follow-up normalizes intake prose into independent correctly cased se
   const contribution = {
     decisionQuestion: "Are you deciding whether to clarify the service offer or improve the first reply?",
     evidenceRequest: "Please share one redacted recent inquiry and your first reply.",
-    decisionEvidenceClarifies: "Whether the inquiry shows uncertainty about fit or scope on the service page",
+    decisionEvidenceClarifies: "Whether what-is-included questions point to the service page or an unanswered question points to the first reply",
     firstDecisionPath: "Clarify the service offer and scope when the customer was unsure what you offer",
-    secondDecisionPath: "Test a revised first reply when the customer did not know what to do next",
+    secondDecisionPath: "Revise the first reply when the response was generic or left the customer without a next step",
     limitation: "One example is directional only and does not prove a pattern.",
   };
   const validation = mpAdapter.validateNarrowContribution(contribution, input);
@@ -1148,9 +1153,122 @@ test("M2.7 follow-up normalizes intake prose into independent correctly cased se
   const normalized = mpAdapter.normalizedInferenceOutput(validation.merged, input, { model: "fixture", interface: "fixture" }, { loadedSkills: [] }, null);
   const prose = normalized.recommendations[0].description;
   expect(prose).not.toMatch(/clarify Whether|to Clarify|or Test\b/);
-  expect(prose).toContain("Use it to see whether the inquiry shows uncertainty about fit or scope on the service page.");
+  expect(prose).toContain("Use it to see whether what-is-included questions point to the service page or an unanswered question points to the first reply.");
   expect(prose).toContain("If the evidence points to the page or offer, clarify the service offer and scope.");
-  expect(prose).toContain("If it points to the first reply or next step, test a revised first reply.");
+  expect(prose).toContain("If it points to the first reply or next step, revise the first reply.");
+});
+
+test("M2.8 Windows replay classifies all eight attempts and eighteen analyst controls without false accepts", () => {
+  const intakeInput = {
+    assessmentType: "complimentary",
+    consultingBaseline: { intakeOnly: true, action: null, questions: ["What decision should this review help you make?"], unknowns: [] },
+    evidence: [{ id: "ev-model", fact: "The owner asked for a complimentary review through the demo inbound form." }],
+  };
+  const solidInput = {
+    assessmentType: "complimentary",
+    consultingBaseline: estimateBaseline(),
+    evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried." }],
+  };
+  let attemptCount = 0;
+  let controlCount = 0;
+  m28ValidationReplay.rows.forEach((row) => {
+    const input = row.company.startsWith("Inbound") ? intakeInput : solidInput;
+    row.attempts.forEach(({ proposal }) => {
+      attemptCount += 1;
+      const validation = mpAdapter.validateNarrowContribution(proposal, input);
+      expect(validation.valid).toBe(false);
+      expect(validation.redundant || validation.originalModelErrors.length > 0).toBe(true);
+      expect(validation.errors.join(" ")).not.toMatch(/condensed to the final report budget/);
+      if (!row.company.startsWith("Inbound")) {
+        if (validation.errorStage === "model-output") expect(validation.contribution.decisionIfFails).not.toMatch(/Blocked: fix the first obstacle/);
+        if (validation.errorStage === "redundant-baseline") {
+          expect(validation.contribution.decisionIfFails).toMatch(/improve visibility/i);
+          expect(validation.contribution.decisionIfFails).toMatch(/fix the first obstacle/i);
+          expect(validation.contribution.decisionIfWorks).toMatch(/Compare route clicks with completed qualified requests/i);
+        }
+      }
+    });
+    row.controls.forEach((control) => {
+      controlCount += 1;
+      const base = row.attempts[row.attempts.length - 1].proposal;
+      const validation = mpAdapter.validateNarrowContribution({ ...base, ...control.edit }, input);
+      if (control.name === "Wrong action") {
+        expect(validation.valid).toBe(false);
+        expect(validation.errors.join(" ")).toMatch(/wrong action object|first-reply\/next-step action/);
+      } else if (control.name === "Omit blocked outcome") {
+        expect(validation.valid).toBe(false);
+        expect(validation.errors.join(" ")).toMatch(/separate missing-route visibility/);
+      } else if (control.name === "Swap outcomes") {
+        expect(validation.valid).toBe(false);
+        expect(validation.errors.join(" ")).toMatch(/visibility consequence|repairing the first obstacle/);
+      } else if (control.name === "Negate both actions") {
+        expect(validation.valid).toBe(false);
+        expect(validation.errors.join(" ")).toMatch(/contradicts the required visibility or repair action/);
+      } else {
+        expect(validation.semanticallyValid).toBe(true);
+        expect(validation.redundant).toBe(true);
+        expect(validation.valid).toBe(false);
+      }
+    });
+  });
+  expect(attemptCount).toBe(8);
+  expect(controlCount).toBe(18);
+});
+
+test("M2.8 retry preserves correct first-attempt fields and records private per-attempt meaning", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m28-retry-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  let calls = 0;
+  const firstGoodPath = "Clarify the service page when the customer asked what is included.";
+  const server = await runFixtureModelServer(() => {
+    calls += 1;
+    return calls === 1 ? {
+      intakeSupport: {
+        decisionQuestion: "Are you deciding whether to clarify the service offer or improve the first reply?",
+        evidenceRequest: "Please share one redacted recent inquiry and your first reply.",
+        decisionEvidenceClarifies: "whether what-is-included questions point to the page or an unanswered question points to the reply",
+        firstDecisionPath: firstGoodPath,
+        secondDecisionPath: "Clarify the service page when the next step is missing.",
+        limitation: "One example is directional only and does not prove a pattern.",
+      },
+    } : {
+      intakeSupport: {
+        decisionQuestion: "Should this retry rewrite every correct field or only repair the bad one?",
+        evidenceRequest: "Attach one redacted inquiry and the first reply.",
+        decisionEvidenceClarifies: "whether service uncertainty points to the page or a missing next step points to the reply",
+        firstDecisionPath: "Retry should not replace this correct field.",
+        secondDecisionPath: "Revise the first reply when the response was generic or left the customer without a next step.",
+        limitation: "One example is directional only and does not prove a pattern.",
+      },
+    };
+  });
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form." }], organization: { name: "Fictional Retry Co" }, consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } });
+    expect(result.executedInference).toBe(true);
+    expect(calls).toBe(2);
+    expect(result.output.intakeSupport.firstDecisionPath).toBe(firstGoodPath);
+    expect(result.modelReview.contribution.repairedFields).toEqual(["secondDecisionPath"]);
+    expect(result.modelReview.contribution.preservedGoodFields).toEqual(expect.arrayContaining(["decisionQuestion", "firstDecisionPath"]));
+    expect(result.modelReview.attemptReviews).toHaveLength(2);
+    expect(result.modelReview.attemptReviews[0]).toMatchObject({ semanticallyValid: false, actualUseCandidate: false });
+    expect(result.modelReview.attemptReviews[1]).toMatchObject({ semanticallyValid: true, addedValue: true, actualUseCandidate: true });
+    expect(result.modelReview.attemptReviews[1].original).toBeTruthy();
+    expect(result.modelReview.attemptReviews[1].processed).toBeTruthy();
+    expect(JSON.stringify(result.clientDocument || {})).not.toMatch(/attemptReviews|rejectedProposal/);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("M2.8 PDF title splitting happens before fallback font dash conversion", () => {
+  ["unicode", "fallback"].forEach((mode) => {
+    const title = splitPdfReportTitle("Complimentary Review — Inbound Review Request Co", mode === "unicode");
+    expect(title).toEqual({ report: "Complimentary Review", client: "Inbound Review Request Co" });
+  });
 });
 
 test("benchmark replay fixtures reject outcome prediction reversal fragments and invented channels without false caveat errors", () => {
@@ -1356,9 +1474,9 @@ test("narrow loopback contributions protect baseline actions and ignore rewritte
       evidenceFindings: [{ text: "Invented override finding.", evidenceIds: ["ev-model"] }],
       recommendations: [{ title: "Replace the approved action", description: "Use a different action.", measure: "Invent a 90% lift.", evidenceIds: ["ev-model"], hypotheses: [] }],
       diagnosticStep: {
-        step: "Before changing placement, test the existing estimate route on a phone without submitting.",
-        decisionIfFails: "Missing route: improve visibility; blocked route: fix the first obstacle before judging placement.",
-        decisionIfWorks: "Compare route clicks with completed qualified requests to locate the drop-off.",
+        step: "Before changing placement, test the existing estimate route on a phone through confirmation without submitting.",
+        decisionIfFails: "Missing route: improve visibility; blocked route: fix the first obstacle before judging placement. Write down the exact stopping point.",
+        decisionIfWorks: "Compare route clicks with completed qualified requests to locate the drop-off in the same measurement period.",
         learn: "Whether to improve visibility, repair access or investigate qualification drop-off.",
       },
     };
@@ -1395,9 +1513,9 @@ test("direct narrow intake objects are accepted without requiring protected repo
   const server = await runFixtureModelServer(() => ({
     decisionQuestion: "Should we focus on clarifying who belongs on the service page or testing clearer next steps in the reply?",
     evidenceRequest: "Share one redacted inquiry with the first reply.",
-    decisionEvidenceClarifies: "Contrasting clues about fit and next steps in that inquiry show whether the service page or the initial response needs attention.",
-    firstDecisionPath: "Clarify who belongs on the service page by making the criteria clear and relevant.",
-    secondDecisionPath: "Test clearer next steps in the reply by refining the call to action based on the inquiry.",
+    decisionEvidenceClarifies: "Contrasting clues about what is included and unanswered questions in that inquiry show whether the service page or the initial response needs attention.",
+    firstDecisionPath: "Clarify who belongs on the service page and what is included by making the criteria clear and relevant.",
+    secondDecisionPath: "Revise the first reply when it is generic or leaves an unanswered question without a next step.",
     limitation: "One example is not proof because it represents a single instance and may not show the broader pattern.",
   }));
   process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
@@ -1422,9 +1540,9 @@ test("unfamiliar narrow diagnostics pass while unobserved forms fall back honest
   const server = await runFixtureModelServer(() => ({
     diagnosticStep: mode === "valid"
       ? {
-        step: "Before changing placement, test the existing consultation route on a phone without submitting.",
-        decisionIfFails: "Missing route: improve visibility; blocked route: fix the first obstacle before judging placement.",
-        decisionIfWorks: "Compare route clicks with completed qualified requests to locate the drop-off.",
+        step: "Before changing placement, test the existing consultation route on a phone through confirmation without submitting.",
+        decisionIfFails: "Missing route: improve visibility; blocked route: fix the first obstacle before judging placement. Write down the exact stopping point.",
+        decisionIfWorks: "Compare route clicks with completed qualified requests to locate the drop-off in the same measurement period.",
         learn: "Whether to improve visibility, repair access or investigate qualification drop-off.",
       }
       : {
