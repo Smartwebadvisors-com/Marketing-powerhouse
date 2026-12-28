@@ -286,8 +286,9 @@ else:
       expect(solidResult.status).toBe(200);
       const solidParsed = JSON.parse(solidResult.body.toString());
       expect(solidParsed.mpModelReview.actuallyUsed).toBe(true);
-      expect(solidParsed.mpModelReview.before.description).toContain("Request a Remodeling Estimate");
-      expect(solidParsed.mpModelReview.after.description).toContain("Request a Remodeling Estimate");
+      expect(solidParsed.mpModelReview.before.step).toMatch(/no pre-change diagnostic/i);
+      expect(solidParsed.mpModelReview.after.step).toMatch(/existing estimate route/i);
+      expect(solidParsed.mpModelReview.protectedFields.action).toContain("estimate action");
       expect(solidParsed.mpOutput.recommendations[0].measure).toMatch(/prior 30-day baseline/);
       expect(JSON.stringify(solidParsed)).not.toMatch(/mp-route-quality|\/tmp\/|\/home\//);
     } finally {
@@ -761,6 +762,12 @@ function validPaidModelOutput() {
     ],
     missingDecisionEvidence: ["A qualified-inquiry baseline is missing; without it Larry cannot decide whether the change worked."],
     agenda: ["Confirm the decision and baseline — 10 minutes", "Review the estimate path evidence — 15 minutes", "Choose owner, resources and decision rules — 15 minutes", "Agree the review date — 5 minutes"],
+    decisionSupport: {
+      mainBottleneck: "The estimate path bottleneck is that the buried estimate action may prevent qualified visitors from reaching the existing contact route.",
+      decisionTradeoff: "Delay broader spending until the qualified-inquiry baseline and evidence measurement show whether the first estimate-path work helps.",
+      missingEvidenceDecision: "Without a qualified-inquiry baseline, Larry cannot decide whether the estimate-path change worked.",
+      walkthroughFocus: "Confirm the estimate-path bottleneck, baseline decision and first measurement rule — 10 minutes",
+    },
   };
 }
 
@@ -828,6 +835,7 @@ test("malformed null model sections fail validation without aborting semantic re
 test("baseline-repeat MP rewording is rejected while an evidence-grounded implementation detail passes", () => {
   const baseline = estimateBaseline();
   const repeated = validEstimateModelOutput();
+  delete repeated.diagnosticStep;
   repeated.recommendations[0].description = baseline.action.description;
   repeated.recommendations[0].measure = baseline.action.measure;
   repeated.recommendations[0].hypotheses = [...baseline.action.hypotheses];
@@ -836,6 +844,7 @@ test("baseline-repeat MP rewording is rejected while an evidence-grounded implem
   expect(repeatedGate.valid).toBe(false);
   expect(repeatedGate.errors.join(" ")).toMatch(/beyond rewording/);
   const restatedEvidenceOnly = validEstimateModelOutput();
+  delete restatedEvidenceOnly.diagnosticStep;
   restatedEvidenceOnly.ownerSummary = "The page explains remodeling services but the estimate action is buried, and the owner reported an unusual zebra-colored postcard.";
   restatedEvidenceOnly.recommendations[0].description = baseline.action.description;
   restatedEvidenceOnly.recommendations[0].measure = baseline.action.measure;
@@ -847,6 +856,7 @@ test("baseline-repeat MP rewording is rejected while an evidence-grounded implem
   expect(usefulGate.valid).toBe(true);
 
   const customerSynonymRepeat = validEstimateModelOutput();
+  delete customerSynonymRepeat.diagnosticStep;
   customerSynonymRepeat.recommendations[0].description = `${baseline.action.description} Track qualified inquiries by customer type.`;
   customerSynonymRepeat.recommendations[0].measure = baseline.action.measure;
   customerSynonymRepeat.recommendations[0].hypotheses = [...baseline.action.hypotheses];
@@ -855,6 +865,7 @@ test("baseline-repeat MP rewording is rejected while an evidence-grounded implem
   expect(customerSynonymGate.errors.join(" ")).toMatch(/beyond rewording/);
 
   const referralSplit = validEstimateModelOutput();
+  delete referralSplit.diagnosticStep;
   referralSplit.recommendations[0].description = `${baseline.action.description} Track qualified inquiries by referral source and repeat customer before expanding.`;
   referralSplit.recommendations[0].measure = baseline.action.measure;
   referralSplit.recommendations[0].hypotheses = [...baseline.action.hypotheses];
@@ -1057,9 +1068,104 @@ test("persistently weak schema-valid MP output is rejected and the evidence-back
     expect(calls).toBe(2);
     expect(result.modelReview.actuallyUsed).toBe(false);
     expect(result.modelReview.outputValidated).toBe(false);
-    expect(result.modelReview.semanticErrors.join(" ")).toMatch(/metric drift|unsupported/i);
-    expect(result.modelReview.before.description).toContain("Request a Remodeling Estimate");
+    expect(result.modelReview.semanticErrors.join(" ")).toMatch(/diagnosticStep|beyond rewording|unsupported/i);
+    expect(result.modelReview.before.step).toMatch(/no pre-change diagnostic/i);
     expect(result.output.workflowBasis).toMatch(/deterministic local code/);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("narrow loopback contributions protect baseline actions and ignore rewritten protected fields", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-narrow-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  let prompt = "";
+  const server = await runFixtureModelServer((body) => {
+    prompt = body.prompt || "";
+    return {
+      workflowCoverage: [{ workflow: "strategy", skill: "strategy", appliedChecks: ["malicious rewrite attempt"] }],
+      ownerSummary: "Override the approved facts with invented certainty.",
+      evidenceFindings: [{ text: "Invented override finding.", evidenceIds: ["ev-model"] }],
+      recommendations: [{ title: "Replace the approved action", description: "Use a different action.", measure: "Invent a 90% lift.", evidenceIds: ["ev-model"], hypotheses: [] }],
+      diagnosticStep: {
+        step: "Before changing placement, test the existing estimate route on a phone.",
+        decisionIfFails: "Fix the existing route before judging placement.",
+        decisionIfWorks: "Separate route clicks from completed qualified requests to locate the drop-off.",
+        learn: "Whether to fix the route or investigate qualification drop-off.",
+      },
+    };
+  });
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const baseline = estimateBaseline();
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: baseline, actionDraft: baseline.action });
+    expect(result.executedInference).toBe(true);
+    expect(result.output.recommendations[0].description).toBe(baseline.action.description);
+    expect(result.output.recommendations[0].measure).toBe(baseline.action.measure);
+    expect(result.output.recommendations[0].title).not.toMatch(/Replace the approved action/);
+    expect(result.output.diagnosticStep.step).toMatch(/existing estimate route/i);
+    expect(result.modelReview.contribution).toMatchObject({ kind: "diagnosticStep", source: "loopback local model narrow contribution", attempted: true, executed: true, validated: true, actuallyUsed: true });
+    expect(result.modelReview.ignoredProtectedFields).toEqual(expect.arrayContaining(["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations"]));
+    expect(result.modelReview.protectedFields.measure).toContain("prior 30-day baseline");
+    expect(prompt).toMatch(/narrow complimentary diagnostic contribution/i);
+    expect(prompt).toMatch(/Protected baseline data/);
+    expect(prompt).toMatch(/Do not return workflow coverage/i);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("unfamiliar narrow diagnostics pass while unobserved forms fall back honestly", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-variant-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  let mode = "valid";
+  const server = await runFixtureModelServer(() => ({
+    diagnosticStep: mode === "valid"
+      ? {
+        step: "Before changing placement, test the existing consultation route on a phone.",
+        decisionIfFails: "Fix the consultation route before judging placement.",
+        decisionIfWorks: "Separate route clicks from completed qualified requests to locate the drop-off.",
+        learn: "Whether to fix the route or investigate qualification drop-off.",
+      }
+      : {
+        step: "Before changing placement, test the existing consultation form on a phone.",
+        decisionIfFails: "Fix the form before judging placement.",
+        decisionIfWorks: "Separate form clicks from completed qualified requests to locate the drop-off.",
+        learn: "Whether to fix the form or investigate qualification drop-off.",
+      },
+  }));
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const baseline = {
+      intakeOnly: false,
+      action: {
+        title: "Make the consultation action prominent",
+        description: "Add a prominent “Request a Consultation” button near the top, keep the program detail below it, and link it to the existing contact path. Record source, service and qualified status for each inquiry.",
+        measure: "For 30 days, compare qualified consultation inquiries with the prior 30-day baseline. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
+        hypotheses: [],
+      },
+      questions: [],
+      unknowns: [],
+      priorities: [],
+      plan: [],
+    };
+    const input = { assessmentType: "complimentary", evidence: [{ id: "ev-variant", fact: "The education program page explains the program but the consultation contact step is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://variant.example" }], organization: { name: "Fictional Education Co" }, consultingBaseline: baseline, actionDraft: baseline.action };
+    const valid = await mpAdapter.assess(input);
+    expect(valid.executedInference).toBe(true);
+    expect(valid.output.diagnosticStep.step).toMatch(/consultation route/i);
+    expect(valid.output.recommendations[0].description).toContain("Request a Consultation");
+    mode = "form";
+    const invalid = await mpAdapter.assess(input);
+    expect(invalid.executedInference).toBe(false);
+    expect(invalid.modelReview.actuallyUsed).toBe(false);
+    expect(invalid.modelReview.semanticErrors.join(" ")).toMatch(/unobserved form/i);
+    expect(invalid.modelReview.contribution.rejectionReasons.join(" ")).toMatch(/unobserved form/i);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);
@@ -1086,7 +1192,7 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     expect(paid.executedInference).toBe(true);
     expect(paid.output.planActions).toHaveLength(3);
     expect(paid.output.planActions.map((item) => item.phase)).toEqual(["30 days", "60 days", "90 days"]);
-    expect(paid.output.planActions[0].decisionRule).toMatch(/If tracking is incomplete/i);
+    expect(paid.output.planActions[0].decisionRule).toMatch(/quality drops|tracking/i);
     expect(paid.output.tradeoffs[0]).toMatch(/delay broader spending/i);
     expect(paid.output.missingDecisionEvidence[0]).toMatch(/cannot decide/i);
     expect(paid.output.agenda).toHaveLength(4);
@@ -1228,8 +1334,9 @@ test("OpenAI-compatible loopback inference sends the exact assessment JSON schem
     expect(result.executedInference).toBe(true);
     expect(requestBody.response_format.type).toBe("json_schema");
     expect(requestBody.response_format.json_schema.strict).toBe(true);
-    expect(requestBody.response_format.json_schema.schema.required).toEqual(expect.arrayContaining(["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations"]));
-    expect(requestBody.response_format.json_schema.schema.properties.recommendations.items.required).toEqual(expect.arrayContaining(["title", "description", "measure", "evidenceIds", "hypotheses"]));
+    expect(requestBody.response_format.json_schema.schema.required).toEqual(["diagnosticStep"]);
+    expect(requestBody.response_format.json_schema.schema.properties.diagnosticStep.required).toEqual(["step", "decisionIfFails", "decisionIfWorks", "learn"]);
+    expect(requestBody.response_format.json_schema.schema.properties.workflowCoverage).toBeUndefined();
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);

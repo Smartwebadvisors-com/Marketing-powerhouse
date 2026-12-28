@@ -64,6 +64,9 @@ export function mergeAdapterOutputs(content, data) {
     clientDocument = clientDocumentAppendToSectionByKey(clientDocument, "evidence-limits", "Evidence limits and unknowns", [{ kind: "paragraph", text: `Unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.` }]);
   }
   const mpReview = data.mpModelReview || data.integration?.marketingPowerhouse?.qualityReview || data.mpOutput?.qualityReview || null;
+  const preservedOperatorQuestions = content.type === "complimentary"
+    ? (content.questions || []).filter((item) => /reply|profitable/i.test(String(item || ""))).map((item) => `Operator follow-up question preserved outside the one-page client report: ${item}`)
+    : [];
   const mpInferenceUsed = data.integration?.marketingPowerhouse?.executedInference === true && mpReview?.actuallyUsed === true;
   if (mpInferenceUsed) {
     const insertion = [];
@@ -83,6 +86,7 @@ export function mergeAdapterOutputs(content, data) {
     }
     if (content.type === "paid") {
       const decisionInsertion = [...observationInsertion, ...insertion, ...hypothesisInsertion];
+      if (data.mpOutput.decisionSupport?.mainBottleneck) decisionInsertion.unshift({ kind: "emphasis", text: `Evidence-backed bottleneck or decision gap: ${data.mpOutput.decisionSupport.mainBottleneck}` });
       (data.mpOutput.tradeoffs || []).forEach((item) => decisionInsertion.push({ kind: "bullet", text: `Trade-off: ${item}` }));
       const ownerGoal = String(content.intake?.goal || "").trim();
       const normalizedGoal = ownerGoal.toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "");
@@ -123,7 +127,7 @@ export function mergeAdapterOutputs(content, data) {
     contributionScenario,
     complimentaryCapacity: capacity,
     unknowns: [...new Set([...(content.unknowns || [])])],
-    operatorNotes: adapterUnknowns,
+    operatorNotes: [...adapterUnknowns, ...preservedOperatorQuestions],
     integration: data.integration,
     adapterSynthesis: {
       marketingPowerhouse: data.mpOutput || null,
