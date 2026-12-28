@@ -71,7 +71,7 @@ test('complimentary review cites evidence and avoids unsupported loss claims', (
   const review = complimentaryReview(state, org);
   expect(review.title).toContain(org.name);
   expect(review.sections.join('\n')).toMatch(/What we reviewed/);
-  expect(review.sections.join('\n')).toMatch(/cannot establish lost sales/i);
+  expect(review.sections.join('\n')).toMatch(/cannot show lost sales/i);
 });
 
 test('csv import preserves plus-prefixed email addresses while export still defuses formulas', () => {
@@ -232,7 +232,7 @@ test('inbound review request is intent only and setup assumptions stay unconfirm
   expect(review.sections.join('\n')).toMatch(/One useful evidence request/);
   expect(review.sections.join('\n')).not.toMatch(/What already works: Unavailable/);
   expect(review.sections.join('\n')).not.toMatch(/checked/i);
-  expect(review.sections.join('\n')).toMatch(/fixture example dated .*not retrieved/i);
+  expect(review.sections.join('\n')).toMatch(/fictional sample URL recorded .*not visited or retrieved/i);
 });
 
 test('owner-reported booking difficulty asks for evidence instead of recommending the fix', () => {

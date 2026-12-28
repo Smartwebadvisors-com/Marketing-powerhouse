@@ -536,6 +536,56 @@ async function runLocalModelInference(input, status, timeoutMs = 30000) {
   };
 }
 
+async function checkModelConnection(timeoutMs = 8000) {
+  const modelStatus = modelInterfaceStatus();
+  if (!modelStatus.inferenceAvailable) {
+    return { ok: false, status: modelStatus.status, error: modelStatus.missingDependency, modelInterface: modelStatus };
+  }
+  const config = configuredModel();
+  const isChat = /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname);
+  const started = new Date().toISOString();
+  try {
+    const requestBody = JSON.stringify(isChat ? {
+      model: config.model,
+      messages: [{ role: "user", content: "Connection check only. Reply with the JSON object {\"ok\":true}." }],
+      temperature: 0,
+    } : {
+      model: config.model,
+      prompt: "Connection check only. Reply with the JSON object {\"ok\":true}.",
+      stream: false,
+      options: { temperature: 0 },
+    });
+    const response = await postJson(config.endpoint, requestBody, Math.min(timeoutMs, config.timeoutMs));
+    if (response.status < 200 || response.status >= 300) throw new Error(`local model endpoint returned HTTP ${response.status}: ${response.text.slice(0, 180)}`);
+    const parsed = JSON.parse(response.text);
+    const text = isChat ? parsed.choices?.[0]?.message?.content : parsed.response;
+    if (typeof text !== "string" || !text.trim()) throw new Error("local model connection check returned no text content");
+    return {
+      ok: true,
+      status: "local-model-connection-ok",
+      detail: "Loopback model connection answered a benign JSON-only check. No client evidence was sent; assessment inference still must pass schema and evidence validation before use.",
+      modelInterface: { ...modelStatus, inferenceAttempted: true, status: "connection-check-ok" },
+      provenance: {
+        mode: "loopback-connection-check",
+        started,
+        completedAt: new Date().toISOString(),
+        endpoint: "loopback endpoint (redacted)",
+        modelIdentifierSha256: crypto.createHash("sha256").update(String(parsed.model || config.model)).digest("hex").slice(0, 12),
+        privateDataTransmitted: false,
+      },
+    };
+  } catch (error) {
+    const timedOut = error && (/aborted|timed out|timeout/i.test(String(error.message || error)));
+    return {
+      ok: false,
+      status: timedOut ? "local-model-timeout" : "local-model-connection-failed",
+      error: timedOut ? "local model connection check timed out" : String(error.message || error),
+      modelInterface: { ...modelStatus, inferenceAttempted: true },
+      provenance: { mode: "loopback-connection-check", started, endpoint: "loopback endpoint (redacted)", privateDataTransmitted: false },
+    };
+  }
+}
+
 function validateSynthesisOutput(output) {
   const errors = [];
   if (!output || typeof output !== "object" || Array.isArray(output)) errors.push("synthesis output must be an object");
@@ -643,4 +693,4 @@ async function assess(input = {}) {
   };
 }
 
-module.exports = { adapterStatus, capabilities, runOperation, assess, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION };
+module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION };

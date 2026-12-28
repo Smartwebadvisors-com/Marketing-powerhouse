@@ -21,7 +21,8 @@ import {
   isoNow,
   normalizeClientDocument,
   flattenClientDocument,
-  clientDocumentWithBlockBefore,
+  clientDocumentReplaceSection,
+  clientDocumentAppendToSection,
 } from "./bizdevLogic";
 import "./BusinessDevelopment.css";
 
@@ -45,7 +46,7 @@ export function mergeAdapterOutputs(content, data) {
       operatingResult: results.operating_result == null ? null : String(results.operating_result),
       limits: results.limits || calculation.limitations || "Arithmetic is not business validation.",
     };
-    clientDocument = clientDocumentWithBlockBefore(clientDocument, "Evidence limits and unknowns", { kind: "paragraph", text: `Unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.` });
+    clientDocument = clientDocumentAppendToSection(clientDocument, "Evidence limits and unknowns", [{ kind: "paragraph", text: `Unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.` }]);
   }
   const mpInferenceUsed = data.integration?.marketingPowerhouse?.executedInference === true && data.mpOutput?.workflowBasis?.startsWith("real loopback model inference");
   if (mpInferenceUsed) {
@@ -57,10 +58,8 @@ export function mergeAdapterOutputs(content, data) {
       insertion.push({ kind: "emphasis", text: `Measure: ${item.measure}` });
       (item.hypotheses || []).forEach((hypothesis) => insertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
     });
-    const target = content.type === "paid" ? "30/60/90-day action plan" : "One improvement to try this week";
-    insertion.reverse().forEach((block) => {
-      clientDocument = clientDocumentWithBlockBefore(clientDocument, target, block);
-    });
+    if (content.type === "paid") clientDocument = clientDocumentAppendToSection(clientDocument, "Decision and recommendation", insertion);
+    else clientDocument = clientDocumentReplaceSection(clientDocument, "One improvement to try this week", insertion);
   }
   const sections = flattenClientDocument(clientDocument);
   return {
@@ -141,6 +140,7 @@ export default function BusinessDevelopment() {
   const [mapping, setMapping] = useState({ name: "name", website: "website", email: "email", phone: "phone", industry: "industry", serviceArea: "serviceArea", referralPartner: "referralPartner" });
   const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
   const [integrations, setIntegrations] = useState(null);
+  const [mpModelCheck, setMpModelCheck] = useState(null);
   const [paidForm, setPaidForm] = useState(EMPTY_PAID_FORM);
   const [manualEvidence, setManualEvidence] = useState({ organizationId: "", evidenceType: "owner-reported", fact: "", implication: "", ownerQuestion: "", confidence: "medium" });
   const [inboundForm, setInboundForm] = useState({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
@@ -674,6 +674,23 @@ export default function BusinessDevelopment() {
     setManualEvidence({ ...manualEvidence, fact: "", implication: "", ownerQuestion: "" });
   };
 
+  const checkMpModelConnection = async () => {
+    if (!serverSynced) {
+      setNotice("The MP connection check needs the authenticated server; no model request was attempted.");
+      return;
+    }
+    setMpModelCheck({ status: "checking", detail: "Checking the loopback model with a benign JSON-only prompt. No client evidence is sent." });
+    try {
+      const res = await fetch("/api/bizdev/mp-model-check", { method: "POST" });
+      const data = await res.json();
+      setMpModelCheck(data);
+      setNotice(data.ok ? "MP loopback model connection answered the safe check. Full assessment inference is still validated separately." : `MP local model is not ready: ${data.error || data.status}`);
+    } catch (error) {
+      setMpModelCheck({ ok: false, status: "check-request-failed", error: error.message });
+      setNotice(`MP local model check could not run. ${error.message}`);
+    }
+  };
+
   const generatePaidAssessment = async (event) => {
     event.preventDefault();
     const org = state.organizations.find((item) => item.id === paidForm.organizationId);
@@ -886,6 +903,12 @@ export default function BusinessDevelopment() {
       <p>Public retrieval is operator-initiated, capped, and uses safe public URL checks. Optional recurring research is disabled: {String(integrations?.recurringResearch?.enabled === true)}.</p>
       <p>BGA runtime status: {integrations?.businessGrowthAdvisor?.adapter?.detail || "Not configured; manual handoff remains available."}</p>
       <p>MP connection: {integrations?.marketingPowerhouse?.adapter?.plainEnglish || "Reference workflow; installed plugin version unavailable here."}</p>
+      <p>MP local model status: {integrations?.marketingPowerhouse?.adapter?.modelInterface?.status || "not configured"} — {integrations?.marketingPowerhouse?.adapter?.modelInterface?.missingDependency || "loopback endpoint and installed local model required before inference can be verified."}</p>
+      <div className="bd-muted">
+        Windows-safe setup: start the already-approved local model server on this computer, set <code>MP_MODEL_ENDPOINT</code> to a loopback Ollama <code>/api/generate</code> or OpenAI-compatible <code>/chat/completions</code> URL, set <code>MP_MODEL_NAME</code> to the installed model, restart this app, then run the check. Do not use an external endpoint for client evidence.
+      </div>
+      <div className="bd-actions"><button type="button" className="secondary" onClick={checkMpModelConnection} disabled={!serverSynced}>Check local MP model connection</button></div>
+      {mpModelCheck ? <p role="status">MP model check: {mpModelCheck.status || "unknown"} — {mpModelCheck.detail || mpModelCheck.error || "No detail"}</p> : null}
     </div></section> : null}
 
     {tab === "import" ? <section><h2>Import and manual entry</h2>

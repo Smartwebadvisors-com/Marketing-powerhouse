@@ -407,7 +407,7 @@ test("pinned research lookup returns only validated addresses", () => {
 
 test("exports distinguish fixture, owner, unavailable and successful retrieval without false checked claims", () => {
   const at = "2026-12-27T12:00:00.000Z";
-  expect(sourceExportLine({ url: "https://fixture.example", observedAt: at, excerpt: "fixture", evidenceOrigin: "fixture", retrievalStatus: "fixture-not-retrieved", status: "observed" })).toMatch(/fixture example dated 2026-12-27; not retrieved/);
+  expect(sourceExportLine({ url: "https://fixture.example", observedAt: at, excerpt: "fixture", evidenceOrigin: "fixture", retrievalStatus: "fixture-not-retrieved", status: "observed" })).toMatch(/fictional sample URL recorded 2026-12-27; it was not visited or retrieved/);
   expect(sourceExportLine({ url: "https://owner.example", observedAt: at, excerpt: "owner", retrievalStatus: "owner-statement", status: "owner-reported" })).toMatch(/owner statement dated 2026-12-27; not independently retrieved/);
   expect(sourceExportLine({ url: "https://blocked.example", observedAt: at, excerpt: "missing", retrievalStatus: "failed", status: "unavailable" })).toMatch(/not retrieved; evidence unavailable/);
   expect(sourceExportLine({ url: "https://blocked.example", observedAt: at, excerpt: "blocked", retrievalStatus: "failed", status: "unavailable", accessState: "blocked" })).toMatch(/blocked by retrieval safeguards/);
@@ -492,7 +492,7 @@ test("concise complimentary PDF remains one page and repeated recommendations ar
         { kind: "heading", text: "Evidence limits" },
         { kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true },
         { kind: "heading", text: "What we reviewed" },
-        { kind: "bullet", text: "https://solidrockcontracting.example fixture example dated 2026-12-23; not retrieved" },
+        { kind: "bullet", text: "https://solidrockcontracting.example fictional sample URL recorded 2026-12-23; it was not visited or retrieved" },
       ],
     },
     sections: [],
@@ -502,7 +502,7 @@ test("concise complimentary PDF remains one page and repeated recommendations ar
   expect(pageObjects.length).toBe(1);
   const text = docxChildren(clientPayload(payload)).map((item) => JSON.stringify(item)).join("\n");
   expect(text.match(/Try or confirm/g)).toBeNull();
-  expect(text).toContain("fixture example dated");
+  expect(text).toContain("fictional sample URL recorded");
   expect(text).not.toMatch(/checked/i);
 });
 
@@ -535,7 +535,7 @@ test("edited paid exports render the saved walkthrough agenda document blocks", 
   expect(text).toContain("Edited paid plan");
   expect(text).toContain("45-minute walkthrough agenda");
   expect(text).toContain("Confirm the goal — 10 minutes");
-  expect(text).toContain("fictional demo records");
+  expect(text).toContain("Sample report: all businesses and observations are fictional");
   expect(text).not.toContain("Superseded paid assumption");
   const alreadyDisclosed = docxChildren(clientPayload({ ...payload, sections: ["Edited plan. All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred."] })).map((item) => JSON.stringify(item)).join("\n");
   expect((alreadyDisclosed.match(/fictional demo records/g) || []).length).toBe(2);
@@ -597,6 +597,35 @@ test("controlled loopback model fixture validates evidence-grounded MP inference
     process.env.MP_MODEL_ENDPOINT = "";
     modelServer.closeAllConnections?.();
     await new Promise((resolve) => modelServer.close(resolve));
+  }
+});
+
+test("MP connection check uses a benign loopback probe without client evidence", async () => {
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  let observedPrompt = "";
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      observedPrompt = JSON.parse(body || "{}").prompt || "";
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ model: "fictional-local-test-model", response: "{\"ok\":true}" }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.checkModelConnection();
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe("local-model-connection-ok");
+    expect(result.provenance.privateDataTransmitted).toBe(false);
+    expect(result.provenance.endpoint).toMatch(/redacted/);
+    expect(observedPrompt).toContain("Connection check only");
+    expect(observedPrompt).not.toContain("estimate action");
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 
