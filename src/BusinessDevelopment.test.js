@@ -318,6 +318,16 @@ test('accepted structured intake MP output asks the direct choice and evidence r
   expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
 });
 
+test('profitability and response-speed questions stay in operator notes outside the client report', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const review = complimentaryReview(state, org);
+  const merged = mergeAdapterOutputs(review, { integration: { marketingPowerhouse: { executedInference: false } }, mpModelReview: { actuallyUsed: false } });
+  expect(merged.operatorNotes.join(' ')).toMatch(/How quickly does the team usually reply/);
+  expect(merged.operatorNotes.join(' ')).toMatch(/Which project types are most profitable/);
+  expect(merged.sections.join(' ')).not.toMatch(/Which project types are most profitable/);
+});
+
 test('unvalidated or weak MP output does not replace the stronger baseline document', () => {
   const merged = mergeAdapterOutputs({
     type: 'complimentary',
@@ -358,6 +368,7 @@ test('validated paid MP output uses semantic section keys for decision plan miss
     mpOutput: {
       ownerSummary: 'The estimate path is the first supported bottleneck.',
       evidenceFindings: [],
+      decisionSupport: { mainBottleneck: 'The estimate path is the first supported bottleneck.', decisionTradeoff: 'Delay broader spending until the baseline shows whether the narrow action helps.', missingEvidenceDecision: 'Qualified inquiry baseline missing; without it Larry cannot decide whether the change worked.', walkthroughFocus: 'Confirm decision — 10 minutes' },
       recommendations: [{ title: 'Make the estimate action prominent', description: 'Place the estimate action near the top.', measure: 'Compare qualified inquiries with the prior baseline.', evidenceIds: ['ev1'], hypotheses: [] }],
       tradeoffs: ['Delay broader spending until the baseline shows whether the narrow action helps.'],
       planActions: [
@@ -372,7 +383,7 @@ test('validated paid MP output uses semantic section keys for decision plan miss
   const text = merged.sections.join(' ');
   expect(text).toContain('The decision facing you: Decide whether to increase qualified remodeling inquiries');
   expect(text.indexOf('The decision facing you:')).toBeLessThan(text.indexOf('first supported bottleneck'));
-  expect(text).toContain('first supported bottleneck');
+  expect(text).toContain('Evidence-backed bottleneck or decision gap: The estimate path is the first supported bottleneck.');
   expect(text).toContain('Trade-off: Delay broader spending');
   expect(text).toContain('30 days: Place action and tracking');
   expect(text).toContain('Decision rule: Fix tracking first');

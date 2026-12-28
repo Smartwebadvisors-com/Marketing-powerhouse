@@ -247,8 +247,32 @@ Explicit launch blockers after a passing pilot:
 - No external mail, booking, CRM, webhook or live outreach provider is authorized or connected.
 - Production migration, real client data, live sending, DNS/deployment and provider writes remain blocked pending separate review and approval.
 
-Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13 and does not merge or reorder the chain.
+Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13, Milestone 3 simulated outreach sits on the pilot, and Milestone 2.6 sits on that preserved chain without merging or reordering it.
 
+
+
+## Milestone 2.6 consulting intelligence and validation improvements
+
+Milestone 2.6 changes local model use from full-report rewriting to a protected evidence-backed baseline plus one narrow contribution at a time. Marketing Powerhouse supplies the workflow criteria and deterministic protected baseline structure; Business Growth Advisor validation/readiness is evaluated before MP inference and readiness gaps are included in the evidence-backed baseline. Protected evidence IDs, facts, baseline actions, metrics and the fixed consultation destination cannot be rewritten by model output.
+
+The model is asked only for one object appropriate to the tier: complimentary intake `intakeSupport`, complimentary diagnostic `diagnosticStep`, or paid `decisionSupport`. A direct object or schema-wrapped object is accepted; attempted rewrites of protected report fields are ignored and privately recorded. Validation requires concrete actions, evidence links, distinct consequences, exactly one minimal intake evidence request, grounded paid bottlenecks/trade-offs and no vague `fix it`/`check it` advice, excessive evidence requests, mismatched decision paths, unobserved forms, invented metrics, unsupported claims or repeated baseline wording. Equivalent wording such as attach/share, check/test and repair/fix is normalized so semantically equivalent advice is not falsely rejected. Only the deficient narrow contribution is retried once with the exact rejection reasons; otherwise the deterministic baseline remains the honest fallback.
+
+Private operator metadata now records contribution kind/source, attempted/executed/validated/actually-used, before/after, first-attempt rejection reasons, final rejection reasons, protected fields and ignored protected-field rewrites. These details stay outside client reports/exports. Solid Rock profitability and response-speed questions are preserved in private operator notes when space keeps them off the one-page client report.
+
+Controlled local browser validation used fictional `.example` records and a labeled loopback fixture only — not live Qwen inference. It verified both Main complimentary cases, exactly-once accepted advice, protected action/measure preservation, branded one-page PDFs, preview/PDF/Word parity, edit/delete/reload/immediate export behavior, paid bottleneck/plan/missing-evidence/agenda pagination, private metadata rendering, operator-note separation, draft no-send behavior, simulated outreach dispatch/reply-stop regression and zero external browser resources. Real Qwen remains unverified until Larry runs the Windows check below.
+
+Repeatable Windows/Qwen retest with fixed seed 42 and fictional records only:
+
+```bat
+set MP_MODEL_ENDPOINT=http://127.0.0.1:11434/api/generate
+set MP_MODEL_NAME=qwen2.5:7b-instruct
+set MP_MODEL_TIMEOUT_MS=180000
+rem Set MP_PLUGIN_PATH and BGA_RUNTIME_PATH to the authorized local package paths first.
+node scripts\check-mp-model-readiness.cjs
+node scripts\check-m26-qwen-consulting.cjs --report=m26-qwen-report.json
+```
+
+`check-m26-qwen-consulting.cjs` runs both Main fictional cases twice locally. Exit `0` means validated narrow advice was actually used in all four runs. Exit `2` means MP skills were not loaded. Exit `3` means at least one case honestly fell back; inspect `rejectionReasons`, `attempts`, before/after and `actuallyUsed` in the JSON rather than treating fallback as a pass. Then regenerate both Main complimentary reports and one fictional paid report in the app and confirm preview/PDF/Word parity, one-page complimentary exports, private contribution metadata and operator notes. No external inference, download, send or provider write is part of this check.
 
 ## Milestone 3 simulated supervised outreach
 
@@ -285,7 +309,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 3 simulated-outreach follow-up: 13 passed, 13 total; 153 passed, 153 total; no Jest open-handle warning
+# Milestone 2.6 consulting-intelligence follow-up: 13 passed, 13 total; 158 passed, 158 total; no Jest open-handle warning
 
 MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path> \
 BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path> \

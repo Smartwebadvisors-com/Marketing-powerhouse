@@ -402,7 +402,19 @@ function mountBizdev(app) {
 
     const mpCapabilities = mpAdapter.capabilities();
     const bgaCapabilities = capabilities();
+    const bgaValidation = validateRecord(record);
+    const intake = bgaValidation.ok ? intakeRecord(record.client_id, {
+      business_name: org.name,
+      industry: org.industry || undefined,
+      territory: org.serviceArea || workspace.setup?.territory || undefined,
+      goal: assessment.intake?.goal || undefined,
+      mode: "consultant",
+    }, record) : null;
+    const report = bgaValidation.ok ? generateReport(record, { mode: "consultant", kind: "assessment" }) : null;
+    const readinessGaps = report?.report?.readiness?.gaps || intake?.result?.readiness?.gaps || [];
+    const bgaNextQuestions = intake?.result?.next_questions || [];
     const shortText = (value, limit) => String(value || "").slice(0, limit);
+    const suppliedQuestions = (Array.isArray(assessment.questions) ? assessment.questions : []).map((item) => shortText(item, 260)).slice(0, 5);
     const consultingBaseline = {
       intakeOnly: assessment.intakeOnly === true,
       action: assessment.action ? {
@@ -411,7 +423,7 @@ function mountBizdev(app) {
         measure: shortText(assessment.action.measure, 450),
         hypotheses: (Array.isArray(assessment.action.hypotheses) ? assessment.action.hypotheses : []).map((item) => shortText(item, 260)).slice(0, 4),
       } : null,
-      questions: (Array.isArray(assessment.questions) ? assessment.questions : []).map((item) => shortText(item, 260)).slice(0, 5),
+      questions: [...suppliedQuestions, ...bgaNextQuestions.map((item) => shortText(item, 260))].filter(Boolean).slice(0, 5),
       priorities: (Array.isArray(assessment.priorities) ? assessment.priorities : []).map((item) => ({
         title: shortText(item?.title, 160),
         rationale: shortText(item?.rationale, 420),
@@ -426,7 +438,7 @@ function mountBizdev(app) {
         stopRule: shortText(item?.stopRule, 320),
         evidenceRefs: (Array.isArray(item?.evidenceRefs) ? item.evidenceRefs : []).map(String).filter((id) => orgEvidenceIds.has(id)).slice(0, 4),
       })).slice(0, 3),
-      unknowns: (Array.isArray(assessment.unknowns) ? assessment.unknowns : []).map((item) => shortText(item, 320)).slice(0, 6),
+      unknowns: [...(Array.isArray(assessment.unknowns) ? assessment.unknowns : []).map((item) => shortText(item, 320)), ...readinessGaps.map((gap) => shortText(`BGA readiness: ${gap.field || "input"} unknown — ${gap.reason || "the decision cannot be validated"}`, 320))].filter(Boolean).slice(0, 6),
       goal: shortText(assessment.intake?.goal, 260),
     };
     const mpResult = await mpAdapter.assess({
@@ -437,15 +449,6 @@ function mountBizdev(app) {
       consultingBaseline,
       brand: workspace.setup?.brand || "Smart Web Advisors",
     });
-    const bgaValidation = validateRecord(record);
-    const intake = bgaValidation.ok ? intakeRecord(record.client_id, {
-      business_name: org.name,
-      industry: org.industry || undefined,
-      territory: org.serviceArea || workspace.setup?.territory || undefined,
-      goal: assessment.intake?.goal || undefined,
-      mode: "consultant",
-    }, record) : null;
-    const report = bgaValidation.ok ? generateReport(record, { mode: "consultant", kind: "assessment" }) : null;
     const derivedCalculation = calculationRequestFromAssessment(assessment, record);
     const calculationRequest = req.body?.calculationRequest || derivedCalculation.request;
     const calculation = assessment.type === "paid" && calculationRequest ? calculate(record, calculationRequest) : null;

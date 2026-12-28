@@ -64,6 +64,9 @@ export function mergeAdapterOutputs(content, data) {
     clientDocument = clientDocumentAppendToSectionByKey(clientDocument, "evidence-limits", "Evidence limits and unknowns", [{ kind: "paragraph", text: `Unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.` }]);
   }
   const mpReview = data.mpModelReview || data.integration?.marketingPowerhouse?.qualityReview || data.mpOutput?.qualityReview || null;
+  const preservedOperatorQuestions = content.type === "complimentary"
+    ? (content.questions || []).filter((item) => /reply|profitable/i.test(String(item || ""))).map((item) => `Operator follow-up question preserved outside the one-page client report: ${item}`)
+    : [];
   const mpInferenceUsed = data.integration?.marketingPowerhouse?.executedInference === true && mpReview?.actuallyUsed === true;
   if (mpInferenceUsed) {
     const insertion = [];
@@ -83,6 +86,7 @@ export function mergeAdapterOutputs(content, data) {
     }
     if (content.type === "paid") {
       const decisionInsertion = [...observationInsertion, ...insertion, ...hypothesisInsertion];
+      if (data.mpOutput.decisionSupport?.mainBottleneck) decisionInsertion.unshift({ kind: "emphasis", text: `Evidence-backed bottleneck or decision gap: ${data.mpOutput.decisionSupport.mainBottleneck}` });
       (data.mpOutput.tradeoffs || []).forEach((item) => decisionInsertion.push({ kind: "bullet", text: `Trade-off: ${item}` }));
       const ownerGoal = String(content.intake?.goal || "").trim();
       const normalizedGoal = ownerGoal.toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "");
@@ -123,7 +127,7 @@ export function mergeAdapterOutputs(content, data) {
     contributionScenario,
     complimentaryCapacity: capacity,
     unknowns: [...new Set([...(content.unknowns || [])])],
-    operatorNotes: adapterUnknowns,
+    operatorNotes: [...adapterUnknowns, ...preservedOperatorQuestions],
     integration: data.integration,
     adapterSynthesis: {
       marketingPowerhouse: data.mpOutput || null,
@@ -165,6 +169,14 @@ function downloadText(filename, text, type = "text/plain") {
 
 function Field({ label, children, hint }) {
   return <label className="bd-field"><span>{label}</span>{children}{hint ? <small>{hint}</small> : null}</label>;
+}
+
+function describeReviewValue(value) {
+  if (value == null || value === "") return "unavailable";
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(describeReviewValue).join("; ");
+  if (typeof value === "object") return Object.entries(value).filter(([, item]) => item != null && item !== "").map(([key, item]) => `${key}: ${describeReviewValue(item)}`).join(" · ");
+  return String(value);
 }
 
 export function addImportRows(draft, valid, totalRows, fileName) {
@@ -1058,8 +1070,16 @@ export default function BusinessDevelopment() {
             {content.adapterSynthesis?.marketingPowerhouseModelReview ? <div>
               <p><strong>MP model quality review:</strong> attempted {content.adapterSynthesis.marketingPowerhouseModelReview.modelAttempted ? "yes" : "no"} · executed {content.adapterSynthesis.marketingPowerhouseModelReview.modelExecuted ? "yes" : "no"} · validated {content.adapterSynthesis.marketingPowerhouseModelReview.outputValidated ? "yes" : "no"} · actually used {content.adapterSynthesis.marketingPowerhouseModelReview.actuallyUsed ? "yes" : "no"} · attempts {content.adapterSynthesis.marketingPowerhouseModelReview.attempts || 0}</p>
               <p><strong>Reason:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.reason || "No reason recorded."}</p>
-              {content.adapterSynthesis.marketingPowerhouseModelReview.before ? <p><strong>Baseline before AI editing:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.before.title} — {content.adapterSynthesis.marketingPowerhouseModelReview.before.description} Measure: {content.adapterSynthesis.marketingPowerhouseModelReview.before.measure}</p> : null}
-              {content.adapterSynthesis.marketingPowerhouseModelReview.after ? <p><strong>Model output after:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.after.title} — {content.adapterSynthesis.marketingPowerhouseModelReview.after.description} Measure: {content.adapterSynthesis.marketingPowerhouseModelReview.after.measure}</p> : null}
+              {content.adapterSynthesis.marketingPowerhouseModelReview.contribution ? <div>
+                <p><strong>Narrow contribution:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.kind || "unknown"} · source {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.source || "unavailable"} · attempted {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.attempted ? "yes" : "no"} · executed {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.executed ? "yes" : "no"} · validated {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.validated ? "yes" : "no"} · actually used {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.actuallyUsed ? "yes" : "no"}</p>
+                <p><strong>Contribution before:</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.before)}</p>
+                <p><strong>Contribution after:</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.after)}</p>
+              </div> : null}
+              {content.adapterSynthesis.marketingPowerhouseModelReview.before ? <p><strong>Baseline before AI editing:</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.before)}</p> : null}
+              {content.adapterSynthesis.marketingPowerhouseModelReview.after ? <p><strong>Model output after:</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.after)}</p> : null}
+              {content.adapterSynthesis.marketingPowerhouseModelReview.protectedFields ? <p><strong>Protected fields:</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.protectedFields)}</p> : null}
+              {(content.adapterSynthesis.marketingPowerhouseModelReview.ignoredProtectedFields || []).length ? <p><strong>Ignored protected-field rewrites:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.ignoredProtectedFields.join(", ")}</p> : null}
+              {(content.adapterSynthesis.marketingPowerhouseModelReview.firstAttemptErrors || []).length ? <p><strong>First attempt rejected because:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.firstAttemptErrors.join("; ")}</p> : null}
               {(content.adapterSynthesis.marketingPowerhouseModelReview.semanticErrors || []).length ? <p><strong>Rejected because:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.semanticErrors.join("; ")}</p> : null}
             </div> : null}
             <p><strong>MP workflow loader:</strong> {content.integration.marketingPowerhouse?.provenance?.contractVersion || content.integration.marketingPowerhouse?.capabilities?.workflowLoaderVersion || "mp-evidence-recommendation-v1"} · inference {mpExecutionSummary}</p>
@@ -1101,6 +1121,7 @@ export default function BusinessDevelopment() {
             {(content.privateBriefing.objections || []).map((item) => <p key={`obj-${item}`}>Objection: {item}</p>)}
             <p>Follow-up: {content.privateBriefing.followUp}</p>
             <p>Engagement recommendation: {content.privateBriefing.engagementRecommendation}</p>
+            {(content.operatorNotes || []).map((item) => <p key={`op-${item}`}>Operator note: {item}</p>)}
           </details> : null}
         </article>;
       }) : <p className="bd-empty">No reviews yet. Generate one from Today or Prospects.</p>}
