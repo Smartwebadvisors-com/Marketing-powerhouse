@@ -1099,6 +1099,15 @@ test("M2.7 decision rules accept three evidence-path paraphrases and three mobil
   expect(equivalentConditional.valid).toBe(true);
   expect(equivalentConditional.normalizedFields).toContain("decisionIfWorks");
   expect(equivalentConditional.contribution.decisionIfWorks).toMatch(/^Compare route clicks/i);
+  const labeledWorking = mpAdapter.validateNarrowContribution({
+    step: "Before changing placement or wording, test the existing remodeling estimate route on a phone without submitting.",
+    decisionIfFails: "Missing route: improve visibility; blocked route: repair the first obstacle.",
+    decisionIfWorks: "Working route: compare route clicks with completed qualified requests to locate the drop-off.",
+    learn: "whether to improve visibility, repair access or investigate qualification drop-off",
+  }, solidInput);
+  expect(labeledWorking.valid).toBe(true);
+  expect(labeledWorking.normalizedFields).toContain("decisionIfWorks");
+  expect(labeledWorking.contribution.decisionIfWorks).not.toMatch(/^Working route/i);
 
   const mismatched = mpAdapter.validateNarrowContribution({
     step: "Before changing placement or wording, test the existing remodeling estimate route on a phone without submitting.",

@@ -903,6 +903,7 @@ function normalizeBranchConditionPrefix(field, value) {
   }
   if (field === "decisionIfWorks") {
     text = text.replace(/^if\s+(?:the\s+)?(?:existing\s+)?(?:customer\s+)?(?:route|path|it)?\s*(?:is\s+)?(?:works|working|can proceed|proceeds|is usable)[,\s]+/i, "");
+    text = text.replace(/^(?:working\s+route|working-route consequence)\s*[:,]\s*/i, "");
   }
   return text !== cleanContributionText(value) ? text.replace(/^([a-z])/u, (match) => match.toUpperCase()) : text;
 }
