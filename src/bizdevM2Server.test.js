@@ -923,6 +923,24 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     recurringStaffOutput.planActions[0].resources = "two hours weekly";
     const oneTimeStaffGate = mpAdapter.evaluateConsultingQuality(recurringStaffOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried. Two staff hours are available only for setup." }] });
     expect(oneTimeStaffGate.errors.join(" ")).toMatch(/invents unsupported owner time/i);
+
+    const budgetAsHoursOutput = validPaidModelOutput();
+    budgetAsHoursOutput.planActions[0].owner = "Staff member";
+    budgetAsHoursOutput.planActions[0].resources = "500 hours";
+    const budgetAsHoursGate = mpAdapter.evaluateConsultingQuality(budgetAsHoursOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried. The budget is 500. Hours are limited." }] });
+    expect(budgetAsHoursGate.errors.join(" ")).toMatch(/invents unsupported owner time/i);
+
+    const rewordedWeeklyGate = mpAdapter.evaluateConsultingQuality(recurringStaffOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried. Two staff hours are available a week." }] });
+    expect(rewordedWeeklyGate.errors.join(" ")).not.toMatch(/invents unsupported owner time/i);
+
+    const mixedPolarityOutput = { ...validPaidModelOutput(), evidenceFindings: [{ text: "Weekend estimates are available.", evidenceIds: ["ev-model"] }] };
+    const mixedPolarityGate = mpAdapter.evaluateConsultingQuality(mixedPolarityOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "Weekend estimates are available and emergency appointments are not available." }] });
+    expect(mixedPolarityGate.errors.join(" ")).not.toMatch(/unsupported claim/i);
+
+    const malformedCitationOutput = validPaidModelOutput();
+    malformedCitationOutput.evidenceFindings[0].evidenceIds = "ev-model";
+    expect(mpAdapter.validateInferenceOutput(malformedCitationOutput, [{ id: "ev-model" }], { assessmentType: "paid" }).valid).toBe(false);
+    expect(() => mpAdapter.evaluateConsultingQuality(malformedCitationOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] })).not.toThrow();
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);

@@ -579,7 +579,7 @@ function hasNegation(text) {
 function clausePolarityMatches(evidenceText, claimText) {
   const claimTokens = new Set(significantTokens(claimText, 0));
   if (!claimTokens.size) return true;
-  const clauses = String(evidenceText || "").split(/[.!?\n;]+|\bbut\b|\bhowever\b/i).map((item) => item.trim()).filter(Boolean);
+  const clauses = String(evidenceText || "").split(/[.!?\n;]+|\bbut\b|\bhowever\b|\bwhile\b|\bwhereas\b|\band\b/i).map((item) => item.trim()).filter(Boolean);
   let best = { overlap: 0, negated: false };
   clauses.forEach((clause) => {
     const clauseTokens = new Set(significantTokens(clause, 0));
@@ -615,7 +615,7 @@ function canonicalQuantity(token) {
 }
 
 function normalizeQuantityText(text) {
-  return String(text || "").replace(/\b(\d+(?:\.\d+)?)\.(?=\s|$|["'\]}])/g, "$1");
+  return String(text || "").replace(/\b(\d+(?:\.\d+)?)\.(?=\s|$|["'\]}])/g, "$1 ;");
 }
 
 function financialClaimPatterns() {
@@ -646,9 +646,9 @@ function quantityIndex(text) {
 
 function recurrenceKind(text) {
   const value = String(text || "").toLowerCase();
-  if (/\b(daily|each day|every day|per day)\b/.test(value)) return "daily";
-  if (/\b(weekly|each week|every week|per week)\b/.test(value)) return "weekly";
-  if (/\b(monthly|each month|every month|per month)\b/.test(value)) return "monthly";
+  if (/\b(daily|each day|every day|per day|a day)\b/.test(value)) return "daily";
+  if (/\b(weekly|each week|every week|per week|a week)\b/.test(value)) return "weekly";
+  if (/\b(monthly|each month|every month|per month|a month)\b/.test(value)) return "monthly";
   return "";
 }
 
@@ -696,7 +696,7 @@ function evaluateConsultingQuality(output, input = {}) {
   if (/\b(?:we|i)\s+(?:visited|audited|diagnosed)\b|\baudit shows\b|\bdiagnosis shows\b|\bcrawl shows\b|\bprevious reviews\b|\bresponse time\b|\bguaranteed\b|\bproven roi\b/i.test(combinedOutput)) errors.push("unsupported audit, visit, diagnosis, history or certainty claim detected");
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   (output?.evidenceFindings || []).forEach((item) => {
-    if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input, (item.evidenceIds || []).map(String))) errors.push("unsupported claim detected in evidence finding");
+    if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input, Array.isArray(item.evidenceIds) ? item.evidenceIds.map(String) : [])) errors.push("unsupported claim detected in evidence finding");
   });
   if (input.assessmentType === "paid") {
     (output.planActions || []).forEach((item, index) => {
