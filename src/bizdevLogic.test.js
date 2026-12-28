@@ -433,7 +433,7 @@ test('complimentary capacity estimate warns without deleting custom content', ()
   expect(estimateComplimentaryCapacity(review.clientDocument).exceedsCapacity).toBe(false);
   const edited = {
     ...review.clientDocument,
-    blocks: [...review.clientDocument.blocks, { kind: 'paragraph', text: `Operator-added detail ${'x'.repeat(500)}` }],
+    blocks: [...review.clientDocument.blocks, { kind: 'paragraph', text: `Operator-added detail ${'x'.repeat(900)}` }],
   };
   const capacity = estimateComplimentaryCapacity(edited);
   expect(capacity.exceedsCapacity).toBe(true);

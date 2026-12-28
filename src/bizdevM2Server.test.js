@@ -1462,9 +1462,9 @@ test("accepted MP merge with repeated hypotheses stays on one logo-present PDF p
       recommendations: [{
         title: "Make the remodeling estimate action prominent",
         description: "Place one prominent “Request a Remodeling Estimate” button above the first service paragraph near the top, link it to the existing contact path, and record source, service and qualified status for each inquiry.",
-        measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; if volume rises while quality drops, check source, service fit and response handling before expanding.",
+        measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; treat improvement as a signal only if inquiry quality is maintained. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
         evidenceIds: [review.opportunities[0].evidenceId],
-        hypotheses: [repeatedFormHypothesis, repeatedTrackingHypothesis],
+        hypotheses: [repeatedFormHypothesis, repeatedTrackingHypothesis, "A clearer next step may improve qualified completion; verify before expanding."],
       }],
       diagnosticStep: {
         step: "Before changing placement, test the existing estimate route on a phone.",

@@ -96,7 +96,7 @@ export function mergeAdapterOutputs(content, data) {
       if (!intakeOnly) {
         const novelObservations = filterNovelClientBlocks(observationInsertion, clientDocument.blocks);
         if (novelObservations.length) clientDocument = clientDocumentAppendToSectionByKey(clientDocument, "opportunities", "What may be getting in the way", novelObservations);
-        const novelHypotheses = filterNovelClientBlocks(hypothesisInsertion, clientDocument.blocks);
+        const novelHypotheses = filterNovelClientBlocks(hypothesisInsertion, clientDocument.blocks).map((block) => ({ ...block, text: String(block.text || "").replace(/^Hypothesis, not finding:\s*/i, "") }));
         if (novelHypotheses.length) clientDocument = clientDocumentAppendToSectionByKey(clientDocument, "hypotheses", "Hypotheses to verify — not findings", novelHypotheses);
       }
     }
@@ -930,12 +930,18 @@ export default function BusinessDevelopment() {
         const capacity = estimateComplimentaryCapacity(clientDocument);
         const isNewest = selectedAssessmentId === assessment.id;
         const handoff = org ? buildBgaHandoff(state, org, content) : null;
+        const mpReview = content.adapterSynthesis?.marketingPowerhouseModelReview || content.integration?.marketingPowerhouse?.qualityReview || null;
+        const mpExecutionSummary = mpReview?.modelExecuted
+          ? (mpReview.actuallyUsed ? "model executed, validated and used" : "model executed but output rejected; baseline used")
+          : mpReview?.modelAttempted
+            ? "model attempted but did not execute; baseline used"
+            : "no MP inference attempted";
         return <article className={`bd-card ${isNewest ? "bd-selected" : ""}`} key={assessment.id}>
           <h3>{content.title || "Untitled assessment"}{isNewest ? " — newest" : ""}</h3>
           <p>Prepared for {org?.name || content.preparedFor || "Unknown business"} · branch {org?.branch || content.branch || "Main"} · prepared {content.preparedAt || assessment.createdAt ? new Date(content.preparedAt || assessment.createdAt).toLocaleString() : "date unavailable"} · status {content.status || assessment.status} · type {content.type || assessment.type || "complimentary"}</p>
           <div className="bd-provenance">Evidence boundary: observed, owner-reported, calculated, hypothetical and unavailable items are labeled. Manual handoff/fixture status is explicit; no hosted integration is claimed.</div>
           {content.integration ? <details><summary>Adapter execution and provenance</summary>
-            <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {content.integration.marketingPowerhouse?.executedInference ? "validated loopback model inference executed" : "no MP inference executed"}</p>
+            <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {mpExecutionSummary}</p>
             <p><strong>Loaded MP skills:</strong> {(content.integration.marketingPowerhouse?.loadedSkills || []).join(", ") || "none"}</p>
             {content.adapterSynthesis?.marketingPowerhouse?.localModel ? <p><strong>Local MP model:</strong> interface {content.adapterSynthesis.marketingPowerhouse.localModel.interface} · identifier hash {content.adapterSynthesis.marketingPowerhouse.localModel.modelIdentifierSha256} · version {content.adapterSynthesis.marketingPowerhouse.localModel.modelVersion} · endpoint {content.adapterSynthesis.marketingPowerhouse.localModel.endpoint} · skills used {(content.adapterSynthesis.marketingPowerhouse.localModel.skillsUsed || []).join(", ")}</p> : null}
             {content.adapterSynthesis?.marketingPowerhouseModelReview ? <div>
@@ -945,7 +951,7 @@ export default function BusinessDevelopment() {
               {content.adapterSynthesis.marketingPowerhouseModelReview.after ? <p><strong>Model output after:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.after.title} — {content.adapterSynthesis.marketingPowerhouseModelReview.after.description} Measure: {content.adapterSynthesis.marketingPowerhouseModelReview.after.measure}</p> : null}
               {(content.adapterSynthesis.marketingPowerhouseModelReview.semanticErrors || []).length ? <p><strong>Rejected because:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.semanticErrors.join("; ")}</p> : null}
             </div> : null}
-            <p><strong>MP workflow loader:</strong> {content.integration.marketingPowerhouse?.provenance?.contractVersion || content.integration.marketingPowerhouse?.capabilities?.workflowLoaderVersion || "mp-evidence-recommendation-v1"} · inference {content.integration.marketingPowerhouse?.provenance?.modelInference || content.integration.marketingPowerhouse?.capabilities?.modelInterface?.missingDependency || "not verified"}</p>
+            <p><strong>MP workflow loader:</strong> {content.integration.marketingPowerhouse?.provenance?.contractVersion || content.integration.marketingPowerhouse?.capabilities?.workflowLoaderVersion || "mp-evidence-recommendation-v1"} · inference {mpExecutionSummary}</p>
             <p><strong>BGA:</strong> {content.integration.businessGrowthAdvisor?.status || "unavailable"} · package {content.integration.businessGrowthAdvisor?.packageVersion || "unknown"} / runtime {content.integration.businessGrowthAdvisor?.runtimeVersion || "unreported"} / expected {content.integration.businessGrowthAdvisor?.expectedVersion || "0.9.0"} · validation {content.integration.businessGrowthAdvisor?.validationStatus || "not run"}</p>
             <p>{content.integration.businessGrowthAdvisor?.plainEnglish || content.integration.marketingPowerhouse?.plainEnglish || "Integration fallback is labeled."}</p>
             <p><strong>BGA operations:</strong> validation {content.integration.businessGrowthAdvisor?.validationStatus || "not run"} · intake {content.integration.businessGrowthAdvisor?.intakeStatus || "not run"} · report {content.integration.businessGrowthAdvisor?.reportStatus || "not run"}</p>

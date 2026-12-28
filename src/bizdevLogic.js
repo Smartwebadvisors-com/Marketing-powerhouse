@@ -149,11 +149,27 @@ export function clientDocumentAppendToSectionByKey(document, sectionKey, fallbac
 const COMPARE_STOP_WORDS = new Set("about after also and are because been before being below both can could each for from have into more only other over should than that the their them then there these they this through what when where which while with without would your".split(" "));
 
 function compareText(value) {
-  return String(value || "").toLowerCase().replace(/^(?:measure|owner question|hypothesis, not finding|why it matters|decision-relevant missing evidence)\s*:\s*/i, "").replace(/^\d+\.\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+  return String(value || "")
+    .toLowerCase()
+    .replace(/\b(?:may|might|could|can)?\s*not\s+(?:notice|see|spot)\b/g, " miss ")
+    .replace(/\b(?:easy|hard|difficult)\s+to\s+(?:miss|overlook|notice|see|spot)\b/g, " miss ")
+    .replace(/^(?:measure|owner question|hypothesis, not finding|why it matters|decision-relevant missing evidence)\s*:\s*/i, "")
+    .replace(/^\d+\.\s+/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function canonicalCompareToken(token) {
+  let canonical = String(token || "");
+  if (canonical.length > 5 && canonical.endsWith("ly")) canonical = canonical.slice(0, -2);
+  if (canonical.length > 5 && canonical.endsWith("ies")) canonical = `${canonical.slice(0, -3)}y`;
+  else if (canonical.length > 4 && canonical.endsWith("s")) canonical = canonical.slice(0, -1);
+  const synonyms = { below: "buried", underneath: "buried", hidden: "buried" };
+  return synonyms[canonical] || canonical;
 }
 
 function compareTokens(value) {
-  return new Set(compareText(value).split(" ").filter((token) => token.length > 2 && !COMPARE_STOP_WORDS.has(token)));
+  return new Set(compareText(value).split(" ").filter((token) => token.length > 2 && !COMPARE_STOP_WORDS.has(token)).map(canonicalCompareToken));
 }
 
 function distinctCriticalDetails(candidate, existing) {
@@ -894,7 +910,7 @@ export function complimentaryReview(state, org) {
       ...action.hypotheses.map((item) => ({ kind: "bullet", text: item })),
     ] : []),
     { kind: "heading", text: "When we talk" },
-    ...questions.slice(0, 2).map((item) => ({ kind: "bullet", text: item })),
+    ...questions.slice(0, 1).map((item) => ({ kind: "bullet", text: item })),
     { kind: "heading", text: "Evidence limits" },
     ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),

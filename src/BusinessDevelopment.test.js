@@ -236,7 +236,7 @@ test('validated MP local inference output replaces the complimentary determinist
   expect(flattened).toEqual(merged.sections);
   expect(merged.sections.join(' ')).toContain('The service description is clear');
   expect(merged.sections.join(' ')).toContain('Make the estimate action prominent');
-  expect(merged.sections.join(' ')).toContain('Hypothesis, not finding');
+  expect(merged.sections.join(' ')).toContain('Hypotheses to verify — not findings');
   expect(merged.sections.join(' ')).not.toContain('Original deterministic action');
   expect(flattened.indexOf('The service description is clear, but the next step may be hard to notice.')).toBeLessThan(flattened.indexOf('One improvement to try this week'));
   expect(flattened.indexOf('The service description is clear, but the next step may be hard to notice.')).toBeLessThan(flattened.indexOf('Evidence limits'));
@@ -258,9 +258,9 @@ test('accepted MP output is routed once across observations action measurement a
       recommendations: [{
         title: 'Make the remodeling estimate action prominent',
         description: 'Place one prominent “Request a Remodeling Estimate” button above the first service paragraph near the top, link it to the existing contact path, and record source, service and qualified status for each inquiry.',
-        measure: 'For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; if volume rises while quality drops, check source, service fit and response handling before expanding.',
+        measure: 'For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; treat improvement as a signal only if inquiry quality is maintained. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.',
         evidenceIds: [review.opportunities[0].evidenceId],
-        hypotheses: [repeatedFormHypothesis, repeatedTrackingHypothesis],
+        hypotheses: [repeatedFormHypothesis, repeatedTrackingHypothesis, "A clearer next step may improve qualified completion; verify before expanding."],
       }],
       diagnosticStep: {
         step: "Before changing placement, test the existing estimate route on a phone.",
@@ -275,6 +275,8 @@ test('accepted MP output is routed once across observations action measurement a
   expect(occurrences('simplify inputs to project type, location and timeline')).toBe(1);
   expect(occurrences('Track inquiry → appointment → estimate → job won')).toBe(1);
   expect(occurrences('contact step is below several long sections')).toBe(1);
+  expect(text).not.toContain('estimate next step is easy to miss');
+  expect(text).not.toContain('The page explains remodeling services but the estimate action is buried.');
   expect(occurrences('Request a Remodeling Estimate')).toBe(1);
   expect(occurrences('compare qualified estimate inquiries with the prior 30-day baseline')).toBe(1);
   expect(occurrences('test the existing estimate route on a phone')).toBe(1);
