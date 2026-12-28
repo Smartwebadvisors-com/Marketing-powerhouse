@@ -55,6 +55,13 @@ function emptyState() {
     assessments: [],
     outcomes: [],
     importBatches: [],
+    outreachMessages: [],
+    outbox: [],
+    outreachEvents: [],
+    outreachAudit: [],
+    simulatedCrmRecords: [],
+    simulatedWebhookEvents: [],
+    simulatedBookingEvents: [],
   };
 }
 
@@ -115,6 +122,13 @@ function sanitizeState(input) {
     assessments: arr(src.assessments),
     outcomes: arr(src.outcomes),
     importBatches: arr(src.importBatches),
+    outreachMessages: arr(src.outreachMessages),
+    outbox: arr(src.outbox),
+    outreachEvents: arr(src.outreachEvents),
+    outreachAudit: arr(src.outreachAudit),
+    simulatedCrmRecords: arr(src.simulatedCrmRecords),
+    simulatedWebhookEvents: arr(src.simulatedWebhookEvents),
+    simulatedBookingEvents: arr(src.simulatedBookingEvents),
   };
 }
 
