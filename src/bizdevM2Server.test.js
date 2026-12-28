@@ -734,7 +734,7 @@ function validPaidModelOutput() {
     tradeoffs: ["Focus owner time on the estimate action first and delay broader spending until the baseline shows whether it helps."],
     planActions: [
       { phase: "30 days", action: "Place the prominent “Request a Remodeling Estimate” button and set up source, service and qualified-status tracking.", owner: "Owner with Larry guiding setup", resources: "One working session and existing website access", measure: "Record qualified estimate inquiries weekly and compare with the prior 30-day baseline.", decisionRule: "If tracking is incomplete after one week, fix tracking before judging the page change.", evidenceIds: ["ev-model"] },
-      { phase: "60 days", action: "Review inquiry quality and adjust only the button placement or wording.", owner: "Owner", resources: "One hour weekly", measure: "Compare qualified estimate inquiries and quality against the first 30 days.", decisionRule: "If qualified inquiries are flat or down, pause expansion and review tracking and placement.", evidenceIds: ["ev-model"] },
+      { phase: "60 days", action: "Review inquiry quality and adjust only the button placement or wording.", owner: "Owner", resources: "One hour", measure: "Compare qualified estimate inquiries and quality against the first 30 days.", decisionRule: "If qualified inquiries are flat or down, pause expansion and review tracking and placement.", evidenceIds: ["ev-model"] },
       { phase: "90 days", action: "Document, expand or stop the change based on the measured outcome.", owner: "Owner and Larry", resources: "One review meeting", measure: "Compare the full 60-day test period with the prior baseline.", decisionRule: "Expand only if qualified inquiries improve without quality loss; otherwise stop or revise.", evidenceIds: ["ev-model"] },
     ],
     missingDecisionEvidence: ["A qualified-inquiry baseline is missing; without it Larry cannot decide whether the change worked."],
@@ -888,7 +888,7 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     const staffTimeGate = mpAdapter.evaluateConsultingQuality(staffTimeOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported two staff hours." }] });
     expect(staffTimeGate.errors.join(" ")).toMatch(/invents unsupported owner time/i);
 
-    const ownerTimeGate = mpAdapter.evaluateConsultingQuality(staffTimeOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported two owner hours." }] });
+    const ownerTimeGate = mpAdapter.evaluateConsultingQuality(staffTimeOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried. The owner reported two owner hours weekly." }] });
     expect(ownerTimeGate.errors.join(" ")).not.toMatch(/invents unsupported owner time/i);
 
     const durationCashOutput = { ...validPaidModelOutput(), ownerSummary: "Keep spend under 500 for two weeks." };
@@ -904,8 +904,25 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     const separateStaffOutput = validPaidModelOutput();
     separateStaffOutput.planActions[0].owner = "Staff member";
     separateStaffOutput.planActions[0].resources = "two hours weekly";
-    const separateStaffGate = mpAdapter.evaluateConsultingQuality(separateStaffOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "Two staff hours are available." }] });
+    const separateStaffGate = mpAdapter.evaluateConsultingQuality(separateStaffOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried. Two staff hours are available weekly." }] });
     expect(separateStaffGate.errors.join(" ")).not.toMatch(/invents unsupported owner time/i);
+
+    const periodCashOutput = { ...validPaidModelOutput(), ownerSummary: "Keep spend under 500." };
+    const periodCashGate = mpAdapter.evaluateConsultingQuality(periodCashOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried." }] });
+    expect(periodCashGate.errors.join(" ")).toMatch(/financial quantity/i);
+
+    const negatedEvidenceOutput = { ...validPaidModelOutput(), evidenceFindings: [{ text: "Emergency appointments are available.", evidenceIds: ["ev-model"] }] };
+    const negatedEvidenceGate = mpAdapter.evaluateConsultingQuality(negatedEvidenceOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "Emergency appointments are not available." }] });
+    expect(negatedEvidenceGate.errors.join(" ")).toMatch(/unsupported claim/i);
+
+    const unrelatedCitationGate = mpAdapter.evaluateConsultingQuality(negatedEvidenceOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The contact form is buried." }, { id: "other", fact: "Emergency appointments are available." }] });
+    expect(unrelatedCitationGate.errors.join(" ")).toMatch(/unsupported claim/i);
+
+    const recurringStaffOutput = validPaidModelOutput();
+    recurringStaffOutput.planActions[0].owner = "Staff member";
+    recurringStaffOutput.planActions[0].resources = "two hours weekly";
+    const oneTimeStaffGate = mpAdapter.evaluateConsultingQuality(recurringStaffOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried. Two staff hours are available only for setup." }] });
+    expect(oneTimeStaffGate.errors.join(" ")).toMatch(/invents unsupported owner time/i);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);

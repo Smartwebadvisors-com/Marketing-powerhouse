@@ -572,11 +572,32 @@ function consultingSupportText(input = {}) {
   return `${evidenceText} ${baselineText}`.toLowerCase();
 }
 
-function supportedByEvidenceOrBaseline(text, input = {}) {
-  const supportText = consultingSupportText(input);
+function hasNegation(text) {
+  return /\b(?:no|not|never|cannot|can't|won't|isn't|aren't|unavailable)\b/i.test(String(text || ""));
+}
+
+function clausePolarityMatches(evidenceText, claimText) {
+  const claimTokens = new Set(significantTokens(claimText, 0));
+  if (!claimTokens.size) return true;
+  const clauses = String(evidenceText || "").split(/[.!?\n;]+|\bbut\b|\bhowever\b/i).map((item) => item.trim()).filter(Boolean);
+  let best = { overlap: 0, negated: false };
+  clauses.forEach((clause) => {
+    const clauseTokens = new Set(significantTokens(clause, 0));
+    const overlap = [...claimTokens].filter((word) => clauseTokens.has(word)).length;
+    if (overlap > best.overlap) best = { overlap, negated: hasNegation(clause) };
+  });
+  return best.overlap === 0 || best.negated === hasNegation(claimText);
+}
+
+function supportedByEvidenceOrBaseline(text, input = {}, evidenceIds = []) {
+  const evidence = Array.isArray(input.evidence) ? input.evidence : [];
+  const cited = evidenceIds.length ? evidence.filter((item) => evidenceIds.includes(item.id)) : evidence;
+  const evidenceText = cited.map((item) => `${item.fact || ""} ${item.implication || ""} ${item.ownerQuestion || ""}`).join(" ");
+  const supportText = evidenceText || consultingSupportText(input);
   const support = new Set(significantTokens(supportText, 0));
-  const overlap = significantTokens(text).filter((word) => support.has(word));
-  return overlap.length >= 2 || overlap.some((word) => word.length >= 8);
+  const overlap = significantTokens(text, 0).filter((word) => support.has(word));
+  const overlapSupported = overlap.length >= 2 || overlap.some((word) => word.length >= 8);
+  return overlapSupported && clausePolarityMatches(evidenceText || supportText, text);
 }
 
 const QUANTITY_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
@@ -593,6 +614,10 @@ function canonicalQuantity(token) {
   return Number.isFinite(numeric) ? String(numeric).replace(/\.0$/, "") : cleaned;
 }
 
+function normalizeQuantityText(text) {
+  return String(text || "").replace(/\b(\d+(?:\.\d+)?)\.(?=\s|$|["'\]}])/g, "$1");
+}
+
 function financialClaimPatterns() {
   return [
     { regex: new RegExp(MONEY_CLAIM_PATTERN.source, "gi"), unit: () => "dollar", number: (match) => match[1] },
@@ -602,7 +627,7 @@ function financialClaimPatterns() {
 }
 
 function quantityIndex(text) {
-  const source = String(text || "");
+  const source = normalizeQuantityText(text);
   const financial = new Set();
   const resource = new Set();
   const addFinancial = (type, token) => financial.add(`${type}:${canonicalQuantity(token)}`);
@@ -619,20 +644,30 @@ function quantityIndex(text) {
   return { financial, resource };
 }
 
-function quantitySupported(supportText, numberToken, unit, actorToken = "") {
+function recurrenceKind(text) {
+  const value = String(text || "").toLowerCase();
+  if (/\b(daily|each day|every day|per day)\b/.test(value)) return "daily";
+  if (/\b(weekly|each week|every week|per week)\b/.test(value)) return "weekly";
+  if (/\b(monthly|each month|every month|per month)\b/.test(value)) return "monthly";
+  return "";
+}
+
+function quantitySupported(supportText, numberToken, unit, actorToken = "", contextText = "") {
   const unitText = String(unit || "").toLowerCase().replace(/s$/, "");
   const index = quantityIndex(supportText);
   const canonical = canonicalQuantity(numberToken);
   if (unitText === "%" || unitText === "percent") return index.financial.has(`percent:${canonical}`);
   if (unitText === "dollar" || unitText === "usd") return index.financial.has(`money:${canonical}`) || index.financial.has(`cost:${canonical}`);
   if (unitText === "cost") return index.financial.has(`cost:${canonical}`) || index.financial.has(`money:${canonical}`);
+  const recurrence = recurrenceKind(contextText);
+  if (recurrence && recurrenceKind(supportText) !== recurrence) return false;
   const actor = String(actorToken || "unqualified").toLowerCase();
   return index.resource.has(`${actor}:${canonical}:${unitText}`) || (actor !== "unqualified" && index.resource.has(`unqualified:${canonical}:${unitText}`));
 }
 
 function unsupportedFinancialQuantity(text, input = {}) {
   const supportText = consultingSupportText(input);
-  const source = String(text || "");
+  const source = normalizeQuantityText(text);
   return financialClaimPatterns().some(({ regex, unit, number }) => [...source.matchAll(regex)].some((match) => !quantitySupported(supportText, number(match), unit(match))));
 }
 
@@ -647,7 +682,7 @@ function unsupportedResourceQuantity(text, input = {}, ownerText = "") {
   const supportText = consultingSupportText(input);
   const regex = new RegExp(RESOURCE_CLAIM_PATTERN, "gi");
   const actorHint = resourceActorHint(ownerText);
-  return [...String(text || "").matchAll(regex)].some((match) => !quantitySupported(supportText, match[1], match[3], match[2] || actorHint));
+  return [...normalizeQuantityText(text).matchAll(regex)].some((match) => !quantitySupported(supportText, match[1], match[3], match[2] || actorHint, text));
 }
 
 function evaluateConsultingQuality(output, input = {}) {
@@ -661,7 +696,7 @@ function evaluateConsultingQuality(output, input = {}) {
   if (/\b(?:we|i)\s+(?:visited|audited|diagnosed)\b|\baudit shows\b|\bdiagnosis shows\b|\bcrawl shows\b|\bprevious reviews\b|\bresponse time\b|\bguaranteed\b|\bproven roi\b/i.test(combinedOutput)) errors.push("unsupported audit, visit, diagnosis, history or certainty claim detected");
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   (output?.evidenceFindings || []).forEach((item) => {
-    if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input)) errors.push("unsupported claim detected in evidence finding");
+    if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input, (item.evidenceIds || []).map(String))) errors.push("unsupported claim detected in evidence finding");
   });
   if (input.assessmentType === "paid") {
     (output.planActions || []).forEach((item, index) => {
