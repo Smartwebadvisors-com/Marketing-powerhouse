@@ -496,18 +496,18 @@ function localContributionSchema(input) {
       return schemaObject({ intakeSupport }, ["intakeSupport"]);
     }
     const diagnosticStep = schemaObject({
-      step: str,
-      decisionIfFails: str,
-      decisionIfWorks: str,
-      learn: str,
+      step: { ...str, minLength: 35, maxLength: 110, description: "One complete sentence starting before any placement or wording change and naming the evidence-backed customer route/action to test on a phone through confirmation without submitting." },
+      decisionIfFails: { ...str, minLength: 20, maxLength: 110, description: "Concrete consequence if the route is missing or cannot proceed: improve visibility or fix the first obstacle before judging placement." },
+      decisionIfWorks: { ...str, minLength: 20, maxLength: 110, description: "Concrete consequence if the route works: compare route clicks with completed qualified requests before deciding where to investigate." },
+      learn: { ...str, minLength: 18, maxLength: 90, description: "The decision this diagnostic clarifies, such as whether to repair access or investigate conversion/qualification." },
     }, ["step", "decisionIfFails", "decisionIfWorks", "learn"]);
     return schemaObject({ diagnosticStep }, ["diagnosticStep"]);
   }
   const decisionSupport = schemaObject({
-    mainBottleneck: str,
-    decisionTradeoff: str,
-    missingEvidenceDecision: str,
-    walkthroughFocus: str,
+    mainBottleneck: { ...str, maxLength: 180, description: "The main evidence-backed bottleneck or decision gap; do not invent facts or metrics." },
+    decisionTradeoff: { ...str, maxLength: 220, description: "One practical trade-off stating what should happen first and what should be delayed until baseline evidence exists." },
+    missingEvidenceDecision: { ...str, maxLength: 220, description: "The missing evidence and the specific decision it prevents." },
+    walkthroughFocus: { ...str, maxLength: 160, description: "The first decision-focused walkthrough agenda item." },
   }, ["mainBottleneck", "decisionTradeoff", "missingEvidenceDecision", "walkthroughFocus"]);
   return schemaObject({ decisionSupport }, ["decisionSupport"]);
 }
