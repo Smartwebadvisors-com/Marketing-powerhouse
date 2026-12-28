@@ -807,6 +807,26 @@ export function recommendedNext(state, org) {
   return { step: "Create a concise email draft", reason: "The record is contactable and has a supported observation.", owner: "Larry", date: isoNow().slice(0, 10) };
 }
 
+function customerRouteActionLabel(text) {
+  const value = String(text || "").toLowerCase();
+  if (/remodel/.test(value) && /estimate|quote|request/.test(value)) return "remodeling estimate";
+  if (/estimate|quote/.test(value)) return "estimate";
+  if (/consult/.test(value)) return "consultation";
+  if (/book|appointment/.test(value)) return "booking";
+  return "customer contact";
+}
+
+function existingRouteDiagnosticBlocks(action, evidenceItems) {
+  const actionText = `${action?.title || ""} ${action?.description || ""}`;
+  const evidenceText = (evidenceItems || []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" ");
+  if (!/buried|below|hidden|easy to miss|unclear|hard to find/i.test(`${actionText} ${evidenceText}`)) return [];
+  const label = customerRouteActionLabel(`${actionText} ${evidenceText}`);
+  return [
+    { kind: "emphasis", text: `Before changing placement: test the existing ${label} route on a phone without submitting.` },
+    { kind: "bullet", text: "Missing route: improve visibility; blocked route: fix the first obstacle. Working route: compare route clicks with completed qualified requests. This shows whether to improve visibility, repair access or investigate qualification drop-off." },
+  ];
+}
+
 export function complimentaryReview(state, org) {
   const ev = evidenceFor(state, org.id).map((item) => ({ ...item, insight: evidenceInsights(item) }));
   const strengths = ev.filter((item) => item.insight.strength && item.insight.analysis.reportEligible)
@@ -890,6 +910,7 @@ export function complimentaryReview(state, org) {
     { kind: "heading", text: "What would make this useful", sectionKey: "primary-action" },
     { kind: "paragraph", text: "What decision should this review help you make? For example, are you deciding whether to clarify the page/offer or improve the first reply? Choosing one decision tells Larry what evidence would be useful." },
     { kind: "bullet", text: "One useful evidence request: please send one redacted recent inquiry and your first reply. That can show whether the question is service fit or an unclear next step; one example is directional only, not proof." },
+    { kind: "bullet", text: "Fit, scope or price-framing questions point to clarifying the offer; a missing answer or next step points to testing a revised first reply." },
     { kind: "heading", text: "When we talk" },
     { kind: "paragraph", text: "We can choose the first evidence item and agree what would make the review useful." },
     { kind: "heading", text: "Evidence limits" },
@@ -912,9 +933,10 @@ export function complimentaryReview(state, org) {
     { kind: "heading", text: "One improvement to try this week", sectionKey: "primary-action" },
     { kind: "paragraph", text: action.description || action.title || "Collect missing evidence first." },
     { kind: "emphasis", text: `Measure: ${action.measure}` },
-    ...(action.hypotheses.length ? [
+    ...existingRouteDiagnosticBlocks(action, ev),
+    ...(action.hypotheses.filter((item) => !/\bform\b/i.test(item) || /\bform\b/i.test(ev.map((entry) => `${entry.fact || ""} ${entry.implication || ""}`).join(" "))).length ? [
       { kind: "heading", text: "Hypotheses to verify — not findings", sectionKey: "hypotheses" },
-      ...action.hypotheses.map((item) => ({ kind: "bullet", text: item })),
+      ...action.hypotheses.filter((item) => !/\bform\b/i.test(item) || /\bform\b/i.test(ev.map((entry) => `${entry.fact || ""} ${entry.implication || ""}`).join(" "))).map((item) => ({ kind: "bullet", text: item })),
     ] : []),
     { kind: "heading", text: "When we talk" },
     ...questions.slice(0, 1).map((item) => ({ kind: "bullet", text: item })),
