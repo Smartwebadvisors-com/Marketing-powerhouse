@@ -12,6 +12,7 @@ const { mountBizdev, mountPublicBizdev, emptyState } = require("../server/bizdev
 const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExportLine } = require("../server/assessmentExport");
 const { MAX_BYTES, analyzeRetrievedText, fetchLimited, parsePublicUrl, pinnedLookup, privateIp, resolvePublicAddresses } = require("../server/research");
 const mpAdapter = require("../server/mpAdapter");
+const { seedDemoState, complimentaryReview } = require("./bizdevLogic");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -249,6 +250,51 @@ else:
     expect(crossSnapshot.status).toBe(400);
   });
 
+  test("assessment integration route sends evidence-backed baselines and returns private MP quality review for both Main patterns", async () => {
+    const port = await start();
+    const headers = await authHeaders(port);
+    const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-route-quality-"));
+    writeExactMpFixture(mpRoot);
+    process.env.MP_PLUGIN_PATH = mpRoot;
+    process.env.MP_MODEL_NAME = "fictional-local-test-model";
+    let mode = "intake";
+    const modelServer = await runFixtureModelServer(() => mode === "intake" ? validIntakeModelOutput() : validEstimateModelOutput("ev-solid"));
+    process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${modelServer.address().port}/api/generate`;
+    try {
+      const workspace = emptyState();
+      workspace.organizations.push({ id: "inbound-main", name: "Inbound Review Request Co", branch: "Main" });
+      workspace.organizations.push({ id: "solid-main", name: "Solid Rock Contracting", branch: "Main" });
+      workspace.evidence.push({ id: "ev-model", organizationId: "inbound-main", fact: "Owner requested a review only.", extractionStatus: "observed", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: new Date().toISOString() });
+      workspace.evidence.push({ id: "ev-solid", organizationId: "solid-main", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", evidenceOrigin: "fixture", sourceUrl: "https://solid.example", observedAt: new Date().toISOString() });
+      await request(port, "PUT", "/api/bizdev", workspace, headers);
+      const recordFor = (orgId, evidenceId) => ({ schema_version: 2, client_id: `swa-${orgId}`, profile: { business_name: orgId }, evidence: [{ id: evidenceId }], sources: [{ id: evidenceId }], extensions: { prospect_organization_id: orgId } });
+      const baseAssessment = (name) => ({ title: "Review", type: "complimentary", preparedFor: name, status: "draft", sections: ["safe"], strengths: [], opportunities: [], questions: [], assumptions: [], unknowns: [], sources: [] });
+
+      const intakeResult = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "inbound-main", assessment: { ...baseAssessment("Inbound Review Request Co"), intakeOnly: true }, bgaRecord: recordFor("inbound-main", "ev-model") }, headers);
+      expect(intakeResult.status).toBe(200);
+      const intakeParsed = JSON.parse(intakeResult.body.toString());
+      expect(intakeParsed.integration.marketingPowerhouse.status).toBe("real-loopback-model-inference-executed");
+      expect(intakeParsed.mpModelReview).toMatchObject({ actuallyUsed: true, outputValidated: true });
+      expect(intakeParsed.mpOutput.ownerSummary).toMatch(/decision/i);
+      expect(intakeParsed.mpOutput.recommendations[0].description).toMatch(/page, screenshot or inquiry example/i);
+      expect(JSON.stringify(intakeParsed.mpOutput)).not.toMatch(/previous reviews|response time/i);
+
+      mode = "solid";
+      const solidAssessment = { ...baseAssessment("Solid Rock Contracting"), action: estimateBaseline().action, questions: estimateBaseline().questions, unknowns: estimateBaseline().unknowns, priorities: estimateBaseline().priorities, plan: estimateBaseline().plan };
+      const solidResult = await request(port, "POST", "/api/bizdev/assessment-integrations", { organizationId: "solid-main", assessment: solidAssessment, bgaRecord: recordFor("solid-main", "ev-solid") }, headers);
+      expect(solidResult.status).toBe(200);
+      const solidParsed = JSON.parse(solidResult.body.toString());
+      expect(solidParsed.mpModelReview.actuallyUsed).toBe(true);
+      expect(solidParsed.mpModelReview.before.description).toContain("Request a Remodeling Estimate");
+      expect(solidParsed.mpModelReview.after.description).toContain("Request a Remodeling Estimate");
+      expect(solidParsed.mpOutput.recommendations[0].measure).toMatch(/prior 30-day baseline/);
+      expect(JSON.stringify(solidParsed)).not.toMatch(/mp-route-quality|\/tmp\/|\/home\//);
+    } finally {
+      process.env.MP_MODEL_ENDPOINT = "";
+      await closeTestServer(modelServer);
+    }
+  });
+
   test("research on a reserved demo domain records unavailable evidence instead of fabricating findings", async () => {
     const port = await start();
     const headers = await authHeaders(port);
@@ -452,6 +498,20 @@ test("canonical client document order is the export source and operator-only rea
   expect(pdf.slice(0, 4).toString()).toBe("%PDF");
 });
 
+test("generated Main complimentary reports remain one readable PDF page", async () => {
+  const state = seedDemoState();
+  const solid = state.organizations.find((item) => item.id === "solidrockcontracting");
+  const inbound = state.organizations.find((item) => item.id === "inboundreviewrequest");
+  const solidReview = complimentaryReview(state, solid);
+  expect(solidReview.action.description).toMatch(/Request a Remodeling Estimate/);
+  expect(solidReview.action.measure).toMatch(/prior 30 days/);
+  for (const review of [solidReview, complimentaryReview(state, inbound)]) {
+    const pdf = await buildPdfBuffer(review);
+    const pageObjects = pdf.toString("latin1").match(/\/Type \/Page(?!s)/g) || [];
+    expect(pageObjects).toHaveLength(1);
+  }
+});
+
 test("concise complimentary PDF remains one page and repeated recommendations are not duplicated", async () => {
   const recommendation = "Add a prominent Request a Remodeling Estimate button near the top of the relevant page.";
   const payload = {
@@ -601,6 +661,185 @@ test("controlled loopback model fixture validates evidence-grounded MP inference
   }
 });
 
+function qualityWorkflowCoverage() {
+  return [
+    { workflow: "source intelligence", skill: "source-intelligence", appliedChecks: ["confirm source boundaries"] },
+    { workflow: "brand and message clarity", skill: "brand-profile", appliedChecks: ["use plain owner language"] },
+    { workflow: "customer journey", skill: "strategy", appliedChecks: ["inspect customer next step"] },
+    { workflow: "conversion and measurement", skill: "local-services", appliedChecks: ["preserve qualified inquiry measure"] },
+    { workflow: "quality review", skill: "quality-review", appliedChecks: ["separate facts from hypotheses"] },
+  ];
+}
+
+function estimateBaseline() {
+  return {
+    intakeOnly: false,
+    action: {
+      title: "Make the remodeling estimate action prominent",
+      description: "Add a prominent “Request a Remodeling Estimate” button near the top of the relevant page, keep the existing detailed service explanation below it, and link the button to the existing contact path. Record source, service and qualified status for each inquiry so the change can be tracked.",
+      measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline. Treat an increase as a positive signal only if inquiry quality is maintained; if flat or down, check placement and tracking before further changes.",
+      hypotheses: ["Track inquiry → appointment → estimate → job won before attributing any result to the page change."],
+    },
+    unknowns: ["Qualified inquiry baseline is missing."],
+    questions: ["Which inquiries count as qualified?"],
+    priorities: [{ title: "Make the estimate action prominent", rationale: "The contact step is buried.", evidenceRefs: ["ev-model"] }],
+    plan: [{ phase: "30 days", action: "Add the estimate action.", owner: "Owner", resources: "One hour", measure: "Track baseline", stopRule: "Stop if quality drops.", evidenceRefs: ["ev-model"] }],
+    goal: "Decide whether to improve qualified estimate inquiries",
+  };
+}
+
+function validEstimateModelOutput(evidenceId = "ev-model") {
+  return {
+    workflowCoverage: qualityWorkflowCoverage(),
+    ownerSummary: "The remodeling services are clear, while the estimate next step is easy to miss.",
+    evidenceFindings: [{ text: "The page explains remodeling services but the estimate action is buried.", evidenceIds: [evidenceId] }],
+    recommendations: [{
+      title: "Make the remodeling estimate action prominent",
+      description: "Place one prominent “Request a Remodeling Estimate” button near the top, keep the detailed service explanation below it, link it to the contact path, and record source, service and qualified status for each inquiry.",
+      measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; treat improvement as a signal only if inquiry quality is maintained, and check placement and tracking if flat or down.",
+      evidenceIds: [evidenceId],
+      hypotheses: ["A clearer next step may improve qualified completion; verify before expanding."],
+    }],
+  };
+}
+
+function weakSchemaValidModelOutput() {
+  return {
+    workflowCoverage: qualityWorkflowCoverage(),
+    ownerSummary: "Draft a review and compare response time.",
+    evidenceFindings: [{ text: "The page has a response time issue.", evidenceIds: ["ev-model"] }],
+    recommendations: [{ title: "Draft a review", description: "Draft a review and compare response time.", measure: "Count responses for 30 days.", evidenceIds: ["ev-model"], hypotheses: [] }],
+  };
+}
+
+function validIntakeModelOutput() {
+  return {
+    workflowCoverage: qualityWorkflowCoverage(),
+    ownerSummary: "Which decision should this review help you make first?",
+    evidenceFindings: [],
+    recommendations: [{
+      title: "Choose the useful evidence",
+      description: "Please send one public page, screenshot or inquiry example that shows what is happening. That answer can unlock a specific observation and testable next step.",
+      measure: "No business metric is claimed until the decision and evidence are supplied.",
+      evidenceIds: ["ev-model"],
+      hypotheses: [],
+    }],
+  };
+}
+
+function validPaidModelOutput() {
+  const base = validEstimateModelOutput();
+  return {
+    ...base,
+    tradeoffs: ["Focus owner time on the estimate action first and delay broader spending until the baseline shows whether it helps."],
+    planActions: [
+      { phase: "30 days", action: "Place the prominent “Request a Remodeling Estimate” button and set up source, service and qualified-status tracking.", owner: "Owner with Larry guiding setup", resources: "One working session and existing website access", measure: "Record qualified estimate inquiries weekly and compare with the prior 30-day baseline.", decisionRule: "If tracking is incomplete after one week, fix tracking before judging the page change.", evidenceIds: ["ev-model"] },
+      { phase: "60 days", action: "Review inquiry quality and adjust only the button placement or wording.", owner: "Owner", resources: "Thirty minutes weekly", measure: "Compare qualified estimate inquiries and quality against the first 30 days.", decisionRule: "If qualified inquiries are flat or down, pause expansion and review tracking and placement.", evidenceIds: ["ev-model"] },
+      { phase: "90 days", action: "Document, expand or stop the change based on the measured outcome.", owner: "Owner and Larry", resources: "One review meeting", measure: "Compare the full 60-day test period with the prior baseline.", decisionRule: "Expand only if qualified inquiries improve without quality loss; otherwise stop or revise.", evidenceIds: ["ev-model"] },
+    ],
+    missingDecisionEvidence: ["A qualified-inquiry baseline is missing; without it Larry cannot decide whether the change worked."],
+    agenda: ["Confirm the decision and baseline — 10 minutes", "Review the estimate path evidence — 15 minutes", "Choose owner, resources and decision rules — 15 minutes", "Agree the review date — 5 minutes"],
+  };
+}
+
+async function runFixtureModelServer(responder) {
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(responder(JSON.parse(body || "{}"))) }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return server;
+}
+
+async function closeTestServer(server) {
+  server.closeAllConnections?.();
+  await new Promise((resolve) => server.close(resolve));
+}
+
+test("semantic MP quality gate retries once and uses stronger validated complimentary advice", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-quality-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  let calls = 0;
+  const server = await runFixtureModelServer(() => {
+    calls += 1;
+    return calls === 1 ? weakSchemaValidModelOutput() : validEstimateModelOutput();
+  });
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
+    expect(result.executedInference).toBe(true);
+    expect(calls).toBe(2);
+    expect(result.modelReview).toMatchObject({ modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 2 });
+    expect(result.output.recommendations[0].description).toContain("Request a Remodeling Estimate");
+    expect(result.output.recommendations[0].measure).toMatch(/prior 30-day baseline/);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("persistently weak schema-valid MP output is rejected and the evidence-backed baseline is preserved", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-weak-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  let calls = 0;
+  const server = await runFixtureModelServer(() => { calls += 1; return weakSchemaValidModelOutput(); });
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-model", fact: "The estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
+    expect(result.executedInference).toBe(false);
+    expect(calls).toBe(2);
+    expect(result.modelReview.actuallyUsed).toBe(false);
+    expect(result.modelReview.outputValidated).toBe(false);
+    expect(result.modelReview.semanticErrors.join(" ")).toMatch(/metric drift|unsupported/i);
+    expect(result.modelReview.before.description).toContain("Request a Remodeling Estimate");
+    expect(result.output.workflowBasis).toMatch(/deterministic local code/);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("intake-only and paid consulting schemas validate useful decision evidence and 30/60/90 judgment", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-tier-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  let mode = "intake";
+  const server = await runFixtureModelServer(() => mode === "paid" ? validPaidModelOutput() : validIntakeModelOutput());
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const intakeInput = { assessmentType: "complimentary", evidence: [{ id: "ev-model", fact: "Owner requested a review only.", extractionStatus: "observed", retrievalStatus: "owner-reported", sourceUrl: "manual://owner" }], organization: { name: "Intake Co" }, consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } };
+    const intake = await mpAdapter.assess(intakeInput);
+    expect(intake.executedInference).toBe(true);
+    expect(intake.output.ownerSummary).toMatch(/decision/i);
+    expect(intake.output.recommendations[0].description).toMatch(/page, screenshot or inquiry example/i);
+    expect(intake.output.recommendations[0].description).not.toMatch(/previous reviews|response time|audit|diagnos/i);
+    mode = "paid";
+    const paid = await mpAdapter.assess({ assessmentType: "paid", evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
+    expect(paid.executedInference).toBe(true);
+    expect(paid.output.planActions).toHaveLength(3);
+    expect(paid.output.planActions.map((item) => item.phase)).toEqual(["30 days", "60 days", "90 days"]);
+    expect(paid.output.planActions[0].decisionRule).toMatch(/If tracking is incomplete/i);
+    expect(paid.output.tradeoffs[0]).toMatch(/delay broader spending/i);
+    expect(paid.output.missingDecisionEvidence[0]).toMatch(/cannot decide/i);
+    expect(paid.output.agenda).toHaveLength(4);
+    const missingEvidenceGate = mpAdapter.evaluateConsultingQuality({ ...validPaidModelOutput(), missingDecisionEvidence: [] }, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] });
+    expect(missingEvidenceGate.valid).toBe(false);
+    expect(missingEvidenceGate.errors.join(" ")).toMatch(/decision it prevents/i);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
 test("MP connection check uses a benign loopback probe without client evidence", async () => {
   process.env.MP_MODEL_NAME = "fictional-local-test-model";
   let observedPrompt = "";
@@ -641,6 +880,8 @@ test("malformed, timed-out, missing and non-loopback model interfaces stay expli
   const missing = await mpAdapter.assess({ assessmentType: "complimentary", evidence });
   expect(missing.executedInference).toBe(false);
   expect(missing.provenance.modelInterface.status).toBe("unverified-missing-local-model");
+  expect(missing.modelReview).toMatchObject({ modelAttempted: false, modelExecuted: false, outputValidated: false, actuallyUsed: false, attempts: 0 });
+  expect(missing.modelReview.reason).toMatch(/baseline preserved/);
 
   process.env.MP_MODEL_ENDPOINT = "https://example.com/api/generate";
   const external = await mpAdapter.assess({ assessmentType: "complimentary", evidence });

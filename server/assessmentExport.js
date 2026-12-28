@@ -354,26 +354,26 @@ function pdfBlockText(block) {
 }
 
 function pdfCompact(data) {
-  return data.type === "complimentary" && data.clientDocument.blocks.length >= 20;
+  return data.type === "complimentary" && data.clientDocument.blocks.length >= 14;
 }
 
 function pdfBlockRhythm(data, block) {
   if (data.type === "paid") return { lineGap: 2.7, after: block.kind === "bullet" ? 4.5 : 5.5 };
   const compact = pdfCompact(data);
-  return { lineGap: compact ? 2.1 : 3.2, after: block.kind === "bullet" ? (compact ? 2 : 6) : (compact ? 3 : 7) };
+  return { lineGap: compact ? 1.8 : 3.2, after: block.kind === "bullet" ? (compact ? 1.5 : 6) : (compact ? 2.4 : 7) };
 }
 
 function pdfMeasureBlock(doc, block, width, data) {
   const compact = pdfCompact(data);
   const rhythm = pdfBlockRhythm(data, block);
-  const size = data.type === "complimentary" ? (compact ? 10.0 : 10.9) : 10.4;
+  const size = data.type === "complimentary" ? (compact ? 9.8 : 10.9) : 10.4;
   return pdfMeasureText(doc, pdfBlockText(block), { width, size, bold: block.kind === "emphasis", lineGap: rhythm.lineGap }) + rhythm.after;
 }
 
 function pdfWriteBlock(doc, block, x, width, data) {
   const compact = pdfCompact(data);
   const rhythm = pdfBlockRhythm(data, block);
-  const size = data.type === "complimentary" ? (compact ? 10.0 : 10.9) : 10.4;
+  const size = data.type === "complimentary" ? (compact ? 9.8 : 10.9) : 10.4;
   const isEmphasis = block.kind === "emphasis";
   pdfWriteText(doc, pdfBlockText(block), {
     x,
@@ -487,7 +487,7 @@ function pdfRenderConsultationSection(doc, group, data) {
   const padY = 7;
   const innerWidth = outerWidth - padX * 2;
   const headingHeight = group.heading ? pdfMeasureText(doc, group.heading, { width: innerWidth, size: 10.8, bold: true, lineGap: 2 }) + 4 : 0;
-  const bodyHeight = group.blocks.reduce((sum, block) => sum + pdfMeasureText(doc, pdfBlockText(block), { width: innerWidth, size: data.type === "paid" ? 10.1 : 9.8, bold: block.kind === "emphasis", lineGap: 2.1 }) + 3, 0);
+  const bodyHeight = group.blocks.reduce((sum, block) => sum + pdfMeasureText(doc, pdfBlockText(block), { width: innerWidth, size: data.type === "paid" ? 10.1 : 9.4, bold: block.kind === "emphasis", lineGap: 1.8 }) + 3, 0);
   const totalHeight = headingHeight + bodyHeight + padY * 2 + 2;
   pdfEnsureSpace(doc, totalHeight + 3);
   const x = doc.page.margins.left;
@@ -503,11 +503,11 @@ function pdfRenderConsultationSection(doc, group, data) {
     pdfWriteText(doc, pdfBlockText(block), {
       x: x + padX,
       width: innerWidth,
-      size: data.type === "paid" ? 10.1 : 9.8,
+      size: data.type === "paid" ? 10.1 : 9.4,
       bold: linked || block.kind === "emphasis",
       color: linked ? "#17365d" : "#1f2937",
       after: 3,
-      lineGap: 2.1,
+      lineGap: 1.8,
       link: linked ? CONSULTATION_URL : undefined,
     });
   });
@@ -517,7 +517,7 @@ function pdfRenderConsultationSection(doc, group, data) {
 
 function pdfRenderPlainSection(doc, group, data) {
   const compact = pdfCompact(data);
-  const before = data.type === "paid" ? 9 : (compact ? 4 : 16);
+  const before = data.type === "paid" ? 9 : (compact ? 3 : 16);
   const width = pdfContentWidth(doc);
   const firstBlock = group.blocks[0];
   const headingHeight = group.heading ? pdfMeasureText(doc, group.heading, { width, size: pdfHeadingSize(data), bold: true, lineGap: 2 }) + (compact ? 4 : 5) : 0;

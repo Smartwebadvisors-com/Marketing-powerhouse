@@ -217,6 +217,7 @@ test('validated MP local inference output replaces the complimentary determinist
     },
   }, {
     integration: { marketingPowerhouse: { executedInference: true } },
+    mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 2, reason: 'validated model output used' },
     mpOutput: {
       workflowBasis: 'real loopback model inference using authorized Marketing Powerhouse skill instructions; output validated against supplied evidence IDs',
       ownerSummary: 'The service description is clear, but the next step may be hard to notice.',
@@ -232,4 +233,66 @@ test('validated MP local inference output replaces the complimentary determinist
   expect(merged.sections.join(' ')).not.toContain('Original deterministic action');
   expect(flattened.indexOf('One improvement to try this week')).toBeLessThan(flattened.indexOf('The service description is clear, but the next step may be hard to notice.'));
   expect(flattened.indexOf('The service description is clear, but the next step may be hard to notice.')).toBeLessThan(flattened.indexOf('Evidence limits'));
+});
+
+
+test('unvalidated or weak MP output does not replace the stronger baseline document', () => {
+  const merged = mergeAdapterOutputs({
+    type: 'complimentary',
+    unknowns: [],
+    clientDocument: { blocks: [
+      { kind: 'heading', text: 'One improvement to try this week', sectionKey: 'primary-action' },
+      { kind: 'paragraph', text: 'Add a prominent “Request a Remodeling Estimate” button near the top.' },
+      { kind: 'emphasis', text: 'Measure: compare qualified estimate inquiries with the prior 30-day baseline.' },
+    ] },
+  }, {
+    integration: { marketingPowerhouse: { executedInference: true } },
+    mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: false, actuallyUsed: false, attempts: 2, reason: 'metric drift; baseline preserved' },
+    mpOutput: { ownerSummary: 'Weaker model text', recommendations: [{ title: 'Draft a review', description: 'Compare response time.', measure: 'Count reviews.', evidenceIds: ['ev1'], hypotheses: [] }] },
+  });
+  expect(merged.sections.join(' ')).toContain('Request a Remodeling Estimate');
+  expect(merged.sections.join(' ')).not.toContain('Compare response time');
+  expect(merged.adapterSynthesis.marketingPowerhouseModelReview.reason).toMatch(/baseline preserved/);
+});
+
+test('validated paid MP output uses semantic section keys for decision plan missing evidence and agenda', () => {
+  const merged = mergeAdapterOutputs({
+    type: 'paid',
+    unknowns: [],
+    clientDocument: { blocks: [
+      { kind: 'heading', text: 'Decision and recommendation', sectionKey: 'decision-recommendation' },
+      { kind: 'paragraph', text: 'Baseline decision' },
+      { kind: 'heading', text: '30/60/90-day action plan', sectionKey: 'plan' },
+      { kind: 'bullet', text: 'Baseline plan row' },
+      { kind: 'heading', text: 'Evidence limits and unknowns', sectionKey: 'evidence-limits' },
+      { kind: 'bullet', text: 'Baseline unknown' },
+      { kind: 'heading', text: '45-minute walkthrough agenda', sectionKey: 'agenda' },
+      { kind: 'bullet', text: 'Baseline agenda' },
+    ] },
+  }, {
+    integration: { marketingPowerhouse: { executedInference: true } },
+    mpModelReview: { actuallyUsed: true, outputValidated: true },
+    mpOutput: {
+      ownerSummary: 'The estimate path is the first supported bottleneck.',
+      evidenceFindings: [],
+      recommendations: [{ title: 'Make the estimate action prominent', description: 'Place the estimate action near the top.', measure: 'Compare qualified inquiries with the prior baseline.', evidenceIds: ['ev1'], hypotheses: [] }],
+      tradeoffs: ['Delay broader spending until the baseline shows whether the narrow action helps.'],
+      planActions: [
+        { phase: '30 days', action: 'Place action and tracking', owner: 'Owner', resources: 'One session', measure: 'Record weekly baseline', decisionRule: 'Fix tracking first if incomplete', evidenceIds: ['ev1'] },
+        { phase: '60 days', action: 'Review quality', owner: 'Owner', resources: 'Thirty minutes', measure: 'Compare quality', decisionRule: 'Pause if down', evidenceIds: ['ev1'] },
+        { phase: '90 days', action: 'Document or stop', owner: 'Owner and Larry', resources: 'Review meeting', measure: 'Compare full period', decisionRule: 'Expand only if quality holds', evidenceIds: ['ev1'] },
+      ],
+      missingDecisionEvidence: ['Qualified inquiry baseline missing; without it Larry cannot decide whether the change worked.'],
+      agenda: ['Confirm decision — 10 minutes', 'Review evidence — 15 minutes', 'Choose actions — 15 minutes', 'Agree review date — 5 minutes'],
+    },
+  });
+  const text = merged.sections.join(' ');
+  expect(text).toContain('first supported bottleneck');
+  expect(text).toContain('Trade-off: Delay broader spending');
+  expect(text).toContain('30 days: Place action and tracking');
+  expect(text).toContain('Decision rule: Fix tracking first');
+  expect(text).toContain('without it Larry cannot decide');
+  expect(text).toContain('Confirm decision — 10 minutes');
+  expect(text).not.toContain('Baseline plan row');
+  expect(text).not.toContain('Baseline agenda');
 });
