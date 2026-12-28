@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+const fs = require("fs");
+const mpAdapter = require("../server/mpAdapter");
+
+function solidBaseline() {
+  return {
+    intakeOnly: false,
+    action: {
+      title: "Make the remodeling estimate action prominent",
+      description: "Add a prominent “Request a Remodeling Estimate” button near the top of the relevant page, keep the existing detailed service explanation below it, and link the button to the existing contact path. Record source, service and qualified status for each inquiry so the change can be tracked.",
+      measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline. Treat an increase as a positive signal only if inquiry quality is maintained. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
+      hypotheses: [
+        "If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.",
+        "Track inquiry → appointment → estimate → job won before attributing any result to the page change.",
+      ],
+    },
+    unknowns: ["Qualified inquiry baseline is missing."],
+    questions: [
+      "How many estimate requests arrive in a typical month?",
+      "How quickly does the team usually reply?",
+      "Which project types are most profitable?",
+    ],
+    priorities: [{ title: "Make the estimate action prominent", rationale: "The contact step is buried.", evidenceRefs: ["ev-solid"] }],
+    plan: [],
+    goal: "Decide whether to improve qualified estimate inquiries",
+  };
+}
+
+const cases = [
+  {
+    id: "inbound-main-fixed-seed",
+    input: {
+      assessmentType: "complimentary",
+      organization: { name: "Inbound Review Request Co", branch: "Main" },
+      evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" }],
+      consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] },
+    },
+  },
+  {
+    id: "solidrock-main-fixed-seed",
+    input: {
+      assessmentType: "complimentary",
+      organization: { name: "Solid Rock Contracting", branch: "Main" },
+      evidence: [{ id: "ev-solid", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", evidenceOrigin: "fixture", sourceUrl: "https://solid.example", observedAt: "2026-01-01T00:00:00.000Z" }],
+      consultingBaseline: solidBaseline(),
+      actionDraft: solidBaseline().action,
+    },
+  },
+];
+
+function summarize(testCase, run, result) {
+  const review = result.modelReview || result.output?.qualityReview || {};
+  const contribution = review.contribution || {};
+  return {
+    case: testCase.id,
+    run,
+    mode: result.mode,
+    realLoopbackInferenceExecuted: result.executedInference === true,
+    simulated: false,
+    fallbackUsed: result.executedInference !== true,
+    attempts: review.attempts || 0,
+    validated: review.outputValidated === true,
+    actuallyUsed: review.actuallyUsed === true,
+    contributionKind: contribution.kind || "",
+    rejectionReasons: review.semanticErrors || contribution.rejectionReasons || [],
+    before: contribution.before || review.before || null,
+    after: contribution.after || review.after || null,
+    protectedAction: review.protectedFields?.action || "",
+    protectedMeasure: review.protectedFields?.measure || "",
+    narrowAdvice: result.output?.intakeSupport || result.output?.diagnosticStep || null,
+    classification: contribution.classification || (result.executedInference === true ? "accepted" : review.semanticErrors?.join(" ").match(/fragment|condensed|malformed|timeout|incomplete/i) ? "degraded" : "rejected"),
+    modelRuns: review.modelRuns || [],
+    protectedRecommendation: result.output?.recommendations?.[0] || null,
+    workflowBasis: result.output?.workflowBasis || "deterministic fallback; no model output used",
+    error: result.error || "",
+  };
+}
+
+(async () => {
+  const mp = mpAdapter.adapterStatus();
+  const results = [];
+  for (const testCase of cases) {
+    for (const run of [1, 2]) {
+      const started = process.hrtime.bigint();
+      const result = await mpAdapter.assess(testCase.input);
+      const summary = summarize(testCase, run, result);
+      summary.latencySeconds = Number(process.hrtime.bigint() - started) / 1e9;
+      results.push(summary);
+    }
+  }
+  const report = {
+    generatedAt: new Date().toISOString(),
+    scope: "repeatable local-only Milestone 2.7 Windows/Qwen 7B benchmark; fictional records only; no external inference, sends or provider writes",
+    fixedModelOptions: { temperature: 0.1, num_ctx: 8192, num_predict: 700, seed: 42 },
+    configuredModel: process.env.MP_MODEL_NAME || "qwen2.5:7b-instruct",
+    expectedDefaultModel: "qwen2.5:7b-instruct",
+    fieldBudgetComparison: mpAdapter.CONTRIBUTION_BUDGETS,
+    mpPackageVersion: mp.packageVersion,
+    loadedSkills: (mp.loadedSkills || []).map((item) => item.id),
+    results,
+  };
+  console.log(JSON.stringify(report, null, 2));
+  const reportPath = process.argv.find((arg) => arg.startsWith("--report="));
+  if (reportPath) fs.writeFileSync(reportPath.slice("--report=".length), JSON.stringify(report, null, 2));
+  if (!(mp.loadedSkills || []).length) {
+    console.error("MP skill files were not loaded. Set MP_PLUGIN_PATH to the authorized Marketing Powerhouse 0.9.22 package before interpreting results.");
+    process.exitCode = 2;
+    return;
+  }
+  if (results.some((item) => !item.realLoopbackInferenceExecuted)) {
+    console.error("At least one fixed-seed fictional case fell back instead of using validated local model advice. Inspect rejectionReasons, classification and modelRuns in the JSON above; fallback is honest, not a pass.");
+    process.exitCode = 3;
+  }
+})().catch((error) => {
+  console.error(`Milestone 2.7 local Qwen benchmark failed without changing anything: ${error.message}`);
+  process.exitCode = 1;
+});

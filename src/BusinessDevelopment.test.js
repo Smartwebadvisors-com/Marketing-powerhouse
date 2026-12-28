@@ -272,7 +272,7 @@ test('accepted MP output is routed once across observations action measurement a
   });
   const text = merged.sections.join('\n');
   const occurrences = (needle) => (text.match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
-  expect(occurrences('simplify inputs to project type, location and timeline')).toBe(1);
+  expect(occurrences('simplify inputs to project type, location and timeline')).toBe(0);
   expect(occurrences('Track inquiry → appointment → estimate → job won')).toBe(1);
   expect(occurrences('contact step is below several long sections')).toBe(1);
   expect(text).not.toContain('estimate next step is easy to miss');
@@ -283,7 +283,7 @@ test('accepted MP output is routed once across observations action measurement a
   expect(occurrences('smartwebadvisors.com/contact/')).toBe(1);
   expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
   const hypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text === 'Hypotheses to verify — not findings');
-  const firstHypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text.includes('simplify inputs to project type'));
+  const firstHypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text.includes('Track inquiry → appointment → estimate → job won'));
   expect(firstHypothesisIndex).toBeGreaterThan(hypothesisIndex);
 
 });
