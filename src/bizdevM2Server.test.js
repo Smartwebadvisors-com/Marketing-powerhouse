@@ -912,6 +912,108 @@ test("structured intake and diagnostic guidance handles paraphrase variants and 
   expect(ungroundedGate.errors.join(" ")).toMatch(/evidence-backed customer action/);
 });
 
+
+test("paired Qwen validation controls distinguish equivalent wording from vague or excessive advice", () => {
+  const intakeInput = {
+    assessmentType: "complimentary",
+    consultingBaseline: { intakeOnly: true, action: null, questions: ["What decision should this review help you make?"], unknowns: [] },
+    evidence: [{ id: "ev-model", fact: "The owner requested a review." }],
+  };
+  const intakeOutput = (fields) => {
+    const output = validIntakeModelOutput();
+    output.intakeSupport = { ...output.intakeSupport, ...fields };
+    return output;
+  };
+  const passingIntakeControls = [
+    {
+      decisionQuestion: "Should we clarify the page offer or improve the first reply?",
+      evidenceRequest: "Please share one redacted inquiry and its first reply.",
+      decisionEvidenceClarifies: "whether the inquiry asks about fit or the reply leaves the next step unclear",
+      firstDecisionPath: "clarify who the offer serves on the page",
+      secondDecisionPath: "test a reply with a clear next step",
+      limitation: "One example is directional, not proof.",
+    },
+    {
+      decisionQuestion: "Should we clarify the page offer or improve the first reply?",
+      evidenceRequest: "Please share one redacted inquiry and its first reply.",
+      decisionEvidenceClarifies: "whether the inquiry asks about fit or the reply leaves the next step unclear",
+      firstDecisionPath: "explain who the offer serves on the page",
+      secondDecisionPath: "test a reply with a clear next step",
+      limitation: "One example is directional, not proof.",
+    },
+    {
+      decisionQuestion: "Should we clarify the page offer or improve the first reply?",
+      evidenceRequest: "Please attach one redacted inquiry and its first reply.",
+      decisionEvidenceClarifies: "whether the inquiry asks about fit or the reply leaves the next step unclear",
+      firstDecisionPath: "clarify who the offer serves on the page",
+      secondDecisionPath: "test a reply with a clear next step",
+      limitation: "One example is directional, not proof.",
+    },
+  ];
+  passingIntakeControls.forEach((fields) => {
+    expect(mpAdapter.evaluateConsultingQuality(intakeOutput(fields), intakeInput).errors).toEqual([]);
+  });
+
+  const excessiveEvidence = intakeOutput({
+    decisionQuestion: "Should we clarify the page offer or improve the first reply?",
+    evidenceRequest: "Please share three screenshots, five emails and all recent inquiry records.",
+    decisionEvidenceClarifies: "whether the inquiry asks about fit or the reply leaves the next step unclear",
+    firstDecisionPath: "clarify who the offer serves on the page",
+    secondDecisionPath: "test a reply with a clear next step",
+    limitation: "One example is directional, not proof.",
+  });
+  expect(mpAdapter.evaluateConsultingQuality(excessiveEvidence, intakeInput).errors.join(" ")).toMatch(/minimal|one|exactly one/i);
+
+  const mismatchedVaguePaths = intakeOutput({
+    decisionQuestion: "Should we clarify the page offer or improve the first reply?",
+    evidenceRequest: "Please share one redacted inquiry and its first reply.",
+    decisionEvidenceClarifies: "whether the inquiry asks about fit or the reply leaves the next step unclear",
+    firstDecisionPath: "use it",
+    secondDecisionPath: "review it",
+    limitation: "One example is directional, not proof.",
+  });
+  const mismatchedErrors = mpAdapter.evaluateConsultingQuality(mismatchedVaguePaths, intakeInput).errors.join(" ");
+  expect(mismatchedErrors).toMatch(/what Larry would do differently|meaningfully different/);
+
+  const solidInput = { assessmentType: "complimentary", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried." }] };
+  const solidOutput = (fields) => {
+    const output = validEstimateModelOutput();
+    output.diagnosticStep = { ...output.diagnosticStep, ...fields };
+    return output;
+  };
+  const passingSolidControls = [
+    {
+      step: "First check the existing remodeling estimate path on a phone through confirmation.",
+      decisionIfFails: "Fix the first point where the request cannot proceed.",
+      decisionIfWorks: "Compare clicks with completed qualified requests to locate the drop-off.",
+      learn: "whether to repair access or investigate conversion",
+    },
+    {
+      step: "First test the existing remodeling estimate path on a phone through confirmation.",
+      decisionIfFails: "Fix the first point where the request cannot proceed.",
+      decisionIfWorks: "Compare clicks with completed qualified requests to locate the drop-off.",
+      learn: "whether to repair access or investigate conversion",
+    },
+    {
+      step: "First check the existing remodeling estimate path on a phone through confirmation.",
+      decisionIfFails: "Repair the first point where the request cannot proceed.",
+      decisionIfWorks: "Compare clicks with completed qualified requests to locate the drop-off.",
+      learn: "whether to repair access or investigate conversion",
+    },
+  ];
+  passingSolidControls.forEach((fields) => {
+    expect(mpAdapter.evaluateConsultingQuality(solidOutput(fields), solidInput).errors).toEqual([]);
+  });
+
+  const vagueSolid = solidOutput({
+    step: "First check the existing remodeling estimate path on a phone through confirmation.",
+    decisionIfFails: "Fix it.",
+    decisionIfWorks: "Check it.",
+    learn: "whether to repair access or investigate conversion",
+  });
+  expect(mpAdapter.evaluateConsultingQuality(vagueSolid, solidInput).errors.join(" ")).toMatch(/concrete|what happens|specific/);
+});
+
 test("unsupported owner-summary diagnoses are rejected even when the proposed fix is useful", () => {
   const output = validIntakeModelOutput();
   output.ownerSummary = "The owner is losing customers because follow-up is slow.";
