@@ -146,6 +146,119 @@ export function clientDocumentAppendToSectionByKey(document, sectionKey, fallbac
   return clientDocumentReplaceSectionByKey(base, sectionKey, fallbackHeading, [...existing, ...(Array.isArray(additionalBlocks) ? additionalBlocks : [])]);
 }
 
+const COMPARE_STOP_WORDS = new Set("about after also and are because been before being both but can could each for from have into more only other over should than that the their them then there these they this through what when where which while with without would your".split(" "));
+
+function compareText(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/\b(?:may|might|could|can)?\s*not\s+(?:notice|see|spot)\b/g, " miss ")
+    .replace(/\b(?:easy|hard|difficult)\s+to\s+(?:miss|overlook|notice|see|spot)\b/g, " miss ")
+    .replace(/^(?:measure|owner question|hypothesis, not finding|why it matters|decision-relevant missing evidence)\s*:\s*/i, "")
+    .replace(/^\d+\.\s+/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function canonicalCompareToken(token) {
+  let canonical = String(token || "");
+  if (canonical.length > 5 && canonical.endsWith("ly")) canonical = canonical.slice(0, -2);
+  if (canonical.length > 5 && canonical.endsWith("ies")) canonical = `${canonical.slice(0, -3)}y`;
+  else if (canonical.length > 4 && canonical.endsWith("s")) canonical = canonical.slice(0, -1);
+  const synonyms = { below: "buried", underneath: "buried", hidden: "buried" };
+  return synonyms[canonical] || canonical;
+}
+
+function compareTokens(value) {
+  return new Set(compareText(value).split(" ").filter((token) => token.length > 2 && !COMPARE_STOP_WORDS.has(token)).map(canonicalCompareToken));
+}
+
+function distinctCriticalDetails(candidate, existing) {
+  const original = [candidate, existing].map((value) => String(value || "").toLowerCase());
+  const numbers = original.map((text) => new Set((text.match(/\b\d+(?:[,.]\d+)?\b/g) || []).map((item) => item.replace(/,/g, ""))));
+  if (numbers[0].size && numbers[1].size && [...numbers[0]].some((item) => !numbers[1].has(item))) return true;
+  const devices = original.map((text) => new Set((text.match(/\b(?:mobile|desktop|tablet|phone)\b/g) || [])));
+  if (devices[0].size && devices[1].size && [...devices[0]].some((item) => !devices[1].has(item))) return true;
+  const actor = original.map((text) => [...new Set(text.match(/\b(?:owner|staff|team|employee)\b/g) || [])].sort().join(" "));
+  if (actor[0] && actor[1] && actor[0] !== actor[1]) return true;
+  const labels = ["measure", "stop rule", "resources/cost", "owner"];
+  return labels.some((label) => {
+    const segments = original.map((text) => {
+      const match = text.match(new RegExp(`${label}:\\s*([^.]+)`));
+      return match ? compareText(match[1]) : "";
+    });
+    if (!segments[0] || !segments[1] || segments[0] === segments[1]) return false;
+    const left = new Set(segments[0].split(" ").filter((token) => token.length > 2 && !COMPARE_STOP_WORDS.has(token)));
+    const right = new Set(segments[1].split(" ").filter((token) => token.length > 2 && !COMPARE_STOP_WORDS.has(token)));
+    if (!left.size || !right.size) return true;
+    const overlap = [...left].filter((token) => right.has(token)).length;
+    return overlap / Math.min(left.size, right.size) < 0.75;
+  });
+}
+
+export function clientTextRepeat(candidate, existing) {
+  const left = compareText(candidate);
+  const right = compareText(existing);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  if (distinctCriticalDetails(candidate, existing)) return false;
+  const leftTokens = compareTokens(candidate);
+  const rightTokens = compareTokens(existing);
+  if (!leftTokens.size || !rightTokens.size) return false;
+  const overlap = [...leftTokens].filter((token) => rightTokens.has(token)).length;
+  return overlap >= 4 && overlap / Math.min(leftTokens.size, rightTokens.size) >= 0.78 && overlap / Math.max(leftTokens.size, rightTokens.size) >= 0.65;
+}
+
+function coveredByReferenceCorpus(candidate, referenceBlocks) {
+  const tokens = compareTokens(candidate);
+  if (tokens.size < 4) return false;
+  const corpus = new Set();
+  (Array.isArray(referenceBlocks) ? referenceBlocks : []).forEach((item) => {
+    if (item.kind !== "heading") compareTokens(item.text).forEach((token) => corpus.add(token));
+  });
+  const overlap = [...tokens].filter((token) => corpus.has(token)).length;
+  return tokens.size >= 4 && overlap === tokens.size;
+}
+
+export function filterNovelClientBlocks(candidateBlocks, referenceBlocks) {
+  const accepted = [];
+  (Array.isArray(candidateBlocks) ? candidateBlocks : []).forEach((block) => {
+    const text = String(block?.text || "").trim();
+    if (!text) return;
+    const references = [...(Array.isArray(referenceBlocks) ? referenceBlocks : []), ...accepted];
+    const pairwiseReferences = [...references];
+    for (let index = 0; index < references.length - 1; index += 1) {
+      if (references[index].kind !== "heading" && references[index + 1].kind !== "heading") pairwiseReferences.push({ kind: "paragraph", text: `${references[index].text} ${references[index + 1].text}` });
+    }
+    if (pairwiseReferences.some((item) => item.kind !== "heading" && clientTextRepeat(text, item.text)) || coveredByReferenceCorpus(text, references)) return;
+    accepted.push({ kind: block.kind || "paragraph", text, locked: block.locked === true, sectionKey: block.sectionKey || "" });
+  });
+  return accepted;
+}
+
+export function dedupeGeneratedClientDocument(document) {
+  const base = normalizeClientDocument(document);
+  const blocks = [];
+  base.blocks.forEach((block) => {
+    if (block.kind === "heading" || block.locked || !blocks.some((item) => item.kind !== "heading" && !item.locked && clientTextRepeat(block.text, item.text))) blocks.push(block);
+  });
+  return createClientDocument(base, blocks);
+}
+
+export function estimateComplimentaryCapacity(document) {
+  const base = normalizeClientDocument(document);
+  if (base.type !== "complimentary") return { applies: false, exceedsCapacity: false, warning: "" };
+  const units = base.blocks.reduce((sum, block) => sum + (block.kind === "heading" ? Math.ceil(String(block.text || "").length / 60) * 16 + 11 : Math.ceil(String(block.text || "").length / (block.kind === "bullet" ? 82 : 78)) * 13 + (block.kind === "emphasis" ? 3 : 4)), 112);
+  const capacity = 800;
+  const exceedsCapacity = units > capacity;
+  return {
+    applies: true,
+    units,
+    capacity,
+    exceedsCapacity,
+    warning: exceedsCapacity ? "Complimentary report edits exceed the one-page capacity estimate. Nothing was deleted; shorten or remove nonessential text before client use." : "",
+  };
+}
+
 export function normalizeDomain(value) {
   if (!value) return "";
   let text = String(value).trim().toLowerCase();
@@ -551,7 +664,7 @@ function evidenceInsights(evidence) {
     action = {
       title: `Make the ${serviceLabel.toLowerCase()} action prominent`,
       description: `Add a prominent “Request a ${serviceLabel}” button near the top, keep the service detail below it, and link it to the existing contact path. Record source, service and qualified status for each inquiry.`,
-      measure: "For 30 days, compare qualified estimate inquiries with the prior 30 days. Treat an increase as positive only if quality holds; if flat or down, check placement and tracking before more changes.",
+      measure: "For 30 days, compare qualified estimate inquiries with the prior 30 days. Treat an increase as positive only if quality holds. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
       hypotheses: [
         "If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.",
         "Track inquiry → appointment → estimate → job won before attributing any result to the page change.",
@@ -713,9 +826,9 @@ export function complimentaryReview(state, org) {
   };
   const contractorQuestions = /remodel|estimate|contract/i.test(ev.map((item) => `${item.fact} ${item.implication}`).join(" "))
     ? [
-      "Which project types are most profitable?",
       "How many estimate requests arrive in a typical month?",
       "How quickly does the team usually reply?",
+      "Which project types are most profitable?",
       "What share of decided estimates are won?",
       "How much spare capacity does the team have?",
     ]
@@ -782,7 +895,7 @@ export function complimentaryReview(state, org) {
   ] : [
     { kind: "heading", text: "What is already clear" },
     { kind: "paragraph", text: strengths[0]?.text || "We do not yet have enough supported evidence to name a verified strength." },
-    { kind: "heading", text: "What may be getting in the way" },
+    { kind: "heading", text: "What may be getting in the way", sectionKey: "opportunities" },
     ...(opportunities.length ? opportunities.flatMap((item, index) => [
       { kind: "paragraph", text: `${index + 1}. ${item.observation}` },
       { kind: "emphasis", text: `Why it matters: ${item.implication}` },
@@ -793,11 +906,11 @@ export function complimentaryReview(state, org) {
     { kind: "paragraph", text: action.description || action.title || "Collect missing evidence first." },
     { kind: "emphasis", text: `Measure: ${action.measure}` },
     ...(action.hypotheses.length ? [
-      { kind: "heading", text: "Hypotheses to verify — not findings" },
+      { kind: "heading", text: "Hypotheses to verify — not findings", sectionKey: "hypotheses" },
       ...action.hypotheses.map((item) => ({ kind: "bullet", text: item })),
     ] : []),
     { kind: "heading", text: "When we talk" },
-    ...questions.slice(0, 3).map((item) => ({ kind: "bullet", text: item })),
+    ...questions.slice(0, 1).map((item) => ({ kind: "bullet", text: item })),
     { kind: "heading", text: "Evidence limits" },
     ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
@@ -814,7 +927,7 @@ export function complimentaryReview(state, org) {
     preparedAt: isoNow(),
     status: "draft",
   };
-  const clientDocument = createClientDocument(meta, blocks);
+  const clientDocument = dedupeGeneratedClientDocument(createClientDocument(meta, blocks));
   const sections = flattenClientDocument(clientDocument);
   return {
     title: `Business Growth Opportunity Review — ${org.name}`,
@@ -1082,7 +1195,7 @@ export function comprehensiveAssessment(state, org, intake = {}) {
     ...conflicts.map((item) => `Evidence conflict: ${item.note}`),
     "Public information alone cannot show lost sales, profitability, demand or how quickly staff respond.",
   ]);
-  const clientDocument = createClientDocument(meta, [
+  const clientDocument = dedupeGeneratedClientDocument(createClientDocument(meta, [
     { kind: "heading", text: "Decision and recommendation", sectionKey: "decision-recommendation" },
     { kind: "paragraph", text: `The decision facing you: ${intake.goal || "Unavailable — the owner has not confirmed the decision."}` },
     { kind: "paragraph", text: `We recommend implementing the first action in the 90-day plan below because it addresses the first supported customer-journey issue or evidence gap before broader lead or sales work. Main uncertainty: ${String(unknowns[0] || "owner confirmation and baseline quality").replace(/[.!?]+$/, "")}.` },
@@ -1103,7 +1216,7 @@ export function comprehensiveAssessment(state, org, intake = {}) {
     { kind: "heading", text: "45-minute walkthrough agenda", sectionKey: "agenda" },
     ...["Confirm the goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"].map((item) => ({ kind: "bullet", text: item })),
     ...consultationBlocks("paid"),
-  ]);
+  ]));
   const sections = flattenClientDocument(clientDocument);
   return {
     ...complimentary,

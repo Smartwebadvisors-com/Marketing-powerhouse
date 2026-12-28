@@ -360,7 +360,7 @@ function pdfCompact(data) {
 function pdfBlockRhythm(data, block) {
   if (data.type === "paid") return { lineGap: 2.7, after: block.kind === "bullet" ? 4.5 : 5.5 };
   const compact = pdfCompact(data);
-  return { lineGap: compact ? 1.8 : 3.2, after: block.kind === "bullet" ? (compact ? 1.5 : 6) : (compact ? 2.4 : 7) };
+  return { lineGap: compact ? 1.6 : 3.2, after: block.kind === "bullet" ? (compact ? 1.2 : 6) : (compact ? 2 : 7) };
 }
 
 function pdfMeasureBlock(doc, block, width, data) {
@@ -427,9 +427,9 @@ function pdfRenderActionSection(doc, group, data) {
   doc.rect(x, y, 4, totalHeight).fill("#0e7490");
   doc.restore();
   doc.y = y + padY;
-  if (group.heading) pdfWriteSectionHeading(doc, group.heading, x + padX, innerWidth, { ensureSpace: false, size: pdfHeadingSize(data) });
+  if (group.heading) pdfWriteSectionHeading(doc, group.heading, x + padX, innerWidth, { ensureSpace: false, size: pdfHeadingSize(data), after: compact ? 3 : 5 });
   group.blocks.forEach((block) => pdfWriteBlock(doc, block, x + padX, innerWidth, data));
-  doc.y = y + totalHeight + (compact ? 5 : 9);
+  doc.y = y + totalHeight + (compact ? 3 : 9);
   doc.fillColor("#1f2937");
 }
 
@@ -517,7 +517,7 @@ function pdfRenderConsultationSection(doc, group, data) {
 
 function pdfRenderPlainSection(doc, group, data) {
   const compact = pdfCompact(data);
-  const before = data.type === "paid" ? 9 : (compact ? 3 : 16);
+  const before = data.type === "paid" ? 9 : (compact ? 2 : 16);
   const width = pdfContentWidth(doc);
   const firstBlock = group.blocks[0];
   const headingHeight = group.heading ? pdfMeasureText(doc, group.heading, { width, size: pdfHeadingSize(data), bold: true, lineGap: 2 }) + (compact ? 4 : 5) : 0;
@@ -525,12 +525,12 @@ function pdfRenderPlainSection(doc, group, data) {
   pdfEnsureSpace(doc, before + headingHeight + firstHeight + 8);
   doc.y += before;
   if (group.heading) {
-    pdfWriteSectionHeading(doc, group.heading, doc.page.margins.left, width, { ensureSpace: false, size: pdfHeadingSize(data) });
+    pdfWriteSectionHeading(doc, group.heading, doc.page.margins.left, width, { ensureSpace: false, size: pdfHeadingSize(data), after: compact ? 3 : 5 });
     const lineY = doc.y - 2;
     doc.save();
     doc.moveTo(doc.page.margins.left, lineY).lineTo(doc.page.margins.left + Math.min(92, width), lineY).lineWidth(0.8).strokeColor("#9cc5cf").stroke();
     doc.restore();
-    doc.y += 3;
+    doc.y += compact ? 1 : 3;
   }
   group.blocks.forEach((block) => pdfWriteBlock(doc, block, doc.page.margins.left + (block.kind === "bullet" ? 8 : 0), width - (block.kind === "bullet" ? 8 : 0), data));
 }
@@ -554,10 +554,11 @@ function pdfWriteHeader(doc, data) {
   const width = pdfContentWidth(doc);
   const left = doc.page.margins.left;
   const logo = brandLogo();
+  const compact = pdfCompact(data);
   doc.rect(0, 0, doc.page.width, 8).fill("#17365d");
   doc.rect(0, 8, doc.page.width, 2).fill("#0e7490");
   if (logo.available) {
-    doc.image(logo.path, left, 23, { width: 118 });
+    doc.image(logo.path, left, compact ? 21 : 23, { width: compact ? 110 : 118 });
   } else {
     pdfUseFont(doc, true);
     doc.fontSize(15).fillColor("#17365d").text("Smart Web Advisors", left, 28, { width: width - 130, lineBreak: false });
@@ -565,7 +566,7 @@ function pdfWriteHeader(doc, data) {
   pdfUseFont(doc, true);
   const label = data.type === "paid" ? "PAID ASSESSMENT" : "COMPLIMENTARY REVIEW";
   doc.fontSize(8.5).fillColor("#0e7490").text(label, left, 31, { width, align: "right", lineBreak: false });
-  const titleY = 58;
+  const titleY = compact ? 54 : 58;
   const title = splitReportTitle(pdfText(data.clientDocument.title, doc._swaUnicodeReady));
   pdfUseFont(doc, true);
   doc.fontSize(15.5).fillColor("#111827").text(title.report, left, titleY, { width, lineGap: 1.8 });
@@ -578,13 +579,13 @@ function pdfWriteHeader(doc, data) {
     titleHeight += 3 + doc.heightOfString(title.client, { width, lineGap: 1.6 });
   }
   const meta = `Prepared for ${data.clientDocument.preparedFor} — ${data.clientDocument.branch}. Prepared ${String(data.clientDocument.preparedAt).slice(0, 10) || "date unavailable"}.`;
-  const metaY = titleY + titleHeight + 8;
+  const metaY = titleY + titleHeight + (compact ? 5 : 8);
   pdfUseFont(doc, false);
   doc.fontSize(9).fillColor("#5b6575").text(meta, left, metaY, { width, lineGap: 1.5 });
   const metaHeight = doc.heightOfString(meta, { width, lineGap: 1.5 });
-  const ruleY = metaY + metaHeight + 10;
+  const ruleY = metaY + metaHeight + (compact ? 7 : 10);
   doc.moveTo(left, ruleY).lineTo(left + width, ruleY).lineWidth(1).strokeColor("#9cc5cf").stroke();
-  doc.y = ruleY + 12;
+  doc.y = ruleY + (compact ? 8 : 12);
   doc.fillColor("#1f2937");
 }
 

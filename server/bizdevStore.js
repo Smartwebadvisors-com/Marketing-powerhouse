@@ -462,7 +462,13 @@ function mountBizdev(app) {
           loadedSkills: mpResult.adapter.loadedSkills.map((item) => item.id),
           missingSkills: mpResult.adapter.missingSkills,
           executedInference: mpResult.executedInference,
-          plainEnglish: mpResult.adapter.plainEnglish,
+          plainEnglish: mpResult.executedInference
+            ? "A loopback model response executed and passed validation for this assessment; review the quality metadata before relying on it."
+            : mpResult.modelReview?.modelExecuted
+              ? "A loopback model response executed but failed validation for this assessment; the evidence-backed baseline was preserved."
+              : mpResult.modelReview?.modelAttempted
+                ? "A loopback model was attempted for this assessment but did not produce usable execution; the evidence-backed baseline was preserved."
+                : mpResult.adapter.plainEnglish,
           dependencyNeeded: mpResult.adapter.dependencyNeeded,
           synthesisMode: mpResult.output?.workflowBasis || "unavailable",
           qualityGate: mpResult.output?.qualityGate || null,
