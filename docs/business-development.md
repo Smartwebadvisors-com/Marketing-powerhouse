@@ -210,13 +210,57 @@ Daily: open Today, review only the small list, read why each business is there, 
 | DOCX/PDF generation | Local deterministic exports implemented | No subscription or paid rendering service |
 | Calendar booking | Manual | Handoff/manual confirmation first |
 
+## Private fictional pilot
+
+The private pilot is local-only and uses fictional `.example` records. It does not enable live discovery, outreach, external delivery, deployment or production data.
+
+Startup:
+
+```sh
+npm install
+npm run build
+# optional private exact runtimes, with paths supplied only in the operator environment:
+#   MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path>
+#   BGA_PLUGIN_PATH=<private Business Growth Advisor 0.9.0 package path>
+#   or BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path>
+PORT=3001 STUDIO_PASSWORD=<choose-a-local-password> STUDIO_AUTH_REQUIRED=1 node server.js
+# in another terminal, optionally with the same private plugin variables:
+node scripts/pilot-check.cjs
+```
+
+Five-minute walkthrough:
+
+1. Open the local app, sign in, and open **Business Development**. Confirm the demo banner, incomplete setup warning and **Pause all** control.
+2. In **Today**, confirm the inbound/requested review appears before ordinary prospects. Open Solid Rock Contracting and Inbound Review Request Co; review source, evidence type/date, owner question and score reasons.
+3. In **Drafts**, edit copy and confirm approval is copy-only and never sends. Editing invalidates approval.
+4. Generate complimentary reviews for both Main cases. Open **Assessments**, edit/delete/reload a client block, compare the paginated preview and download branded PDF/Word.
+5. Prepare one paid fictional assessment after confirming scope and engagement; review decision, priorities, 30/60/90 rows, evidence limits, private operator adapter status and exports.
+6. Use **Import** for a small UTF-8 fictional CSV; inspect mapping, duplicate review and undo. Use **Inbound** for a staging `.example` request and confirm no marketing enrollment.
+7. Open **Results** and confirm demo-only counts remain separated from sent/replied/booked/won claims. There are no live sends.
+
+Pilot checklist covered by `scripts/pilot-check.cjs`: authenticated access isolation, demo seed, inbound intake, duplicate branch preservation, opt-out blocking, transparent scores, local editable drafts, exact approval invalidation without sends, CSV import preview/duplicate/suppression/undo behavior, complimentary and paid assessment generation, explicit Qwen/MP fallback or validated loopback inference when configured, BGA runtime/manual status, branded PDF/DOCX exports, restart persistence, backup creation, exact backup restoration and server reload after rollback in isolated data, no-send behavior, fictional-domain isolation and demo pipeline counts. The script exits nonzero if a check fails and writes `private-pilot-report.json` inside its isolated pilot directory.
+
+Explicit launch blockers after a passing pilot:
+
+- Real Windows retest with Larry's loopback Qwen pairing is required before claiming live MP inference.
+- The verified Smart Web Advisors logo PNG must be supplied in the documented local asset slot before final branding is claimed.
+- No external mail, booking, CRM, webhook or live outreach provider is authorized or connected.
+- Production migration, real client data, live sending, DNS/deployment and provider writes remain blocked pending separate review and approval.
+
+Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13 and does not merge or reorder the chain.
+
 ## Test evidence
 
 Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2.5 dedupe/capacity/quality follow-up: 12 passed, 12 total; 129 passed, 129 total; no Jest open-handle warning
+# Milestone 2.5/private-pilot follow-up: 12 passed, 12 total; 134 passed, 134 total; no Jest open-handle warning
+
+MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path> \
+BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path> \
+PILOT_ROOT=<isolated local pilot directory> node scripts/pilot-check.cjs
+# private fictional pilot: pass, 20 checks; loopback HTTP only, fictional .example records, no live inference claim unless a validated local model is configured
 
 npm run build
 # Compiled successfully

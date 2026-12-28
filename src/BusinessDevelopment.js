@@ -154,7 +154,7 @@ function Field({ label, children, hint }) {
   return <label className="bd-field"><span>{label}</span>{children}{hint ? <small>{hint}</small> : null}</label>;
 }
 
-function addImportRows(draft, valid, totalRows, fileName) {
+export function addImportRows(draft, valid, totalRows, fileName) {
   const batch = { id: uid("batch"), fileName, createdAt: isoNow(), organizationIds: [], contactIds: [], skipped: totalRows - valid.length, undone: false };
   valid.forEach((row) => {
     const id = uid("org");
@@ -172,6 +172,29 @@ function addImportRows(draft, valid, totalRows, fileName) {
   });
   draft.importBatches.unshift(batch);
   draft.activities.unshift({ id: uid("act"), organizationId: "", type: "csv-import", note: `${batch.organizationIds.length} rows imported; ${batch.skipped} skipped for review`, at: isoNow() });
+}
+
+export function previewImportRecords(records, mapping, workspace) {
+  return (Array.isArray(records) ? records : []).map((record) => {
+    const get = (key) => mapping[key] ? String(record.raw[mapping[key]] || "").trim() : "";
+    const row = {
+      rowNumber: record.rowNumber,
+      name: get("name"),
+      domain: normalizeDomain(get("website")),
+      email: normalizeEmail(get("email")),
+      phone: normalizePhone(get("phone")),
+      industry: get("industry") || "Unknown",
+      serviceArea: get("serviceArea") || workspace.setup.territory || "Unknown",
+      referralPartner: get("referralPartner"),
+    };
+    row.errors = [];
+    if (!row.name) row.errors.push("missing business name");
+    if (!row.domain && !row.email && !row.phone) row.errors.push("needs website, email or phone");
+    row.duplicate = workspace.organizations.some((org) => normalizeDomain(org.domain) && normalizeDomain(org.domain) === row.domain)
+      || workspace.contacts.some((ct) => row.email && normalizeEmail(ct.email) === row.email);
+    row.suppressed = workspace.suppressions.some((s) => (row.email && normalizeEmail(s.email) === row.email) || (row.domain && normalizeDomain(s.domain) === row.domain));
+    return row;
+  });
 }
 
 export default function BusinessDevelopment() {
@@ -426,26 +449,7 @@ export default function BusinessDevelopment() {
 
   const csvPreview = useMemo(() => {
     if (!csv || !state) return [];
-    return csv.records.map((record) => {
-      const get = (key) => mapping[key] ? String(record.raw[mapping[key]] || "").trim() : "";
-      const row = {
-        rowNumber: record.rowNumber,
-        name: get("name"),
-        domain: normalizeDomain(get("website")),
-        email: normalizeEmail(get("email")),
-        phone: normalizePhone(get("phone")),
-        industry: get("industry") || "Unknown",
-        serviceArea: get("serviceArea") || state.setup.territory || "Unknown",
-        referralPartner: get("referralPartner"),
-      };
-      row.errors = [];
-      if (!row.name) row.errors.push("missing business name");
-      if (!row.domain && !row.email && !row.phone) row.errors.push("needs website, email or phone");
-      row.duplicate = state.organizations.some((org) => normalizeDomain(org.domain) && normalizeDomain(org.domain) === row.domain)
-        || state.contacts.some((ct) => row.email && normalizeEmail(ct.email) === row.email);
-      row.suppressed = state.suppressions.some((s) => (row.email && normalizeEmail(s.email) === row.email) || (row.domain && normalizeDomain(s.domain) === row.domain));
-      return row;
-    });
+    return previewImportRecords(csv.records, mapping, state);
   }, [csv, mapping, state]);
 
   if (!state) return <main className="bd-shell"><p>Loading business development demo…</p></main>;
