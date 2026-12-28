@@ -1376,7 +1376,12 @@ function validateNarrowContribution(contribution, input = {}) {
   if (missing.length) errors.push(`narrow contribution must provide every structured field: ${missing.join(", ")}`);
   if (condensed.incompleteFields.length) errors.push(`narrow contribution could not be condensed to the final report budget at a sentence boundary: ${condensed.incompleteFields.join(", ")}`);
   const baselineContribution = baselineNarrowContribution(input);
-  if (baselineContribution && canonicalMeaning(baselineContribution) === canonicalMeaning(condensed.contribution)) errors.push("narrow contribution repeats the protected baseline without a refinement");
+  if (baselineContribution) {
+    const normalizedBaseline = Object.fromEntries(Object.entries(baselineContribution).map(([field, value]) => [field, normalizeBranchConditionPrefix(field, value)]));
+    const baselineMeanings = new Set([baselineContribution, normalizedBaseline].map(canonicalMeaning));
+    const originalContribution = Object.fromEntries(requiredFields.map((field) => [field, contribution?.[field] || ""]));
+    if (baselineMeanings.has(canonicalMeaning(originalContribution)) || baselineMeanings.has(canonicalMeaning(condensed.contribution))) errors.push("narrow contribution repeats the protected baseline without a refinement");
+  }
   if (input.assessmentType === "paid") validatePaidDecisionSupport(merged, input, errors);
   return {
     valid: errors.length === 0,
