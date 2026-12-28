@@ -79,13 +79,28 @@ describe("business development persistence", () => {
     const next = emptyState();
     next.mode = "manual";
     next.organizations.push({ id: "org1", name: "Fictional Co", domain: "fictional.example" });
+    next.outreachMessages.push({ id: "outreach1", organizationId: "org1", status: "draft", recipient: "owner@fictional.example" });
+    next.outbox.push({ id: "outbox1", messageId: "outreach1", status: "queued", idempotencyKey: "k" });
+    next.outreachEvents.push({ id: "event1", organizationId: "org1", type: "reply", simulated: true });
+    next.outreachAudit.push({ id: "audit1", messageId: "outreach1", type: "draft-created", simulated: true });
+    next.simulatedCrmRecords.push({ id: "crm1", messageId: "outreach1", simulated: true });
+    next.simulatedWebhookEvents.push({ id: "hook1", messageId: "outreach1", simulated: true });
+    next.simulatedBookingEvents.push({ id: "booking1", messageId: "outreach1", simulated: true });
     const saved = await request(port, "PUT", "/api/bizdev", next, headers);
     expect(saved.status).toBe(200);
     expect(JSON.parse(saved.body).organizations[0].domain).toBe("fictional.example");
     expect(fs.readFileSync(dataFile, "utf8")).toMatch(/fictional\.example/);
 
     const reread = await request(port, "GET", "/api/bizdev", null, headers);
-    expect(JSON.parse(reread.body).mode).toBe("manual");
+    const persisted = JSON.parse(reread.body);
+    expect(persisted.mode).toBe("manual");
+    expect(persisted.outreachMessages[0].id).toBe("outreach1");
+    expect(persisted.outbox[0].id).toBe("outbox1");
+    expect(persisted.outreachEvents[0].id).toBe("event1");
+    expect(persisted.outreachAudit[0].id).toBe("audit1");
+    expect(persisted.simulatedCrmRecords[0].id).toBe("crm1");
+    expect(persisted.simulatedWebhookEvents[0].id).toBe("hook1");
+    expect(persisted.simulatedBookingEvents[0].id).toBe("booking1");
   });
 
   test("migrates a version zero flat state into the operator workspace", () => {
