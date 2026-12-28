@@ -93,9 +93,58 @@ function intakeSupportClientBlocks(support) {
   ].filter((block) => block.text && !/\.\./.test(block.text));
 }
 
+function tokenizeInsightWords(text) {
+  return Array.from(String(text || "").matchAll(/[\p{L}\p{N}'’-]+/gu)).map((match) => ({ word: match[0], start: match.index, end: match.index + match[0].length }));
+}
+
+function repeatedInsightContextReplacements(parts) {
+  const tokenized = parts.map(tokenizeInsightWords);
+  const replacements = parts.map(() => []);
+  const overlaps = (list, start, end) => list.some((item) => start < item.end && end > item.start);
+  for (let size = 8; size >= 4; size -= 1) {
+    const locations = new Map();
+    tokenized.forEach((tokens, fieldIndex) => {
+      for (let index = 0; index + size <= tokens.length; index += 1) {
+        const key = tokens.slice(index, index + size).map((token) => token.word.toLowerCase()).join(" ");
+        if (!locations.has(key)) locations.set(key, []);
+        locations.get(key).push({ fieldIndex, tokenIndex: index, start: tokens[index].start, end: tokens[index + size - 1].end, first: tokens[index].word.toLowerCase() });
+      }
+    });
+    locations.forEach((list) => {
+      if (new Set(list.map((item) => item.fieldIndex)).size < 2) return;
+      const firstField = Math.min(...list.map((item) => item.fieldIndex));
+      list.filter((item) => item.fieldIndex > firstField).forEach((item) => {
+        if (overlaps(replacements[item.fieldIndex], item.start, item.end)) return;
+        const fieldTokens = tokenized[item.fieldIndex];
+        const endsField = item.tokenIndex + size === fieldTokens.length;
+        if (firstField === 1 && /^(?:by|through|via|using)$/i.test(item.first)) replacements[item.fieldIndex].push({ ...item, replacement: "that way" });
+        else if (endsField && /^(?:after|before|during)$/i.test(item.first)) replacements[item.fieldIndex].push({ ...item, replacement: "" });
+      });
+    });
+  }
+  return replacements;
+}
+
+function applyInsightReplacements(text, replacements) {
+  return replacements
+    .slice()
+    .sort((a, b) => b.start - a.start)
+    .reduce((result, item) => `${result.slice(0, item.start)}${item.replacement}${result.slice(item.end)}`, text)
+    .replace(/\s+([,.;!?])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+export function compactDecisionInsightParts(insight) {
+  const parts = [insight.hypothesis, insight.alternativeExplanation, insight.questionOrTest, insight.answerDependentChange].map(cleanSentence);
+  const replacements = repeatedInsightContextReplacements(parts);
+  return parts.map((part, index) => cleanSentence(applyInsightReplacements(part, replacements[index])));
+}
+
 function decisionInsightClientBlocks(insight) {
   if (!insight || insight.status !== "propose-insight") return [];
-  const text = `Hypothesis: ${cleanSentence(insight.hypothesis)} ${cleanSentence(insight.alternativeExplanation)} ${cleanSentence(insight.questionOrTest)} ${cleanSentence(insight.answerDependentChange)}`;
+  const [hypothesis, alternative, questionOrTest, answerDependentChange] = compactDecisionInsightParts(insight);
+  const text = `Hypothesis: ${hypothesis} ${alternative} ${questionOrTest} ${answerDependentChange}`;
   return [{ kind: "emphasis", text }];
 }
 

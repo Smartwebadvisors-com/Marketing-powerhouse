@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import BusinessDevelopment, { mergeAdapterOutputs } from './BusinessDevelopment';
+import BusinessDevelopment, { compactDecisionInsightParts, mergeAdapterOutputs } from './BusinessDevelopment';
 import { complimentaryReview, estimateComplimentaryCapacity, seedDemoState } from './bizdevLogic';
 
 function mockFetch() {
@@ -289,6 +289,8 @@ test('accepted MP output is routed once across observations action measurement a
   expect(occurrences('test the existing estimate route on a phone')).toBe(1);
   expect(text).toContain('Hypothesis: Customers may abandon after starting the route.');
   expect(text).toContain('Alternatively, customers might continue by phone or another channel.');
+  expect(text).toContain('Ask whether one recent customer continued that way.');
+  expect(text).not.toContain('continued by phone or another channel after starting the route');
   expect(text).toContain('If they abandoned, investigate completion friction; if they switched channels, measure channel switching before changing placement.');
   expect(text).not.toContain('This shows whether to fix the route');
   expect(text).not.toMatch(/Working:\s*Working route:/i);
@@ -299,6 +301,19 @@ test('accepted MP output is routed once across observations action measurement a
   const firstHypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text.includes('Track inquiry to appointment to estimate to job won'));
   expect(firstHypothesisIndex).toBeGreaterThan(hypothesisIndex);
 
+});
+
+
+test('decision insight condensation preserves unrepeated location and conditional context', () => {
+  const parts = compactDecisionInsightParts({
+    hypothesis: 'The customer may have misunderstood the service in the first reply.',
+    alternativeExplanation: 'Alternatively, the customer could have understood the offer in the first reply but not known what to do next.',
+    questionOrTest: 'Ask what happened in the first reply when the customer responded.',
+    answerDependentChange: 'If the reply was unclear, revise it; if the customer understood, simplify the next step when the customer responded.',
+  });
+  expect(parts[2]).toContain('in the first reply');
+  expect(parts[2]).toContain('when the customer responded');
+  expect(parts[3]).toContain('when the customer responded');
 });
 
 test('accepted structured intake MP output asks the direct choice and evidence request once', () => {
