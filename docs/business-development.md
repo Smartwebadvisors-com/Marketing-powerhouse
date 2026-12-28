@@ -282,6 +282,8 @@ The deterministic complimentary baseline now includes that decision logic even w
 
 Drafting space is now separate from final one-page layout. Diagnostic draft fields allow up to 240/180 characters while final fields target 125/95 characters; wider intake/paid budgets are recorded in `CONTRIBUTION_BUDGETS`. Generated model text is condensed only at sentence or clause boundaries, then revalidated for meaning and branch order. If condensation would leave a fragment or drop required meaning, the contribution is rejected and the baseline remains. Custom operator edits are never silently deleted. Private operator metadata records accepted/rejected/degraded classification, redacted rejected proposals, sentence-condensed fields, per-attempt latency, token counts when the local interface reports them, stop reasons and request/response hashes.
 
+Controlled local browser validation at the final application commit used fictional `.example` records and a labeled loopback fixture only — not live Qwen. It verified deterministic fallback decision logic, valid narrow refinements, sentence-boundary condensation, protected actions/measures, unobserved-form hypothesis exclusion, one-page complimentary PDFs, preview/PDF/Word parity, edit/delete/reload/immediate export behavior, paid three-page pagination, private classification/rejected-proposal/run telemetry without client-export leakage, draft approval without send, Milestone 3 simulated dispatch/reply-stop regression and zero external browser resources. The validated Smart Web Advisors logo PNG remains absent from this checkout, so browser exports used the text wordmark; that launch blocker is unchanged.
+
 Repeatable Windows 7B benchmark with fixed seed 42, temperature 0.1, 8192 context, 700 complimentary output tokens and fictional Main inputs:
 
 ```bat
@@ -330,7 +332,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2.6 consulting-intelligence follow-up: 13 passed, 13 total; 158 passed, 158 total; no Jest open-handle warning
+# Milestone 2.7 consulting-decision follow-up: 13 passed, 13 total; 161 passed, 161 total; no Jest open-handle warning
 
 MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path> \
 BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path> \
