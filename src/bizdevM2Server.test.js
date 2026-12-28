@@ -986,28 +986,6 @@ test("paired Qwen validation controls distinguish equivalent wording from vague 
   const mismatchedErrors = mpAdapter.evaluateConsultingQuality(mismatchedVaguePaths, intakeInput).errors.join(" ");
   expect(mismatchedErrors).toMatch(/what Larry would do differently|meaningfully different/);
 
-  const sevenBRetryErrors = replayIntake({
-    decisionQuestion: "What decision should this review help you make?",
-    evidenceRequest: "Please provide one redacted inquiry with its first reply. This will help clarify whether the page or offer needs improvement.",
-    decisionEvidenceClarifies: "This example will help determine if the page or offer needs clarification or if the initial response to inquiries needs improvement.",
-    firstDecisionPath: "If the inquiry and response clarify the need for page/offer clarification, focus on improving the page's content and messaging.",
-    secondDecisionPath: "If the inquiry and response indicate a need to improve the initial response to inquiries, focus on refining the first reply to better address customer concerns.",
-    limitation: "Please note that this example is provided to guide your next steps and is not definitive proof. Further evidence may be required to make a final decision.",
-  });
-  expect(sevenBRetryErrors.join(" ")).toMatch(/direct either\/or/);
-  expect(sevenBRetryErrors.join(" ")).not.toMatch(/limitation must explain/);
-
-  const fourteenBFirstErrors = replayIntake({
-    decisionQuestion: "What decision should this review help you make?",
-    evidenceRequest: "Which missing public page, screenshot or measurement evidence should Larry review first?",
-    decisionEvidenceClarifies: "This evidence will clarify whether the current page or offer needs improvement or if the initial response strategy should be refined.",
-    firstDecisionPath: "If Larry reviews the page, he can determine if the offer is clear and compelling, leading to actionable insights for page optimization.",
-    secondDecisionPath: "If Larry reviews the initial response, he can identify areas for improvement in the customer engagement process, leading to better customer satisfaction and conversion rates.",
-    limitation: "One example is directional and intended to guide the next step rather than providing conclusive proof.",
-  });
-  expect(fourteenBFirstErrors.join(" ")).toMatch(/direct either\/or|minimal evidence request|predict benefits/);
-  expect(fourteenBFirstErrors.join(" ")).not.toMatch(/limitation must explain/);
-
   const solidInput = { assessmentType: "complimentary", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried." }] };
   const solidOutput = (fields) => {
     const output = validEstimateModelOutput();
@@ -1135,6 +1113,28 @@ test("benchmark replay fixtures reject outcome prediction reversal fragments and
   expect(sevenBFirstErrors.join(" ")).toMatch(/predict benefits|connect the evidence/);
   expect(sevenBFirstErrors.join(" ")).not.toMatch(/limitation must explain/);
 
+  const sevenBRetryErrors = replayIntake({
+    decisionQuestion: "What decision should this review help you make?",
+    evidenceRequest: "Please provide one redacted inquiry with its first reply. This will help clarify whether the page or offer needs improvement.",
+    decisionEvidenceClarifies: "This example will help determine if the page or offer needs clarification or if the initial response to inquiries needs improvement.",
+    firstDecisionPath: "If the inquiry and response clarify the need for page/offer clarification, focus on improving the page's content and messaging.",
+    secondDecisionPath: "If the inquiry and response indicate a need to improve the initial response to inquiries, focus on refining the first reply to better address customer concerns.",
+    limitation: "Please note that this example is provided to guide your next steps and is not definitive proof. Further evidence may be required to make a final decision.",
+  });
+  expect(sevenBRetryErrors.join(" ")).toMatch(/direct either\/or/);
+  expect(sevenBRetryErrors.join(" ")).not.toMatch(/limitation must explain/);
+
+  const fourteenBFirstErrors = replayIntake({
+    decisionQuestion: "What decision should this review help you make?",
+    evidenceRequest: "Which missing public page, screenshot or measurement evidence should Larry review first?",
+    decisionEvidenceClarifies: "This evidence will clarify whether the current page or offer needs improvement or if the initial response strategy should be refined.",
+    firstDecisionPath: "If Larry reviews the page, he can determine if the offer is clear and compelling, leading to actionable insights for page optimization.",
+    secondDecisionPath: "If Larry reviews the initial response, he can identify areas for improvement in the customer engagement process, leading to better customer satisfaction and conversion rates.",
+    limitation: "One example is directional and intended to guide the next step rather than providing conclusive proof.",
+  });
+  expect(fourteenBFirstErrors.join(" ")).toMatch(/direct either\/or|minimal evidence request|predict benefits/);
+  expect(fourteenBFirstErrors.join(" ")).not.toMatch(/limitation must explain/);
+
   const fourteenBReversedErrors = replayIntake({
     decisionQuestion: "Should Larry clarify the offer on the public page or improve the first reply to inquiries?",
     evidenceRequest: "Provide one redacted inquiry with its first reply or one relevant page/screenshot.",
@@ -1217,6 +1217,11 @@ test("drafting space condenses at sentence boundaries and rejects fragments repe
     learn: "whether to improve visibility, repair access or investigate qualification",
   };
   expect(mpAdapter.validateNarrowContribution(repeated.diagnosticStep, input).errors.join(" ")).toMatch(/repeats the protected baseline/);
+  const noFormMerged = mpAdapter.validateNarrowContribution(expandedCandidate, input).merged;
+  expect(noFormMerged.recommendations[0].hypotheses.join(" ")).not.toMatch(/uses a form/);
+  const formInput = { ...input, evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate form action is buried." }] };
+  const formMerged = mpAdapter.validateNarrowContribution({ ...expandedCandidate, step: "Before changing placement, test the existing remodeling estimate form route on a phone without submitting." }, formInput).merged;
+  expect(formMerged.recommendations[0].hypotheses.join(" ")).toMatch(/uses a form/);
 
   const inventedNumber = validEstimateModelOutput();
   inventedNumber.diagnosticStep.step = "Before changing placement, test the existing estimate route on a phone without submitting because it will raise requests by 40%.";
@@ -1924,7 +1929,7 @@ test("accepted MP merge with repeated hypotheses stays on one logo-present PDF p
     },
   });
   const text = merged.sections.join("\n");
-  expect((text.match(/simplify inputs to project type, location and timeline/g) || [])).toHaveLength(1);
+  expect((text.match(/simplify inputs to project type, location and timeline/g) || [])).toHaveLength(0);
   expect((text.match(/Track inquiry → appointment → estimate → job won/g) || [])).toHaveLength(1);
   expect((text.match(/contact step is below several long sections/g) || [])).toHaveLength(1);
   expect((text.match(/test the existing estimate route on a phone/g) || [])).toHaveLength(1);

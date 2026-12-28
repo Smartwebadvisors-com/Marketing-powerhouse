@@ -74,10 +74,11 @@ export function mergeAdapterOutputs(content, data) {
     const hypothesisInsertion = [];
     if (data.mpOutput.ownerSummary) observationInsertion.push({ kind: "paragraph", text: data.mpOutput.ownerSummary });
     (data.mpOutput.evidenceFindings || []).forEach((item) => observationInsertion.push({ kind: "bullet", text: item.text }));
+    const evidenceCorpus = JSON.stringify([...(content.sources || []).map((item) => item.excerpt || ""), ...(content.strengths || []).map((item) => item.text || ""), ...(content.opportunities || []).map((item) => `${item.observation || ""} ${item.implication || ""}`)]);
     (data.mpOutput.recommendations || []).forEach((item) => {
       insertion.push({ kind: "paragraph", text: `${item.title} — ${item.description}` });
       insertion.push({ kind: "emphasis", text: `Measure: ${item.measure}` });
-      (item.hypotheses || []).forEach((hypothesis) => hypothesisInsertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
+      (item.hypotheses || []).filter((hypothesis) => !/\bform\b/i.test(String(hypothesis || "")) || /\bform\b/i.test(evidenceCorpus)).forEach((hypothesis) => hypothesisInsertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
     });
     if (content.type !== "paid" && data.mpOutput.diagnosticStep) {
       const fragment = (value) => String(value || "").trim().replace(/[.!\s]+$/, "");

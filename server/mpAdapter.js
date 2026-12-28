@@ -549,6 +549,11 @@ function evidenceRefsOrDefault(input, refs = []) {
   return selected.length ? selected.slice(0, 3) : [...valid].slice(0, 1);
 }
 
+function filterHypothesesForEvidence(hypotheses, input = {}) {
+  const evidenceText = (Array.isArray(input.evidence) ? input.evidence : []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" ");
+  return (Array.isArray(hypotheses) ? hypotheses : []).map(String).filter((item) => !/\bform\b/i.test(item) || /\bform\b/i.test(evidenceText)).slice(0, 4);
+}
+
 function protectedBaselineAssessmentOutput(input = {}) {
   const evidence = Array.isArray(input.evidence) ? input.evidence : [];
   const baseline = input.consultingBaseline || {};
@@ -585,7 +590,7 @@ function protectedBaselineAssessmentOutput(input = {}) {
       description: String(action.description || action.title || "Collect missing evidence first."),
       measure: String(action.measure || "No customer-facing measurement is proposed until supported evidence exists."),
       evidenceIds: evidenceRefsOrDefault(input, baseline.priorities?.[0]?.evidenceRefs || firstEvidenceIds),
-      hypotheses: (Array.isArray(action.hypotheses) ? action.hypotheses : []).map(String).slice(0, 4),
+      hypotheses: filterHypothesesForEvidence(action.hypotheses, input),
     }],
   };
   if (!paid) {
