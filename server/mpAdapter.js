@@ -1157,6 +1157,8 @@ function validatePaidDecisionSupport(output, input, errors) {
   if (bottleneck && bottleneck.length > 180) errors.push("decisionSupport.mainBottleneck must stay concise");
   if (bottleneck && !supportedByEvidenceOrBaseline(bottleneck, input)) errors.push("decisionSupport.mainBottleneck must be grounded in supplied evidence or baseline");
   if (/\b(?:fix it|check it|use it|review it)\b/i.test(`${bottleneck} ${tradeoff} ${missing} ${walkthrough}`)) errors.push("decisionSupport must name concrete objects and consequences rather than vague instructions");
+  const formObserved = /\bform\b/i.test((input.evidence || []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" "));
+  if (/\bform\b/i.test(`${bottleneck} ${tradeoff} ${missing} ${walkthrough}`) && !formObserved) errors.push("decisionSupport must not assume an unobserved form");
   if (!/\b(?:bottleneck|gap|decision|evidence|inquiry|customer|route|page|quality|baseline|measurement|buried|unclear|missing|easy to miss|cannot proceed)\b/i.test(bottleneck)) errors.push("decisionSupport.mainBottleneck must name a concrete bottleneck or decision gap");
   if (!/\b(?:before|until|instead|rather than|delay|first|without)\b/i.test(tradeoff) || !/\b(?:baseline|evidence|measurement|inquiry|quality|owner|resource|spending|work)\b/i.test(tradeoff)) {
     errors.push("decisionSupport.decisionTradeoff must state a concrete trade-off");

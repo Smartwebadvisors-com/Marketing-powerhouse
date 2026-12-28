@@ -1178,7 +1178,15 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
   process.env.MP_PLUGIN_PATH = mpRoot;
   process.env.MP_MODEL_NAME = "fictional-local-test-model";
   let mode = "intake";
-  const server = await runFixtureModelServer(() => mode === "paid" ? validPaidModelOutput() : validIntakeModelOutput());
+  const server = await runFixtureModelServer(() => {
+    if (mode === "invalidPaid") {
+      const invalid = validPaidModelOutput();
+      invalid.decisionSupport.mainBottleneck = "The estimate form bottleneck is blocking visitors.";
+      invalid.decisionSupport.missingEvidenceDecision = "Without form analytics, Larry cannot decide whether the form worked.";
+      return invalid;
+    }
+    return mode === "paid" ? validPaidModelOutput() : validIntakeModelOutput();
+  });
   process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
   try {
     const intakeInput = { assessmentType: "complimentary", evidence: [{ id: "ev-model", fact: "Owner requested a review only.", extractionStatus: "observed", retrievalStatus: "owner-reported", sourceUrl: "manual://owner" }], organization: { name: "Intake Co" }, consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } };
@@ -1196,6 +1204,11 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     expect(paid.output.tradeoffs[0]).toMatch(/delay broader spending/i);
     expect(paid.output.missingDecisionEvidence[0]).toMatch(/cannot decide/i);
     expect(paid.output.agenda).toHaveLength(4);
+    expect(paid.output.decisionSupport.mainBottleneck).toMatch(/estimate path bottleneck/i);
+    mode = "invalidPaid";
+    const invalidPaid = await mpAdapter.assess({ assessmentType: "paid", evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
+    expect(invalidPaid.executedInference).toBe(false);
+    expect(invalidPaid.modelReview.semanticErrors.join(" ")).toMatch(/unobserved form/i);
     const missingEvidenceGate = mpAdapter.evaluateConsultingQuality({ ...validPaidModelOutput(), missingDecisionEvidence: [] }, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] });
     expect(missingEvidenceGate.valid).toBe(false);
     expect(missingEvidenceGate.errors.join(" ")).toMatch(/decision it prevents/i);
