@@ -621,6 +621,14 @@ function pdfAddFooters(doc) {
   }
 }
 
+function splitPdfReportTitle(title, unicodeReady) {
+  const raw = splitReportTitle(title);
+  return {
+    report: pdfText(raw.report, unicodeReady),
+    client: raw.client ? pdfText(raw.client, unicodeReady) : "",
+  };
+}
+
 function pdfWriteHeader(doc, data) {
   const width = pdfContentWidth(doc);
   const left = doc.page.margins.left;
@@ -638,7 +646,7 @@ function pdfWriteHeader(doc, data) {
   const label = data.type === "paid" ? "PAID ASSESSMENT" : "COMPLIMENTARY REVIEW";
   doc.fontSize(8.5).fillColor("#0e7490").text(label, left, 31, { width, align: "right", lineBreak: false });
   const titleY = compact ? 54 : 58;
-  const title = splitReportTitle(pdfText(data.clientDocument.title, doc._swaUnicodeReady));
+  const title = splitPdfReportTitle(data.clientDocument.title, doc._swaUnicodeReady);
   pdfUseFont(doc, true);
   doc.fontSize(15.5).fillColor("#111827").text(title.report, left, titleY, { width, lineGap: 1.8 });
   const reportHeight = doc.heightOfString(title.report, { width, lineGap: 1.8 });
@@ -694,4 +702,4 @@ function buildPdfBuffer(assessment) {
   });
 }
 
-module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren, sourceExportLine, sameRecommendation, normalizeClientDocument, brandLogo, isConsultationSection, reportMetaLine, balanceMeasuredLines, clientPresentationText, CONSULTATION_URL, CONSULTATION_PRINT_URL };
+module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren, sourceExportLine, sameRecommendation, normalizeClientDocument, brandLogo, isConsultationSection, reportMetaLine, balanceMeasuredLines, clientPresentationText, splitPdfReportTitle, CONSULTATION_URL, CONSULTATION_PRINT_URL };

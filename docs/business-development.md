@@ -247,7 +247,7 @@ Explicit launch blockers after a passing pilot:
 - No external mail, booking, CRM, webhook or live outreach provider is authorized or connected.
 - Production migration, real client data, live sending, DNS/deployment and provider writes remain blocked pending separate review and approval.
 
-Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13, Milestone 3 simulated outreach sits on the pilot, Milestone 2.6 sits on that preserved chain, and Milestone 2.7 sits on Milestone 2.6 without merging or reordering it.
+Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13, Milestone 3 simulated outreach sits on the pilot, Milestone 2.6 sits on that preserved chain, Milestone 2.7 sits on Milestone 2.6, the 2.7 prose follow-up sits on 2.7, and Milestone 2.8 sits on that follow-up without merging or reordering it.
 
 
 
@@ -307,6 +307,18 @@ Report titles are split into report title and company name in the operator UI an
 
 Controlled browser validation used fictional `.example` records and loopback fixtures only — not live Qwen. It verified clean Inbound prose, non-duplicative Solid diagnostic labels, standard and safe alternate diagnostic wording, private normalization provenance, invalid-output fallback, one-page complimentary PDFs, PDF/Word canonical parity, edit/delete/reload/immediate export preservation, paid three-page pagination, approval without send, Milestone 3 simulated reply-stop behavior and zero external browser resources. Real Windows `qwen2.5:7b-instruct` retesting is still required with the same `check-m27-qwen-benchmark.cjs` command above.
 
+## Milestone 2.8 semantic validation and consulting quality improvements
+
+Milestone 2.8 responds to the Windows `5882918` validation evidence without treating fallback as failure to hide. Validation now separates three decisions: whether the original model output is semantically valid, whether final-layout condensation preserves that meaning, and whether the proposal adds enough evidence-grounded value to replace the protected baseline. Original fields are validated before condensation and processed fields are validated afterward. Missing/hidden, blocked and working customer paths remain distinct; condensation can compact their wording only when the original proposal already contains the required outcomes, so it cannot synthesize or erase a blocked-route repair. Private per-attempt metadata records original versus processed wording, original model errors, condensation/normalization, error stage, application-loss fields, redundancy, added-value reasons, actual-use candidacy, repaired fields and preserved correct fields without logging prompts or secrets.
+
+Contradictory advice is rejected by checking action, target, condition and polarity together. The regression replay includes the deliberately bad `do not improve visibility` / `do not fix the first obstacle` control, wrong-target intake actions, reversed consequences, omitted blocked outcomes, vague actions, unsupported channels/numbers, fragments and missing mobile/no-submit safeguards. Intake decision paths are parsed as action first and optional condition second, so valid verbs such as revise/improve/test/rewrite are accepted while an action aimed at the wrong object is rejected. Safe paraphrases can be semantically valid but are classified as `valid-redundant` rather than used when they merely restate the baseline. Qwen is used only when it adds concrete evidence-grounded decision detail, such as a price-framing clue, a reply-quality clue, a first stopping point, confirmation-level test detail or a same-period measurement comparison.
+
+The retry loop now asks for only failed fields and merges retry text into those fields while preserving correct first-attempt fields. Prompt schema descriptions, field-specific retry feedback, drafting budgets and final report budgets use the same action/target/branch shape. Distilled Windows replay fixtures cover all eight stored attempts and eighteen analyst controls; prompts, raw attachments and telemetry are not committed. The fixtures are labeled replay evidence, not live Qwen results.
+
+PDF report titles are split into report title and company before fallback-font dash conversion, preventing fallback mode from losing the em-dash split and orphaning company text. Both Unicode and fallback title modes are regression-tested. One-page complimentary exports, Word parity, edit/reload behavior, paid pagination, consultation links and the text-wordmark fallback remain protected.
+
+Controlled validation in this branch: full Jest `13/13` suites and `166/166` tests; production build compiled successfully; private fictional pilot `20/20` checks; controlled loopback benchmark exit `0` with four accepted added-value fixture runs. The controlled fixture is not live Qwen. Windows retesting still uses `node scripts\check-m27-qwen-benchmark.cjs --report=m27-qwen-report.json`; exit `0` means all four fixed-seed live loopback runs actually used validated added-value refinements, while exit `3` honestly reports baseline retention. The report now includes classification, redundancy, added value, error stage, application-loss fields and per-attempt original/processed reviews.
+
 ## Milestone 3 simulated supervised outreach
 
 The Milestone 3 follow-up adds a finite-state, local-only supervised outreach workflow for fictional `.example` records. It is deliberately not a mail integration.
@@ -342,7 +354,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2.7 decision/prose follow-up: 13 passed, 13 total; 163 passed, 163 total; no Jest open-handle warning
+# Milestone 2.8 semantic validation: 13 passed, 13 total; 166 passed, 166 total; no Jest open-handle warning
 
 MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path> \
 BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path> \
