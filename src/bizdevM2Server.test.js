@@ -9,7 +9,7 @@ const zlib = require("zlib");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
 const { mountBizdev, mountPublicBizdev, emptyState } = require("../server/bizdevStore");
-const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExportLine } = require("../server/assessmentExport");
+const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExportLine, reportMetaLine, balanceMeasuredLines, clientPresentationText } = require("../server/assessmentExport");
 const { MAX_BYTES, analyzeRetrievedText, fetchLimited, parsePublicUrl, pinnedLookup, privateIp, resolvePublicAddresses } = require("../server/research");
 const mpAdapter = require("../server/mpAdapter");
 const { seedDemoState, complimentaryReview } = require("./bizdevLogic");
@@ -528,7 +528,7 @@ test("concise complimentary PDF remains one page and repeated recommendations ar
     opportunities: [{ observation: "The contact step is below several long sections.", tryOrConfirm: recommendation, ownerQuestion: "Which project types are most profitable?" }],
     action: { title: "Make the remodeling estimate action prominent", description: recommendation, measure: "For 30 days, compare qualified inquiries with the prior 30-day baseline." },
     questions: ["Which project types are most profitable?", "How many estimate requests arrive in a typical month?"],
-    hypotheses: ["Simplify form inputs to project type, location and timeline.", "Track inquiry → appointment → estimate → job won."],
+    hypotheses: ["Simplify form inputs to project type, location and timeline.", "Track inquiry to appointment to estimate to job won."],
     assumptions: ["All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred."],
     unknowns: [],
     sources: [{ url: "https://solidrockcontracting.example", observedAt: "2026-12-23T12:00:00.000Z", excerpt: "Fixture evidence", evidenceOrigin: "fixture", retrievalStatus: "fixture-not-retrieved", status: "observed" }],
@@ -551,7 +551,7 @@ test("concise complimentary PDF remains one page and repeated recommendations ar
         { kind: "emphasis", text: "Measure: For 30 days, compare qualified inquiries with the prior 30-day baseline." },
         { kind: "heading", text: "Hypotheses to verify — not findings" },
         { kind: "bullet", text: "Simplify form inputs to project type, location and timeline." },
-        { kind: "bullet", text: "Track inquiry → appointment → estimate → job won." },
+        { kind: "bullet", text: "Track inquiry to appointment to estimate to job won." },
         { kind: "heading", text: "Evidence limits" },
         { kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true },
         { kind: "heading", text: "What we reviewed" },
@@ -686,7 +686,7 @@ function estimateBaseline() {
       title: "Make the remodeling estimate action prominent",
       description: "Add a prominent “Request a Remodeling Estimate” button near the top of the relevant page, keep the existing detailed service explanation below it, and link the button to the existing contact path. Record source, service and qualified status for each inquiry so the change can be tracked.",
       measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline. Treat an increase as a positive signal only if inquiry quality is maintained. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
-      hypotheses: ["If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.", "Track inquiry → appointment → estimate → job won before attributing any result to the page change."],
+      hypotheses: ["If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.", "Track inquiry to appointment to estimate to job won before attributing any result to the page change."],
     },
     unknowns: ["Qualified inquiry baseline is missing."],
     questions: ["Which inquiries count as qualified?"],
@@ -706,7 +706,7 @@ function validEstimateModelOutput(evidenceId = "ev-model") {
       description: "Place one prominent “Request a Remodeling Estimate” button above the first service paragraph near the top, link it to the existing contact path, and record source, service and qualified status for each inquiry.",
       measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline; treat improvement as a signal only if inquiry quality is maintained. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
       evidenceIds: [evidenceId],
-      hypotheses: ["If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.", "Track inquiry → appointment → estimate → job won before attributing any result to the page change.", "A clearer next step may improve qualified completion; verify before expanding."],
+      hypotheses: ["If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.", "Track inquiry to appointment to estimate to job won before attributing any result to the page change.", "A clearer next step may improve qualified completion; verify before expanding."],
     }],
     diagnosticStep: {
       step: "Before changing placement, test the existing estimate route on a phone without submitting.",
@@ -1089,6 +1089,68 @@ test("M2.7 decision rules accept three evidence-path paraphrases and three mobil
     output.diagnosticStep = fields;
     expect(mpAdapter.evaluateConsultingQuality(output, solidInput).errors).toEqual([]);
   });
+
+  const equivalentConditional = mpAdapter.validateNarrowContribution({
+    step: "Before changing placement or wording, test the existing remodeling estimate route on a phone without submitting.",
+    decisionIfFails: "If the route is hard to find, make it easier to see; if blocked, repair the first obstacle.",
+    decisionIfWorks: "If the route works, compare route clicks to qualified completed requests.",
+    learn: "whether to improve visibility, repair access or investigate qualification drop-off",
+  }, solidInput);
+  expect(equivalentConditional.valid).toBe(true);
+  expect(equivalentConditional.normalizedFields).toContain("decisionIfWorks");
+  expect(equivalentConditional.contribution.decisionIfWorks).toMatch(/^Compare route clicks/i);
+  const labeledWorking = mpAdapter.validateNarrowContribution({
+    step: "Before changing placement or wording, test the existing remodeling estimate route on a phone without submitting.",
+    decisionIfFails: "Missing route: improve visibility; blocked route: repair the first obstacle.",
+    decisionIfWorks: "Working route: compare route clicks with completed qualified requests to locate the drop-off.",
+    learn: "whether to improve visibility, repair access or investigate qualification drop-off",
+  }, solidInput);
+  expect(labeledWorking.valid).toBe(true);
+  expect(labeledWorking.normalizedFields).toContain("decisionIfWorks");
+  expect(labeledWorking.contribution.decisionIfWorks).not.toMatch(/^Working route/i);
+
+  const mismatched = mpAdapter.validateNarrowContribution({
+    step: "Before changing placement or wording, test the existing remodeling estimate route on a phone without submitting.",
+    decisionIfFails: "Hard-to-find route: repair the first obstacle; blocked route: improve visibility.",
+    decisionIfWorks: "Compare route clicks with completed qualified requests.",
+    learn: "whether to improve visibility, repair access or investigate qualification drop-off",
+  }, solidInput);
+  expect(mismatched.valid).toBe(false);
+  expect(mismatched.errors.join(" ")).toMatch(/visibility consequence|obstacle/);
+
+  const missingSafeguards = mpAdapter.validateNarrowContribution({
+    step: "Before changing placement, test the estimate route.",
+    decisionIfFails: "Hard-to-find route: make it easier to see; blocked route: repair the first obstacle.",
+    decisionIfWorks: "Compare route clicks with completed qualified requests.",
+    learn: "whether to improve visibility or repair access",
+  }, solidInput);
+  expect(missingSafeguards.valid).toBe(false);
+  expect(missingSafeguards.errors.join(" ")).toMatch(/phone or mobile/);
+  expect(missingSafeguards.errors.join(" ")).toMatch(/stop before submitting/);
+});
+
+test("M2.7 follow-up normalizes intake prose into independent correctly cased sentences", () => {
+  const input = {
+    assessmentType: "complimentary",
+    consultingBaseline: { intakeOnly: true, action: null, questions: ["What decision should this review help you make?"], unknowns: [] },
+    evidence: [{ id: "ev-model", fact: "The owner requested a review." }],
+  };
+  const contribution = {
+    decisionQuestion: "Are you deciding whether to clarify the service offer or improve the first reply?",
+    evidenceRequest: "Please share one redacted recent inquiry and your first reply.",
+    decisionEvidenceClarifies: "Whether the inquiry shows uncertainty about fit or scope on the service page",
+    firstDecisionPath: "Clarify the service offer and scope when the customer was unsure what you offer",
+    secondDecisionPath: "Test a revised first reply when the customer did not know what to do next",
+    limitation: "One example is directional only and does not prove a pattern.",
+  };
+  const validation = mpAdapter.validateNarrowContribution(contribution, input);
+  expect(validation.valid).toBe(true);
+  const normalized = mpAdapter.normalizedInferenceOutput(validation.merged, input, { model: "fixture", interface: "fixture" }, { loadedSkills: [] }, null);
+  const prose = normalized.recommendations[0].description;
+  expect(prose).not.toMatch(/clarify Whether|to Clarify|or Test\b/);
+  expect(prose).toContain("Use it to see whether the inquiry shows uncertainty about fit or scope on the service page.");
+  expect(prose).toContain("If the evidence points to the page or offer, clarify the service offer and scope.");
+  expect(prose).toContain("If it points to the first reply or next step, test a revised first reply.");
 });
 
 test("benchmark replay fixtures reject outcome prediction reversal fragments and invented channels without false caveat errors", () => {
@@ -1901,12 +1963,25 @@ test("validated local logo slot embeds offline in PDF and Word and consultation 
   }
 });
 
+test("report titles balance wrapping and client-facing export text removes markup artifacts", () => {
+  const measure = (text) => text.length * 7;
+  expect(balanceMeasuredLines("Inbound Review Request Co", 155, measure)).toEqual(["Inbound Review", "Request Co"]);
+  const longLines = balanceMeasuredLines("A Very Long Fictional Business Name With Many Descriptive Words Co", 260, measure);
+  expect(longLines.length).toBeGreaterThan(1);
+  expect(longLines[longLines.length - 1].split(/\s+/).length).toBeGreaterThan(1);
+
+  const data = { clientDocument: { preparedFor: "Inbound Review Request Co", branch: "Main", preparedAt: "2026-12-28T00:00:00.000Z" } };
+  expect(reportMetaLine(data, { client: "Inbound Review Request Co" })).toBe("Main branch. Prepared 2026-12-28.");
+  expect(reportMetaLine(data, { client: "" })).toContain("Prepared for Inbound Review Request Co");
+  expect(clientPresentationText("Track inquiry → appointment → **qualified estimate** and keep *plain wording*.")).toBe("Track inquiry to appointment to qualified estimate and keep plain wording.");
+});
+
 test("accepted MP merge with repeated hypotheses stays on one logo-present PDF page", async () => {
   const state = seedDemoState();
   const org = state.organizations.find((item) => item.id === "solidrockcontracting");
   const review = complimentaryReview(state, org);
   const repeatedFormHypothesis = "If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.";
-  const repeatedTrackingHypothesis = "Track inquiry → appointment → estimate → job won before attributing any result to the page change.";
+  const repeatedTrackingHypothesis = "Track inquiry to appointment to estimate to job won before attributing any result to the page change.";
   const merged = mergeAdapterOutputs(review, {
     integration: { marketingPowerhouse: { executedInference: true } },
     mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 1, reason: "validated useful addition used" },
@@ -1930,7 +2005,7 @@ test("accepted MP merge with repeated hypotheses stays on one logo-present PDF p
   });
   const text = merged.sections.join("\n");
   expect((text.match(/simplify inputs to project type, location and timeline/g) || [])).toHaveLength(0);
-  expect((text.match(/Track inquiry → appointment → estimate → job won/g) || [])).toHaveLength(1);
+  expect((text.match(/Track inquiry to appointment to estimate to job won/g) || [])).toHaveLength(1);
   expect((text.match(/contact step is below several long sections/g) || [])).toHaveLength(1);
   expect((text.match(/test the existing estimate route on a phone/g) || [])).toHaveLength(1);
   const docxText = docxChildren(clientPayload(merged)).map((item) => JSON.stringify(item)).join("\n");

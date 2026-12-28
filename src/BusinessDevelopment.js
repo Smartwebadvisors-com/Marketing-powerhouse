@@ -45,6 +45,49 @@ const numberInputWheelProps = { onWheel: (event) => event.currentTarget.blur() }
 
 const EMPTY_PAID_FORM = { organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false, currency: "", period: "", unitPrice: "", variableCostPerJob: "", units: "", periodFixedCosts: "" };
 
+function clientFacingEvidenceText(value) {
+  return String(value || "")
+    .replace(/\bthrough the demo inbound form\b/gi, "through the review request form")
+    .replace(/\bdemo inbound form\b/gi, "review request form");
+}
+
+function splitAssessmentTitle(title) {
+  const parts = String(title || "").split(" — ");
+  if (parts.length < 2) return { report: String(title || "Untitled assessment"), client: "" };
+  return { report: parts[0], client: parts.slice(1).join(" — ") };
+}
+
+function cleanSentence(value) {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+function stripEndingPunctuation(value) {
+  return String(value || "").replace(/\s+/g, " ").trim().replace(/[.!\s]+$/, "");
+}
+
+function lowerInitial(value) {
+  const text = stripEndingPunctuation(value);
+  return text.replace(/^([A-Z])(?=[a-z])/u, (match) => match.toLowerCase());
+}
+
+function actionWithoutRepeatedCondition(value) {
+  return lowerInitial(value).replace(/\s+(?:when|if|because)\s+.+$/i, "");
+}
+
+function intakeSupportClientBlocks(support) {
+  if (!support) return [];
+  const firstAction = actionWithoutRepeatedCondition(support.firstDecisionPath);
+  const secondAction = actionWithoutRepeatedCondition(support.secondDecisionPath);
+  return [
+    { kind: "paragraph", text: `${cleanSentence(support.evidenceRequest)} Use it to see ${lowerInitial(support.decisionEvidenceClarifies)}.` },
+    { kind: "bullet", text: `If the evidence points to the page or offer, ${firstAction}.` },
+    { kind: "bullet", text: `If it points to the first reply or next step, ${secondAction}.` },
+    { kind: "emphasis", text: cleanSentence(support.limitation) },
+  ].filter((block) => block.text && !/\.\./.test(block.text));
+}
+
 export function mergeAdapterOutputs(content, data) {
   const readinessGaps = data.bgaReport?.readiness?.gaps || data.bgaValidation?.runtime?.readiness?.gaps || [];
   const adapterUnknowns = readinessGaps.slice(0, 3).map((gap) => `BGA schema-v2 readiness: ${gap.field} unknown — ${gap.reason}`);
@@ -73,17 +116,17 @@ export function mergeAdapterOutputs(content, data) {
     const observationInsertion = [];
     const hypothesisInsertion = [];
     if (data.mpOutput.ownerSummary) observationInsertion.push({ kind: "paragraph", text: data.mpOutput.ownerSummary });
-    (data.mpOutput.evidenceFindings || []).forEach((item) => observationInsertion.push({ kind: "bullet", text: item.text }));
+    (data.mpOutput.evidenceFindings || []).forEach((item) => observationInsertion.push({ kind: "bullet", text: clientFacingEvidenceText(item.text) }));
     const evidenceCorpus = JSON.stringify([...(content.sources || []).map((item) => item.excerpt || ""), ...(content.strengths || []).map((item) => item.text || ""), ...(content.opportunities || []).map((item) => `${item.observation || ""} ${item.implication || ""}`)]);
+    const hasDiagnostic = content.type !== "paid" && Boolean(data.mpOutput.diagnosticStep);
     (data.mpOutput.recommendations || []).forEach((item) => {
-      insertion.push({ kind: "paragraph", text: `${item.title} — ${item.description}` });
+      insertion.push({ kind: "paragraph", text: `${hasDiagnostic ? "If the route is hard to find: " : ""}${item.title} — ${item.description}` });
       insertion.push({ kind: "emphasis", text: `Measure: ${item.measure}` });
       (item.hypotheses || []).filter((hypothesis) => !/\bform\b/i.test(String(hypothesis || "")) || /\bform\b/i.test(evidenceCorpus)).forEach((hypothesis) => hypothesisInsertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
     });
-    if (content.type !== "paid" && data.mpOutput.diagnosticStep) {
-      const fragment = (value) => String(value || "").trim().replace(/[.!\s]+$/, "");
+    if (hasDiagnostic) {
       const diagnostic = data.mpOutput.diagnosticStep;
-      insertion.push({ kind: "emphasis", text: `Diagnostic: ${fragment(diagnostic.step)}. If it fails: ${fragment(diagnostic.decisionIfFails)}. If it works: ${fragment(diagnostic.decisionIfWorks)}. Clarifies: ${fragment(diagnostic.learn)}.` });
+      insertion.unshift({ kind: "emphasis", text: `Diagnostic: ${cleanSentence(diagnostic.step)} Failure consequences: ${cleanSentence(diagnostic.decisionIfFails)} Working-route consequence: ${cleanSentence(diagnostic.decisionIfWorks)} This shows ${lowerInitial(diagnostic.learn)}.` });
     }
     if (content.type === "paid") {
       const decisionInsertion = [...observationInsertion, ...insertion, ...hypothesisInsertion];
@@ -108,7 +151,8 @@ export function mergeAdapterOutputs(content, data) {
       }
     } else {
       const intakeOnly = content.intakeOnly === true;
-      const actionBlocks = intakeOnly ? [...filterNovelClientBlocks(observationInsertion, []), ...insertion, ...hypothesisInsertion] : insertion;
+      const intakeBlocks = intakeOnly && data.mpOutput.intakeSupport ? intakeSupportClientBlocks(data.mpOutput.intakeSupport) : [];
+      const actionBlocks = intakeOnly ? [...filterNovelClientBlocks(observationInsertion, []), ...(intakeBlocks.length ? intakeBlocks : insertion), ...hypothesisInsertion] : insertion;
       clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "primary-action", "One improvement to try this week", actionBlocks);
       if (!intakeOnly) {
         const novelObservations = filterNovelClientBlocks(observationInsertion, clientDocument.blocks);
@@ -1049,6 +1093,7 @@ export default function BusinessDevelopment() {
         const org = state.organizations.find((o) => o.id === assessment.organizationId);
         const content = assessment.content || {};
         const clientDocument = normalizeClientDocument(content);
+        const titleParts = splitAssessmentTitle(content.title || clientDocument.title);
         const blocks = clientDocument.blocks;
         const sections = flattenClientDocument(clientDocument);
         const capacity = estimateComplimentaryCapacity(clientDocument);
@@ -1061,8 +1106,8 @@ export default function BusinessDevelopment() {
             ? "model attempted but did not execute; baseline used"
             : "no MP inference attempted";
         return <article className={`bd-card ${isNewest ? "bd-selected" : ""}`} key={assessment.id}>
-          <h3>{content.title || "Untitled assessment"}{isNewest ? " — newest" : ""}</h3>
-          <p>Prepared for {org?.name || content.preparedFor || "Unknown business"} · branch {org?.branch || content.branch || "Main"} · prepared {content.preparedAt || assessment.createdAt ? new Date(content.preparedAt || assessment.createdAt).toLocaleString() : "date unavailable"} · status {content.status || assessment.status} · type {content.type || assessment.type || "complimentary"}</p>
+          <h3><span className="bd-report-title">{titleParts.report}</span>{titleParts.client ? <span className="bd-report-client">{titleParts.client}</span> : null}{isNewest ? <span className="bd-newest">newest</span> : null}</h3>
+          <p>{titleParts.client ? "" : `Prepared for ${org?.name || content.preparedFor || "Unknown business"} · `}branch {org?.branch || content.branch || "Main"} · prepared {content.preparedAt || assessment.createdAt ? new Date(content.preparedAt || assessment.createdAt).toLocaleString() : "date unavailable"} · status {content.status || assessment.status} · type {content.type || assessment.type || "complimentary"}</p>
           <div className="bd-provenance">Evidence boundary: observed, owner-reported, calculated, hypothetical and unavailable items are labeled. Manual handoff/fixture status is explicit; no hosted integration is claimed.</div>
           {content.integration ? <details><summary>Adapter execution and provenance</summary>
             <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {mpExecutionSummary}</p>
@@ -1077,6 +1122,7 @@ export default function BusinessDevelopment() {
                 <p><strong>Contribution after:</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.after)}</p>
                 {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.rejectedProposal ? <p><strong>Rejected proposal (redacted):</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.rejectedProposal)}</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.condensedFields || []).length ? <p><strong>Sentence-boundary condensed fields:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.condensedFields.join(", ")} (generated draft only; custom edits are never silently deleted)</p> : null}
+                {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.normalizedFields || []).length ? <p><strong>Branch-condition normalized fields:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.normalizedFields.join(", ")} (redundant field-label wording removed without changing evidence)</p> : null}
               </div> : null}
               {content.adapterSynthesis.marketingPowerhouseModelReview.before ? <p><strong>Baseline before AI editing:</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.before)}</p> : null}
               {content.adapterSynthesis.marketingPowerhouseModelReview.after ? <p><strong>Model output after:</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.after)}</p> : null}

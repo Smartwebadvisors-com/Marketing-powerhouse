@@ -11,7 +11,7 @@ function solidBaseline() {
       measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline. Treat an increase as a positive signal only if inquiry quality is maintained. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
       hypotheses: [
         "If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.",
-        "Track inquiry → appointment → estimate → job won before attributing any result to the page change.",
+        "Track inquiry to appointment to estimate to job won before attributing any result to the page change.",
       ],
     },
     unknowns: ["Qualified inquiry baseline is missing."],

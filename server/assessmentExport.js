@@ -65,6 +65,77 @@ function splitReportTitle(title) {
   return { report: parts[0], client: parts.slice(1).join(" — ") };
 }
 
+function normalizeCompanyName(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function reportMetaLine(data, title) {
+  const date = String(data.clientDocument.preparedAt).slice(0, 10) || "date unavailable";
+  const branch = data.clientDocument.branch || "Main";
+  const companyShown = title.client && normalizeCompanyName(title.client) === normalizeCompanyName(data.clientDocument.preparedFor);
+  if (companyShown) return `${branch} branch. Prepared ${date}.`;
+  return `Prepared for ${data.clientDocument.preparedFor} — ${branch}. Prepared ${date}.`;
+}
+
+function measuredWrapLines(text, width, measure) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let current = "";
+  words.forEach((word) => {
+    const candidate = current ? `${current} ${word}` : word;
+    if (current && measure(candidate) > width) {
+      lines.push(current);
+      current = word;
+    } else current = candidate;
+  });
+  if (current) lines.push(current);
+  return lines;
+}
+
+function balanceTwoMeasuredLines(words, measure) {
+  let best = null;
+  for (let index = 1; index < words.length; index += 1) {
+    const left = words.slice(0, index).join(" ");
+    const right = words.slice(index).join(" ");
+    const leftWidth = measure(left);
+    const rightWidth = measure(right);
+    const orphanPenalty = words.length - index === 1 ? 1000 : 0;
+    const score = Math.abs(leftWidth - rightWidth) + orphanPenalty;
+    if (!best || score < best.score) best = { lines: [left, right], score };
+  }
+  return best ? best.lines : [words.join(" ")];
+}
+
+function balanceMeasuredLines(text, width, measure) {
+  const natural = measuredWrapLines(text, width, measure);
+  if (natural.length < 2) return natural;
+  const lastWords = natural[natural.length - 1].split(/\s+/).filter(Boolean);
+  if (lastWords.length !== 1) return natural;
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  if (natural.length === 2 && words.length > 2) return balanceTwoMeasuredLines(words, measure);
+  const target = Math.max(...natural.map((line) => measure(line))) * 0.82;
+  const balanced = [];
+  let current = "";
+  words.forEach((word) => {
+    const candidate = current ? `${current} ${word}` : word;
+    if (current && measure(candidate) > target && balanced.length < natural.length - 1) {
+      balanced.push(current);
+      current = word;
+    } else current = candidate;
+  });
+  if (current) balanced.push(current);
+  return balanced.length === natural.length && balanced[balanced.length - 1].split(/\s+/).length > 1 ? balanced : natural;
+}
+
+function clientPresentationText(value) {
+  return clean(value)
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/\s*(?:→|->)\s*/g, " to ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function isSampleDisclosure(value) {
   return /fictional demo records|sample report: all businesses/i.test(String(value || ""));
 }
@@ -276,7 +347,7 @@ function docxChildren(data) {
   children.push(new Paragraph({
     spacing: { after: 150 },
     border: { bottom: { color: BRAND_TEAL, space: 8, style: BorderStyle.SINGLE, size: 12 } },
-    children: [run(`Prepared for ${data.clientDocument.preparedFor} — ${data.clientDocument.branch}. Prepared ${String(data.clientDocument.preparedAt).slice(0, 10) || "date unavailable"}.`, { size: 19, color: TEXT_MUTED })],
+    children: [run(reportMetaLine(data, title), { size: 19, color: TEXT_MUTED })],
   }));
   sectionGroups(data.clientDocument.blocks).forEach((group) => {
     const consultation = isConsultationSection(group.heading);
@@ -575,10 +646,17 @@ function pdfWriteHeader(doc, data) {
   if (title.client) {
     const clientY = titleY + reportHeight + 3;
     pdfUseFont(doc, true);
-    doc.fontSize(13).fillColor("#17365d").text(title.client, left, clientY, { width, lineGap: 1.6 });
-    titleHeight += 3 + doc.heightOfString(title.client, { width, lineGap: 1.6 });
+    doc.fontSize(13).fillColor("#17365d");
+    const measure = (text) => doc.widthOfString(text);
+    const clientLines = balanceMeasuredLines(title.client, width, measure);
+    let clientHeight = 0;
+    clientLines.forEach((line, index) => {
+      doc.text(line, left, clientY + clientHeight, { width, lineBreak: false });
+      clientHeight += doc.heightOfString(line, { width, lineBreak: false }) + (index < clientLines.length - 1 ? 2 : 0);
+    });
+    titleHeight += 3 + clientHeight;
   }
-  const meta = `Prepared for ${data.clientDocument.preparedFor} — ${data.clientDocument.branch}. Prepared ${String(data.clientDocument.preparedAt).slice(0, 10) || "date unavailable"}.`;
+  const meta = reportMetaLine(data, title);
   const metaY = titleY + titleHeight + (compact ? 5 : 8);
   pdfUseFont(doc, false);
   doc.fontSize(9).fillColor("#5b6575").text(meta, left, metaY, { width, lineGap: 1.5 });
@@ -616,4 +694,4 @@ function buildPdfBuffer(assessment) {
   });
 }
 
-module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren, sourceExportLine, sameRecommendation, normalizeClientDocument, brandLogo, isConsultationSection, CONSULTATION_URL, CONSULTATION_PRINT_URL };
+module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren, sourceExportLine, sameRecommendation, normalizeClientDocument, brandLogo, isConsultationSection, reportMetaLine, balanceMeasuredLines, clientPresentationText, CONSULTATION_URL, CONSULTATION_PRINT_URL };

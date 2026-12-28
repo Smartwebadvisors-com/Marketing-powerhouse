@@ -127,7 +127,7 @@ test('generating a review opens an editable client-safe assessment with exports 
   const solidHeading = (await screen.findAllByText('Solid Rock Contracting'))[0];
   const card = solidHeading.closest('article');
   fireEvent.click(Array.from(card.querySelectorAll('button')).find((button) => button.textContent === 'Generate review'));
-  expect(await screen.findByRole('heading', { name: /Business Growth Opportunity Review — Solid Rock Contracting/i })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: /Business Growth Opportunity Review.*Solid Rock Contracting/i })).toBeInTheDocument();
   expect(screen.getByText(/branch Main/i)).toBeInTheDocument();
   expect(screen.getByText(/status draft/i)).toBeInTheDocument();
   expect(screen.getByText(/type complimentary/i)).toBeInTheDocument();
@@ -159,7 +159,7 @@ test('paid assessment stays blocked until scope and engagement are both confirme
   fireEvent.change(screen.getByLabelText(/^Business$/), { target: { value: 'solidrockcontracting' } });
   fireEvent.click(screen.getByRole('button', { name: /prepare paid assessment/i }));
   expect(await screen.findByText(/Paid assessment correctly blocked/i)).toBeInTheDocument();
-  expect(await screen.findByRole('heading', { name: /Business Growth Assessment — Solid Rock Contracting/i })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: /Business Growth Assessment.*Solid Rock Contracting/i })).toBeInTheDocument();
   expect(screen.getByText(/status blocked/i)).toBeInTheDocument();
 });
 
@@ -248,7 +248,7 @@ test('accepted MP output is routed once across observations action measurement a
   const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
   const review = complimentaryReview(state, org);
   const repeatedFormHypothesis = 'If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.';
-  const repeatedTrackingHypothesis = 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.';
+  const repeatedTrackingHypothesis = 'Track inquiry to appointment to estimate to job won before attributing any result to the page change.';
   const merged = mergeAdapterOutputs(review, {
     integration: { marketingPowerhouse: { executedInference: true } },
     mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 1, reason: 'validated useful addition used' },
@@ -273,7 +273,7 @@ test('accepted MP output is routed once across observations action measurement a
   const text = merged.sections.join('\n');
   const occurrences = (needle) => (text.match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
   expect(occurrences('simplify inputs to project type, location and timeline')).toBe(0);
-  expect(occurrences('Track inquiry → appointment → estimate → job won')).toBe(1);
+  expect(occurrences('Track inquiry to appointment to estimate to job won')).toBe(1);
   expect(occurrences('contact step is below several long sections')).toBe(1);
   expect(text).not.toContain('estimate next step is easy to miss');
   expect(text).not.toContain('The page explains remodeling services but the estimate action is buried.');
@@ -283,7 +283,7 @@ test('accepted MP output is routed once across observations action measurement a
   expect(occurrences('smartwebadvisors.com/contact/')).toBe(1);
   expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
   const hypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text === 'Hypotheses to verify — not findings');
-  const firstHypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text.includes('Track inquiry → appointment → estimate → job won'));
+  const firstHypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text.includes('Track inquiry to appointment to estimate to job won'));
   expect(firstHypothesisIndex).toBeGreaterThan(hypothesisIndex);
 
 });
@@ -299,7 +299,15 @@ test('accepted structured intake MP output asks the direct choice and evidence r
     mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 2, reason: 'validated useful addition used' },
     mpOutput: {
       ownerSummary: question,
-      evidenceFindings: [],
+      evidenceFindings: [{ text: 'The owner asked for a complimentary review through the demo inbound form.', evidenceIds: ['ev1'] }],
+      intakeSupport: {
+        decisionQuestion: question,
+        evidenceRequest,
+        decisionEvidenceClarifies: 'Whether the inquiry indicates fit or scope questions point to the offer/page',
+        firstDecisionPath: 'Clarify the offer and service scope on the public page when the inquiry shows fit confusion',
+        secondDecisionPath: 'Test a revised first reply with one clear next step when the next step is unclear',
+        limitation: 'One example is directional only and does not prove a pattern.',
+      },
       recommendations: [{
         title: 'Choose the useful evidence',
         description: `${evidenceRequest} Use it to clarify whether the page message or the first response needs attention and decide whether to clarify the page offer or test a different first reply. One example is directional only and does not prove a pattern.`,
@@ -315,6 +323,13 @@ test('accepted structured intake MP output asks the direct choice and evidence r
   expect(occurrences(evidenceRequest)).toBe(1);
   expect(occurrences('One example is directional only and does not prove a pattern.')).toBe(1);
   expect(text).not.toMatch(/previous reviews|response time|audit|diagnos/i);
+  expect(text).not.toMatch(/demo inbound form/i);
+  expect(text).toMatch(/review request form/i);
+  expect(text).not.toMatch(/clarify Whether|to Clarify|or Test\b/);
+  expect(text).not.toContain('Measure: No business result is claimed');
+  expect(text).toContain('If the evidence points to the page or offer, clarify the offer and service scope on the public page.');
+  expect(text).toContain('If it points to the first reply or next step, test a revised first reply with one clear next step.');
+  expect((text.match(/decide whether/g) || []).length).toBeLessThanOrEqual(1);
   expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
 });
 
