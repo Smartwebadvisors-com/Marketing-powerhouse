@@ -21,6 +21,17 @@ export function isoNow() {
 const CLIENT_BLOCK_KINDS = new Set(["heading", "paragraph", "emphasis", "bullet"]);
 
 const SAMPLE_DISCLOSURE = "Sample report: all businesses and observations are fictional. Demo URLs were not visited or retrieved.";
+const CONSULTATION_PRINT_URL = "smartwebadvisors.com/contact/";
+
+function consultationBlocks(type) {
+  const text = type === "paid"
+    ? `Want to talk through implementation support for this plan? Contact Smart Web Advisors at ${CONSULTATION_PRINT_URL}.`
+    : `Want to talk through your next step? Request a free consultation with Smart Web Advisors at ${CONSULTATION_PRINT_URL}.`;
+  return [
+    { kind: "heading", text: "Next step" },
+    { kind: "paragraph", text },
+  ];
+}
 
 function isSampleDisclosure(value) {
   return /fictional demo records|sample report: all businesses/i.test(String(value || ""));
@@ -739,6 +750,7 @@ export function complimentaryReview(state, org) {
     { kind: "paragraph", text: evidenceLimitText },
     { kind: "heading", text: "What we reviewed" },
     ...sourceBlocks,
+    ...consultationBlocks("complimentary"),
   ] : [
     { kind: "heading", text: "What is already clear" },
     { kind: "paragraph", text: strengths[0]?.text || "We do not yet have enough supported evidence to name a verified strength." },
@@ -764,6 +776,7 @@ export function complimentaryReview(state, org) {
     { kind: "paragraph", text: evidenceLimitText },
     { kind: "heading", text: "What we reviewed" },
     ...sourceBlocks,
+    ...consultationBlocks("complimentary"),
   ];
   const meta = {
     title: `Business Growth Opportunity Review — ${org.name}`,
@@ -1060,6 +1073,7 @@ export function comprehensiveAssessment(state, org, intake = {}) {
     ...sourceLines.map((item) => ({ kind: "bullet", text: item })),
     { kind: "heading", text: "45-minute walkthrough agenda" },
     ...["Confirm the goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"].map((item) => ({ kind: "bullet", text: item })),
+    ...consultationBlocks("paid"),
   ]);
   const sections = flattenClientDocument(clientDocument);
   return {

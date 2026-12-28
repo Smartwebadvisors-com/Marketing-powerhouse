@@ -5,6 +5,7 @@ const http = require("http");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const zlib = require("zlib");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
 const { mountBizdev, mountPublicBizdev, emptyState } = require("../server/bizdevStore");
@@ -674,4 +675,129 @@ test("malformed, timed-out, missing and non-loopback model interfaces stay expli
   timeoutSocket?.destroy();
   timeoutServer.closeAllConnections?.();
   await new Promise((resolve) => timeoutServer.close(resolve));
+});
+
+test("loopback model discovery and operator selection validate existing local models without downloads", async () => {
+  const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mp-model-config-")), "selection.json");
+  process.env.MP_MODEL_CONFIG_PATH = configPath;
+  process.env.MP_MODEL_NAME = "qwen2.5:7b-instruct";
+  const priorEndpoint = process.env.MP_MODEL_ENDPOINT;
+  delete process.env.MP_MODEL_ENDPOINT;
+  const server = http.createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.method === "GET" && req.url === "/api/tags") {
+      res.end(JSON.stringify({ models: [{ name: "qwen2.5:7b-instruct", digest: "fixture-digest", size: 4700000000, details: { family: "qwen2", parameter_size: "7.62B", quantization_level: "Q4_K_M" } }] }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/generate") {
+      res.end(JSON.stringify({ model: "qwen2.5:7b-instruct", response: "{\"ok\":true}" }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end("{}");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const endpoint = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    process.env.MP_MODEL_ENDPOINT = endpoint;
+    const discovery = await mpAdapter.discoverLocalModels();
+    expect(discovery.scope).toMatch(/loopback-only/);
+    const configuredCandidate = discovery.candidates.find((item) => item.id === "configured-ollama");
+    expect(configuredCandidate).toBeTruthy();
+    expect(configuredCandidate.reachable).toBe(true);
+    expect(configuredCandidate.models[0].name).toBe("qwen2.5:7b-instruct");
+    expect(configuredCandidate.models[0].digestSha256).not.toBe("fixture-digest");
+    expect(discovery.setup.proposedModel.license).toMatch(/Apache/);
+    expect(discovery.setup.approvedDownloadPerformed).toBe(false);
+
+    const selected = await mpAdapter.selectLocalModel({ endpoint, model: "qwen2.5:7b-instruct" });
+    expect(selected.ok).toBe(true);
+    expect(fs.existsSync(configPath)).toBe(true);
+    expect(selected.modelInterface.inferenceAvailable).toBe(true);
+
+    process.env.MP_MODEL_ENDPOINT = "";
+    const check = await mpAdapter.checkModelConnection();
+    expect(check.ok).toBe(true);
+    expect(check.provenance.privateDataTransmitted).toBe(false);
+
+    const invalid = await mpAdapter.selectLocalModel({ endpoint: "https://example.com/api/generate", model: "qwen2.5:7b-instruct" });
+    expect(invalid.ok).toBe(false);
+    expect(invalid.status).toBe("invalid-model-selection");
+  } finally {
+    if (priorEndpoint == null) delete process.env.MP_MODEL_ENDPOINT;
+    else process.env.MP_MODEL_ENDPOINT = priorEndpoint;
+    delete process.env.MP_MODEL_CONFIG_PATH;
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+function makeLogoSlotPng(width = 1200, height = 319) {
+  function crc32(buf) {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c ^= buf[i];
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function chunk(type, data) {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const typeBuffer = Buffer.from(type, "ascii");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([typeBuffer, data])), 0);
+    return Buffer.concat([len, typeBuffer, data, crc]);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, 23)]);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", zlib.deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+test("validated local logo slot embeds offline in PDF and Word and consultation link stays clickable", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "swa-logo-slot-"));
+  const logoFile = path.join(dir, "smart-web-advisors-logo.png");
+  fs.writeFileSync(logoFile, makeLogoSlotPng());
+  process.env.SWA_REPORT_LOGO_PATH = logoFile;
+  try {
+    const clientDocument = {
+      title: "Business Growth Opportunity Review — Fixture Co",
+      type: "complimentary",
+      preparedFor: "Fixture Co",
+      branch: "Main",
+      preparedAt: "2026-12-28T00:00:00.000Z",
+      status: "draft",
+      blocks: [
+        { kind: "heading", text: "Next step" },
+        { kind: "paragraph", text: "Want to talk through your next step? Request a free consultation with Smart Web Advisors at smartwebadvisors.com/contact/." },
+      ],
+    };
+    const payload = clientPayload({ clientDocument });
+    const childrenText = docxChildren(payload).map((item) => JSON.stringify(item)).join("\n");
+    expect(childrenText).toContain('"link":"https://smartwebadvisors.com/contact/"');
+    expect(childrenText).toContain("smartwebadvisors.com/contact/");
+    expect(childrenText).not.toContain('Smart Web Advisors","bold":true');
+
+    const docx = await buildDocxBuffer(payload);
+    const pdf = await buildPdfBuffer(payload);
+    expect(docx.toString("latin1")).toContain("word/media/");
+    expect(/\/Subtype \/Image/.test(pdf.toString("latin1"))).toBe(true);
+    expect(pdf.toString("latin1")).toContain("https://smartwebadvisors.com/contact/");
+
+    process.env.SWA_REPORT_LOGO_PATH = path.join(dir, "missing.png");
+    const missingChildren = docxChildren(payload).map((item) => JSON.stringify(item)).join("\n");
+    expect(missingChildren).toContain("Smart Web Advisors");
+  } finally {
+    delete process.env.SWA_REPORT_LOGO_PATH;
+  }
 });

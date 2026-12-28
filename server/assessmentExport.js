@@ -1,14 +1,19 @@
+const fs = require("fs");
+const path = require("path");
 const {
   AlignmentType,
   BorderStyle,
   Document,
+  ExternalHyperlink,
   Footer,
   HeadingLevel,
+  ImageRun,
   Packer,
   PageNumber,
   Paragraph,
   ShadingType,
   TextRun,
+  UnderlineType,
 } = require("docx");
 const PDFDocument = require("pdfkit");
 
@@ -22,6 +27,43 @@ const BRAND_TEAL = "0E7490";
 const ACTION_FILL = "EEF5F8";
 const TEXT_DARK = "1F2937";
 const TEXT_MUTED = "5B6575";
+const CONSULTATION_URL = "https://smartwebadvisors.com/contact/";
+const CONSULTATION_PRINT_URL = "smartwebadvisors.com/contact/";
+function reportLogoPath() {
+  return process.env.SWA_REPORT_LOGO_PATH || path.join(__dirname, "assets", "smart-web-advisors-logo.png");
+}
+
+function pngDimensions(file) {
+  try {
+    const data = fs.readFileSync(file);
+    if (data.length < 32 || data.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") return null;
+    return { data, width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
+  } catch {
+    return null;
+  }
+}
+
+function brandLogo() {
+  const image = pngDimensions(reportLogoPath());
+  if (!image || !image.width || !image.height) {
+    return { available: false, status: "missing-valid-logo", path: reportLogoPath() };
+  }
+  const ratio = image.width / image.height;
+  if (image.width < 600 || ratio < 3.55 || ratio > 3.95) {
+    return { available: false, status: `invalid-logo-dimensions-${image.width}x${image.height}`, path: reportLogoPath() };
+  }
+  return { available: true, status: "validated-public-homepage-logo", path: reportLogoPath(), data: image.data, width: image.width, height: image.height, ratio };
+}
+
+function isConsultationSection(headingText) {
+  return /^next step$/i.test(String(headingText || "").trim());
+}
+
+function splitReportTitle(title) {
+  const parts = String(title || "").split(" — ");
+  if (parts.length < 2) return { report: String(title || "Assessment"), client: "" };
+  return { report: parts[0], client: parts.slice(1).join(" — ") };
+}
 
 function isSampleDisclosure(value) {
   return /fictional demo records|sample report: all businesses/i.test(String(value || ""));
@@ -171,6 +213,22 @@ function para(text, options = {}) {
   });
 }
 
+function consultationParagraph(text, highlighted = true) {
+  const linked = String(text || "").includes(CONSULTATION_PRINT_URL);
+  const child = linked
+    ? new ExternalHyperlink({
+      link: CONSULTATION_URL,
+      children: [run(text, { size: 20, color: BRAND_NAVY, bold: true, underline: { type: UnderlineType.SINGLE } })],
+    })
+    : run(text, { size: 20, color: TEXT_DARK });
+  return new Paragraph({
+    spacing: { after: highlighted ? 45 : 90 },
+    shading: highlighted ? { type: ShadingType.CLEAR, fill: ACTION_FILL } : undefined,
+    border: highlighted ? { left: { color: BRAND_TEAL, space: 5, style: BorderStyle.SINGLE, size: 16 } } : undefined,
+    children: [child],
+  });
+}
+
 function docxHeading(text, highlighted = false) {
   return new Paragraph({
     heading: HeadingLevel.HEADING_2,
@@ -193,22 +251,40 @@ function bullet(text, highlighted = false) {
 
 function docxChildren(data) {
   const typeLabel = data.type === "paid" ? "Paid assessment" : "Complimentary review";
-  const children = [
-    new Paragraph({ spacing: { after: 20 }, children: [run("Smart Web Advisors", { bold: true, color: BRAND_NAVY, size: 30 })] }),
-    new Paragraph({ spacing: { after: 120 }, children: [run(typeLabel, { bold: true, color: BRAND_TEAL, size: 17 })] }),
-    new Paragraph({ spacing: { after: 70 }, children: [run(data.clientDocument.title, { bold: true, color: "111827", size: 32 })] }),
-    new Paragraph({
-      spacing: { after: 150 },
-      border: { bottom: { color: BRAND_TEAL, space: 8, style: BorderStyle.SINGLE, size: 12 } },
-      children: [run(`Prepared for ${data.clientDocument.preparedFor} — ${data.clientDocument.branch}. Prepared ${String(data.clientDocument.preparedAt).slice(0, 10) || "date unavailable"}.`, { size: 19, color: TEXT_MUTED })],
-    }),
-  ];
+  const logo = brandLogo();
+  const title = splitReportTitle(data.clientDocument.title);
+  const children = [];
+  if (logo.available) {
+    const width = 150;
+    children.push(new Paragraph({
+      spacing: { after: 20 },
+      children: [new ImageRun({
+        type: "png",
+        data: logo.data,
+        transformation: { width, height: Math.round(width / logo.ratio) },
+        altText: { title: "Smart Web Advisors logo", description: "Smart Web Advisors logo" },
+      })],
+    }));
+  } else {
+    children.push(new Paragraph({ spacing: { after: 20 }, children: [run("Smart Web Advisors", { bold: true, color: BRAND_NAVY, size: 30 })] }));
+  }
+  children.push(
+    new Paragraph({ spacing: { after: 100 }, children: [run(typeLabel, { bold: true, color: BRAND_TEAL, size: 17 })] }),
+    new Paragraph({ spacing: { after: 30 }, children: [run(title.report, { bold: true, color: "111827", size: 30 })] }),
+  );
+  if (title.client) children.push(new Paragraph({ spacing: { after: 70 }, children: [run(title.client, { bold: true, color: BRAND_NAVY, size: 25 })] }));
+  children.push(new Paragraph({
+    spacing: { after: 150 },
+    border: { bottom: { color: BRAND_TEAL, space: 8, style: BorderStyle.SINGLE, size: 12 } },
+    children: [run(`Prepared for ${data.clientDocument.preparedFor} — ${data.clientDocument.branch}. Prepared ${String(data.clientDocument.preparedAt).slice(0, 10) || "date unavailable"}.`, { size: 19, color: TEXT_MUTED })],
+  }));
   sectionGroups(data.clientDocument.blocks).forEach((group) => {
-    const highlighted = isActionSection(group.heading, data.type);
+    const consultation = isConsultationSection(group.heading);
+    const highlighted = consultation || isActionSection(group.heading, data.type);
     if (group.heading) children.push(docxHeading(group.heading, highlighted));
     group.blocks.forEach((block) => renderClientBlock(block, {
       heading: (text) => children.push(docxHeading(text, highlighted)),
-      paragraph: (text) => children.push(para(text, { highlighted })),
+      paragraph: (text) => children.push(consultation ? consultationParagraph(text, true) : para(text, { highlighted })),
       emphasis: (text) => children.push(para(text, { highlighted, bold: true, italics: true, color: BRAND_NAVY })),
       bullet: (text) => children.push(bullet(text, highlighted)),
     }));
@@ -264,7 +340,12 @@ function pdfWriteText(doc, text, options = {}) {
   const height = pdfMeasureText(doc, cleaned, { ...options, width, size }) + after;
   if (options.ensureSpace !== false) pdfEnsureSpace(doc, height);
   pdfUseFont(doc, options.bold === true);
-  doc.fontSize(size).fillColor(options.color || "#1f2937").text(cleaned, x, doc.y, { width, lineGap: options.lineGap ?? 2.4 });
+  const textOptions = { width, lineGap: options.lineGap ?? 2.4 };
+  if (options.link) {
+    textOptions.link = options.link;
+    textOptions.underline = options.underline !== false;
+  }
+  doc.fontSize(size).fillColor(options.color || "#1f2937").text(cleaned, x, doc.y, textOptions);
   doc.y += after;
 }
 
@@ -279,7 +360,7 @@ function pdfCompact(data) {
 function pdfBlockRhythm(data, block) {
   if (data.type === "paid") return { lineGap: 2.7, after: block.kind === "bullet" ? 4.5 : 5.5 };
   const compact = pdfCompact(data);
-  return { lineGap: compact ? 2.35 : 3.2, after: block.kind === "bullet" ? (compact ? 3 : 6) : (compact ? 4 : 7) };
+  return { lineGap: compact ? 2.1 : 3.2, after: block.kind === "bullet" ? (compact ? 2 : 6) : (compact ? 3 : 7) };
 }
 
 function pdfMeasureBlock(doc, block, width, data) {
@@ -400,6 +481,40 @@ function pdfRenderPaidPlanSection(doc, group, data) {
   trailingBlocks.forEach((block) => pdfWriteBlock(doc, block, doc.page.margins.left, width, data));
 }
 
+function pdfRenderConsultationSection(doc, group, data) {
+  const outerWidth = pdfContentWidth(doc);
+  const padX = 12;
+  const padY = 7;
+  const innerWidth = outerWidth - padX * 2;
+  const headingHeight = group.heading ? pdfMeasureText(doc, group.heading, { width: innerWidth, size: 10.8, bold: true, lineGap: 2 }) + 4 : 0;
+  const bodyHeight = group.blocks.reduce((sum, block) => sum + pdfMeasureText(doc, pdfBlockText(block), { width: innerWidth, size: data.type === "paid" ? 10.1 : 9.8, bold: block.kind === "emphasis", lineGap: 2.1 }) + 3, 0);
+  const totalHeight = headingHeight + bodyHeight + padY * 2 + 2;
+  pdfEnsureSpace(doc, totalHeight + 3);
+  const x = doc.page.margins.left;
+  const y = doc.y;
+  doc.save();
+  doc.roundedRect(x, y, outerWidth, totalHeight, 7).fill("#f4f9fb");
+  doc.rect(x, y, 3, totalHeight).fill("#0e7490");
+  doc.restore();
+  doc.y = y + padY;
+  if (group.heading) pdfWriteSectionHeading(doc, group.heading, x + padX, innerWidth, { ensureSpace: false, size: 10.8 });
+  group.blocks.forEach((block) => {
+    const linked = block.kind !== "heading" && String(block.text || "").includes(CONSULTATION_PRINT_URL);
+    pdfWriteText(doc, pdfBlockText(block), {
+      x: x + padX,
+      width: innerWidth,
+      size: data.type === "paid" ? 10.1 : 9.8,
+      bold: linked || block.kind === "emphasis",
+      color: linked ? "#17365d" : "#1f2937",
+      after: 3,
+      lineGap: 2.1,
+      link: linked ? CONSULTATION_URL : undefined,
+    });
+  });
+  doc.y = y + totalHeight + 5;
+  doc.fillColor("#1f2937");
+}
+
 function pdfRenderPlainSection(doc, group, data) {
   const compact = pdfCompact(data);
   const before = data.type === "paid" ? 9 : (compact ? 4 : 16);
@@ -438,18 +553,30 @@ function pdfAddFooters(doc) {
 function pdfWriteHeader(doc, data) {
   const width = pdfContentWidth(doc);
   const left = doc.page.margins.left;
+  const logo = brandLogo();
   doc.rect(0, 0, doc.page.width, 8).fill("#17365d");
   doc.rect(0, 8, doc.page.width, 2).fill("#0e7490");
-  pdfUseFont(doc, true);
-  doc.fontSize(15).fillColor("#17365d").text("Smart Web Advisors", left, 28, { width: width - 130, lineBreak: false });
+  if (logo.available) {
+    doc.image(logo.path, left, 23, { width: 118 });
+  } else {
+    pdfUseFont(doc, true);
+    doc.fontSize(15).fillColor("#17365d").text("Smart Web Advisors", left, 28, { width: width - 130, lineBreak: false });
+  }
   pdfUseFont(doc, true);
   const label = data.type === "paid" ? "PAID ASSESSMENT" : "COMPLIMENTARY REVIEW";
   doc.fontSize(8.5).fillColor("#0e7490").text(label, left, 31, { width, align: "right", lineBreak: false });
-  const titleY = 61;
-  const title = pdfText(data.clientDocument.title, doc._swaUnicodeReady);
+  const titleY = 58;
+  const title = splitReportTitle(pdfText(data.clientDocument.title, doc._swaUnicodeReady));
   pdfUseFont(doc, true);
-  doc.fontSize(18).fillColor("#111827").text(title, left, titleY, { width, lineGap: 2 });
-  const titleHeight = doc.heightOfString(title, { width, lineGap: 2 });
+  doc.fontSize(15.5).fillColor("#111827").text(title.report, left, titleY, { width, lineGap: 1.8 });
+  const reportHeight = doc.heightOfString(title.report, { width, lineGap: 1.8 });
+  let titleHeight = reportHeight;
+  if (title.client) {
+    const clientY = titleY + reportHeight + 3;
+    pdfUseFont(doc, true);
+    doc.fontSize(13).fillColor("#17365d").text(title.client, left, clientY, { width, lineGap: 1.6 });
+    titleHeight += 3 + doc.heightOfString(title.client, { width, lineGap: 1.6 });
+  }
   const meta = `Prepared for ${data.clientDocument.preparedFor} — ${data.clientDocument.branch}. Prepared ${String(data.clientDocument.preparedAt).slice(0, 10) || "date unavailable"}.`;
   const metaY = titleY + titleHeight + 8;
   pdfUseFont(doc, false);
@@ -457,7 +584,7 @@ function pdfWriteHeader(doc, data) {
   const metaHeight = doc.heightOfString(meta, { width, lineGap: 1.5 });
   const ruleY = metaY + metaHeight + 10;
   doc.moveTo(left, ruleY).lineTo(left + width, ruleY).lineWidth(1).strokeColor("#9cc5cf").stroke();
-  doc.y = ruleY + 15;
+  doc.y = ruleY + 12;
   doc.fillColor("#1f2937");
 }
 
@@ -479,6 +606,7 @@ function buildPdfBuffer(assessment) {
     pdfWriteHeader(doc, data);
     sectionGroups(data.clientDocument.blocks).forEach((group) => {
       if (data.type === "paid" && /30\/60\/90-day action plan/i.test(group.heading)) pdfRenderPaidPlanSection(doc, group, data);
+      else if (isConsultationSection(group.heading)) pdfRenderConsultationSection(doc, group, data);
       else if (isActionSection(group.heading, data.type)) pdfRenderActionSection(doc, group, data);
       else pdfRenderPlainSection(doc, group, data);
     });
@@ -487,4 +615,4 @@ function buildPdfBuffer(assessment) {
   });
 }
 
-module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren, sourceExportLine, sameRecommendation, normalizeClientDocument };
+module.exports = { buildDocxBuffer, buildPdfBuffer, clientPayload, docxChildren, sourceExportLine, sameRecommendation, normalizeClientDocument, brandLogo, isConsultationSection, CONSULTATION_URL, CONSULTATION_PRINT_URL };
