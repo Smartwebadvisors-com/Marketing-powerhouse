@@ -521,9 +521,10 @@ function normalizedWords(text) {
   return String(text || "").toLowerCase().replace(/[“”]/g, '"').replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter(Boolean);
 }
 
-function significantTokens(text) {
+function significantTokens(text, limit = 14) {
   const stop = new Set(["about", "after", "before", "their", "there", "which", "while", "would", "could", "should", "owner", "business", "existing", "relevant", "change", "evidence", "review", "baseline"]);
-  return normalizedWords(text).filter((word) => word.length > 4 && !stop.has(word)).slice(0, 14);
+  const tokens = normalizedWords(text).filter((word) => word.length > 4 && !stop.has(word));
+  return limit > 0 ? tokens.slice(0, limit) : tokens;
 }
 
 function tokenOverlapRatio(baseline, candidate) {
@@ -573,7 +574,7 @@ function consultingSupportText(input = {}) {
 
 function supportedByEvidenceOrBaseline(text, input = {}) {
   const supportText = consultingSupportText(input);
-  const support = new Set(significantTokens(supportText));
+  const support = new Set(significantTokens(supportText, 0));
   const overlap = significantTokens(text).filter((word) => support.has(word));
   return overlap.length >= 2 || overlap.some((word) => word.length >= 8);
 }
@@ -690,10 +691,15 @@ function evaluateConsultingQuality(output, input = {}) {
     if (!/record|track|link|place|position|source|status|test|button|page/.test(candidateAction.toLowerCase())) errors.push("recommendation lacks a practical implementation or tracking detail");
     if (!(recommendation.hypotheses || []).length && !/verify|confirm|signal|not proof|before treating|if flat|if quality/.test(String(recommendation.measure || "").toLowerCase())) errors.push("uncertainty or hypothesis separation is missing");
   }
+  const before = action
+    ? { title: action.title || "", description: action.description || "", measure: action.measure || "" }
+    : baseline.intakeOnly
+      ? { title: "Interest-only intake baseline", description: (baseline.questions || []).join(" "), measure: "" }
+      : null;
   return {
     valid: errors.length === 0,
     errors: [...new Set(errors)].slice(0, 14),
-    before: action ? { title: action.title || "", description: action.description || "", measure: action.measure || "" } : null,
+    before,
     after: recommendation.title ? { title: recommendation.title, description: recommendation.description, measure: recommendation.measure } : null,
   };
 }
@@ -908,7 +914,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         error: timedOut ? "local model request timed out" : String(error.message || error),
         modelInterface: { ...modelStatus, inferenceAttempted: true },
         provenance: { mode: "local-model", started },
-        qualityReview: makeReview({ modelExecuted: false, attempts: attempt - 1, reason: timedOut ? "model timed out; baseline preserved" : "model endpoint failed before usable output; baseline preserved" }),
+        qualityReview: makeReview({ modelExecuted: false, attempts: attempt, reason: timedOut ? "model timed out; baseline preserved" : "model endpoint failed before usable output; baseline preserved" }),
       };
     }
 

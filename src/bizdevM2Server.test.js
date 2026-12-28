@@ -1014,6 +1014,7 @@ test("malformed, timed-out, missing and non-loopback model interfaces stay expli
   const timedOut = await mpAdapter.assess({ assessmentType: "complimentary", evidence });
   expect(timedOut.executedInference).toBe(false);
   expect(timedOut.provenance.modelInference).toMatch(/local-model-timeout/);
+  expect(timedOut.modelReview).toMatchObject({ modelAttempted: true, modelExecuted: false, outputValidated: false, actuallyUsed: false, attempts: 1 });
   clearTimeout(timeoutTimer);
   timeoutSocket?.destroy();
   timeoutServer.closeAllConnections?.();
