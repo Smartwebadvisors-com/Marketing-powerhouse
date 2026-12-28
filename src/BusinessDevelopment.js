@@ -141,6 +141,8 @@ export default function BusinessDevelopment() {
   const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
   const [integrations, setIntegrations] = useState(null);
   const [mpModelCheck, setMpModelCheck] = useState(null);
+  const [mpDiscovery, setMpDiscovery] = useState(null);
+  const [mpSelectionKey, setMpSelectionKey] = useState("");
   const [paidForm, setPaidForm] = useState(EMPTY_PAID_FORM);
   const [manualEvidence, setManualEvidence] = useState({ organizationId: "", evidenceType: "owner-reported", fact: "", implication: "", ownerQuestion: "", confidence: "medium" });
   const [inboundForm, setInboundForm] = useState({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
@@ -691,6 +693,54 @@ export default function BusinessDevelopment() {
     }
   };
 
+  const refreshIntegrationStatus = async () => {
+    try {
+      const res = await fetch("/api/bizdev/integrations");
+      if (res.ok) setIntegrations(await res.json());
+    } catch {}
+  };
+
+  const discoverMpModels = async () => {
+    if (!serverSynced) {
+      setNotice("Local model discovery needs the authenticated server; no probe was attempted.");
+      return;
+    }
+    setMpDiscovery({ status: "scanning", candidates: [], availableModels: [] });
+    try {
+      const res = await fetch("/api/bizdev/mp-model-discovery");
+      const data = await res.json();
+      setMpDiscovery(data);
+      const first = data.availableModels?.[0];
+      if (first) setMpSelectionKey(`${first.inferenceEndpoint}|${first.name}`);
+      setNotice(data.ok ? `Found ${data.availableModels.length} local model choice${data.availableModels.length === 1 ? "" : "s"} on loopback.` : `No usable local model server/model was found. ${data.setup?.proposedModel?.approvalNeeded || "No download was attempted."}`);
+    } catch (error) {
+      setMpDiscovery({ ok: false, status: "discovery-request-failed", error: error.message, candidates: [], availableModels: [] });
+      setNotice(`Local model discovery could not run. ${error.message}`);
+    }
+  };
+
+  const selectMpModel = async () => {
+    const selected = (mpDiscovery?.availableModels || []).find((item) => `${item.inferenceEndpoint}|${item.name}` === mpSelectionKey);
+    if (!selected) {
+      setNotice("Choose a discovered loopback model first.");
+      return;
+    }
+    try {
+      const res = await fetch("/api/bizdev/mp-model-selection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint: selected.inferenceEndpoint, model: selected.name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || (data.errors || []).join("; ") || data.status || "selection failed");
+      setMpModelCheck({ ok: true, status: "local-model-selected", detail: data.detail });
+      setNotice("Loopback model selected locally. Run the benign connection check, then generate a fictional assessment; inference is verified only after validated output is used.");
+      await refreshIntegrationStatus();
+    } catch (error) {
+      setNotice(`Local model was not selected. ${error.message}`);
+    }
+  };
+
   const generatePaidAssessment = async (event) => {
     event.preventDefault();
     const org = state.organizations.find((item) => item.id === paidForm.organizationId);
@@ -900,14 +950,24 @@ export default function BusinessDevelopment() {
       <button type="submit">Save setup</button>
     </form>
     <div className="bd-form"><h3>Provider and research boundary</h3>
-      <p>Public retrieval is operator-initiated, capped, and uses safe public URL checks. Optional recurring research is disabled: {String(integrations?.recurringResearch?.enabled === true)}.</p>
+      <p>Public retrieval is operator-initiated, capped, and uses safe public URL checks. Recurring research stays off; nothing research-related runs on a schedule or in the background.</p>
       <p>BGA runtime status: {integrations?.businessGrowthAdvisor?.adapter?.detail || "Not configured; manual handoff remains available."}</p>
       <p>MP connection: {integrations?.marketingPowerhouse?.adapter?.plainEnglish || "Reference workflow; installed plugin version unavailable here."}</p>
       <p>MP local model status: {integrations?.marketingPowerhouse?.adapter?.modelInterface?.status || "not configured"} — {integrations?.marketingPowerhouse?.adapter?.modelInterface?.missingDependency || "loopback endpoint and installed local model required before inference can be verified."}</p>
       <div className="bd-muted">
-        Windows-safe setup: start the already-approved local model server on this computer, set <code>MP_MODEL_ENDPOINT</code> to a loopback Ollama <code>/api/generate</code> or OpenAI-compatible <code>/chat/completions</code> URL, set <code>MP_MODEL_NAME</code> to the installed model, restart this app, then run the check. Do not use an external endpoint for client evidence.
+        Windows-safe setup: start the already-approved local model server on this computer, then use discovery below. Manual alternative: set <code>MP_MODEL_ENDPOINT</code> to a loopback Ollama <code>/api/generate</code> or OpenAI-compatible <code>/chat/completions</code> URL, set <code>MP_MODEL_NAME</code> to the installed model, restart this app, then run the check. Do not use an external endpoint for client evidence. Quick readiness command: <code>node scripts\check-mp-model-readiness.cjs</code>.
       </div>
-      <div className="bd-actions"><button type="button" className="secondary" onClick={checkMpModelConnection} disabled={!serverSynced}>Check local MP model connection</button></div>
+      <div className="bd-actions">
+        <button type="button" className="secondary" onClick={discoverMpModels} disabled={!serverSynced}>Discover local models</button>
+        <button type="button" className="secondary" onClick={checkMpModelConnection} disabled={!serverSynced}>Check local MP model connection</button>
+      </div>
+      {mpDiscovery ? <div className="bd-muted" role="status">
+        <p>Discovery: {mpDiscovery.status || "unknown"} — {mpDiscovery.scope || mpDiscovery.error || "loopback-only scan"}</p>
+        {(mpDiscovery.candidates || []).map((candidate) => <p key={candidate.id}>{candidate.label}: {candidate.reachable ? `${candidate.status}; ${candidate.models.length} model${candidate.models.length === 1 ? "" : "s"}` : `not reachable (${candidate.error || "no response"})`}</p>)}
+        {mpDiscovery.availableModels?.length ? <Field label="Available loopback model"><select value={mpSelectionKey} onChange={(e) => setMpSelectionKey(e.target.value)}>{mpDiscovery.availableModels.map((item) => <option key={`${item.inferenceEndpoint}|${item.name}`} value={`${item.inferenceEndpoint}|${item.name}`}>{item.name} — {item.candidateLabel}{item.sizeBytes ? ` (${Math.round(item.sizeBytes / 1024 / 1024 / 1024 * 10) / 10} GB)` : ""}</option>)}</select></Field> : null}
+        {mpDiscovery.availableModels?.length ? <div className="bd-actions"><button type="button" onClick={selectMpModel}>Use selected local model</button></div> : null}
+        {mpDiscovery.status && !mpDiscovery.ok && mpDiscovery.setup?.proposedModel ? <p>Next setup step after Larry approves downloads: install/start Ollama, then run <code>ollama pull qwen2.5:7b-instruct</code>. Proposed model download {mpDiscovery.setup.proposedModel.downloadSize}; license {mpDiscovery.setup.proposedModel.license}. {mpDiscovery.setup.proposedModel.hardware} {mpDiscovery.setup.proposedModel.approvalNeeded}</p> : null}
+      </div> : null}
       {mpModelCheck ? <p role="status">MP model check: {mpModelCheck.status || "unknown"} — {mpModelCheck.detail || mpModelCheck.error || "No detail"}</p> : null}
     </div></section> : null}
 

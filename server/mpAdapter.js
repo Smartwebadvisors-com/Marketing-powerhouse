@@ -135,11 +135,35 @@ function loopbackEndpoint(value) {
   }
 }
 
+function modelConfigPath() {
+  return process.env.MP_MODEL_CONFIG_PATH || path.join(__dirname, "..", "data", "mp-local-model.json");
+}
+
+function storedModelConfig() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(modelConfigPath(), "utf8"));
+    return {
+      endpoint: typeof parsed.endpoint === "string" ? parsed.endpoint : "",
+      model: typeof parsed.model === "string" ? parsed.model : "",
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+      source: "operator-selected-local-config",
+    };
+  } catch {
+    return { endpoint: "", model: "", updatedAt: "", source: "" };
+  }
+}
+
 function configuredModel() {
-  const rawEndpoint = process.env.MP_MODEL_ENDPOINT || "";
+  const stored = storedModelConfig();
+  const useStored = Boolean(stored.endpoint || stored.model);
+  const rawEndpoint = useStored ? stored.endpoint : (process.env.MP_MODEL_ENDPOINT || "");
   const endpoint = loopbackEndpoint(rawEndpoint);
-  const model = String(process.env.MP_MODEL_NAME || "").trim();
-  return { rawEndpoint, endpoint, model, timeoutMs: Math.max(100, Math.min(120000, Number(process.env.MP_MODEL_TIMEOUT_MS) || 30000)) };
+  const model = String(useStored ? stored.model : (process.env.MP_MODEL_NAME || "")).trim();
+  return { rawEndpoint, endpoint, model, source: useStored ? stored.source || "operator-selected-local-config" : process.env.MP_MODEL_ENDPOINT ? "environment" : "none", timeoutMs: Math.max(100, Math.min(120000, Number(process.env.MP_MODEL_TIMEOUT_MS) || 30000)) };
+}
+
+function cloudBackedModelName(model) {
+  return /(?:^|[:+/@._ -])cloud(?:$|[:+/@._ -])/i.test(String(model || "").trim());
 }
 
 function modelInterfaceStatus() {
@@ -149,7 +173,7 @@ function modelInterfaceStatus() {
       inferenceAttempted: false,
       inferenceAvailable: false,
       status: "unverified-missing-local-model",
-      missingDependency: "A verified authorized no-cost loopback model endpoint is missing. Configure MP_MODEL_ENDPOINT to a local Ollama /api/generate or OpenAI-compatible /chat/completions URL and MP_MODEL_NAME to an already-installed local model; no external/private-data transmission is permitted.",
+      missingDependency: "A verified authorized no-cost loopback model endpoint is missing. Use Discover local models or configure MP_MODEL_ENDPOINT to a local Ollama /api/generate or OpenAI-compatible /chat/completions URL and MP_MODEL_NAME to an already-installed local model; no download or external/private-data transmission is permitted.",
     };
   }
   if (!config.endpoint) {
@@ -168,18 +192,28 @@ function modelInterfaceStatus() {
       missingDependency: "MP_MODEL_NAME is required and must name an already-installed no-cost local model.",
     };
   }
+  if (cloudBackedModelName(config.model)) {
+    return {
+      inferenceAttempted: false,
+      inferenceAvailable: false,
+      status: "rejected-cloud-backed-model",
+      missingDependency: "The configured model name is marked as cloud-backed. Select an installed local model instead so private assessment evidence is never sent to a cloud provider.",
+    };
+  }
   return {
     inferenceAttempted: false,
     inferenceAvailable: true,
     status: "configured-unverified-local-model",
     interface: /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname) ? "local-openai-compatible-chat" : "local-ollama-generate",
+    endpoint: config.endpoint,
+    modelIdentifierSha256: crypto.createHash("sha256").update(config.model).digest("hex").slice(0, 12),
     timeoutMs: config.timeoutMs,
     missingDependency: "",
   };
 }
 
 function rawEndpointConfigured() {
-  return Boolean(String(process.env.MP_MODEL_ENDPOINT || "").trim());
+  return Boolean(String(process.env.MP_MODEL_ENDPOINT || storedModelConfig().endpoint || "").trim());
 }
 
 function versionStatus(manifest) {
@@ -427,16 +461,34 @@ function isLoopbackAddress(address) {
 }
 
 function loopbackLookup(hostname, options, callback) {
-  dns.lookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
-    if (error) {
-      callback(error);
-      return;
-    }
+  const normalizedHost = String(hostname || "").replace(/^\[|\]$/g, "");
+  const respond = (addresses) => {
     if (!addresses.length || addresses.some((entry) => !isLoopbackAddress(entry.address))) {
       callback(new Error("configured model host does not resolve exclusively to loopback"));
       return;
     }
-    callback(null, addresses[0].address, addresses[0].family);
+    const requestedFamily = options && (options.family === 4 || options.family === 6) ? options.family : 0;
+    const matching = requestedFamily ? addresses.filter((entry) => entry.family === requestedFamily) : addresses;
+    if (!matching.length) {
+      callback(new Error("configured model host has no loopback address for the requested IP family"));
+      return;
+    }
+    if (options && options.all) {
+      callback(null, matching);
+      return;
+    }
+    callback(null, matching[0].address, matching[0].family);
+  };
+  if (net.isIP(normalizedHost)) {
+    respond([{ address: normalizedHost, family: net.isIP(normalizedHost) }]);
+    return;
+  }
+  dns.lookup(normalizedHost, { all: true, verbatim: true }, (error, addresses) => {
+    if (error) {
+      callback(error);
+      return;
+    }
+    respond(addresses);
   });
 }
 
@@ -454,8 +506,16 @@ function postJson(endpoint, body, timeoutMs) {
       timeout: timeoutMs,
     }, (res) => {
       const chunks = [];
+      let ended = false;
       res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("end", () => {
+        ended = true;
+        resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") });
+      });
+      res.on("error", reject);
+      res.on("close", () => {
+        if (!ended) reject(new Error("local model response closed before completion"));
+      });
     });
     req.on("timeout", () => req.destroy(Object.assign(new Error("local model request timed out"), { code: "ETIMEDOUT" })));
     req.on("error", reject);
@@ -533,6 +593,182 @@ async function runLocalModelInference(input, status, timeoutMs = 30000) {
       skillsUsed: REQUIRED_SKILLS,
       evidenceIds: (input.evidence || []).map((item) => item.id).filter(Boolean).slice(0, 80),
     },
+  };
+}
+
+function getJson(endpoint, timeoutMs = 1200) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(endpoint);
+    const client = url.protocol === "https:" ? https : http;
+    const req = client.request({
+      method: "GET",
+      lookup: loopbackLookup,
+      hostname: url.hostname,
+      port: url.port || (url.protocol === "https:" ? 443 : 80),
+      path: `${url.pathname}${url.search}`,
+      headers: { "Accept": "application/json", "Connection": "close" },
+      timeout: timeoutMs,
+    }, (res) => {
+      const chunks = [];
+      let ended = false;
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        ended = true;
+        resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") });
+      });
+      res.on("error", reject);
+      res.on("close", () => {
+        if (!ended) reject(new Error("local discovery response closed before completion"));
+      });
+    });
+    req.on("timeout", () => req.destroy(Object.assign(new Error("local discovery probe timed out"), { code: "ETIMEDOUT" })));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+function errorText(error) {
+  return String(error?.code || error?.message || error || "unavailable").slice(0, 160);
+}
+
+function normalizeOllamaModels(parsed) {
+  return (Array.isArray(parsed?.models) ? parsed.models : []).slice(0, 30).map((item) => ({
+    name: String(item.name || item.model || "").trim(),
+    sizeBytes: Number(item.size) || null,
+    digestSha256: crypto.createHash("sha256").update(String(item.digest || item.name || "")).digest("hex").slice(0, 12),
+    details: item.details ? { family: item.details.family || "", parameterSize: item.details.parameter_size || "", quantization: item.details.quantization_level || "" } : {},
+    cloudBacked: cloudBackedModelName(item.name || item.model || ""),
+  })).filter((item) => item.name);
+}
+
+function normalizeOpenAiModels(parsed) {
+  return (Array.isArray(parsed?.data) ? parsed.data : []).slice(0, 30).map((item) => ({
+    name: String(item.id || "").trim(),
+    sizeBytes: null,
+    digestSha256: crypto.createHash("sha256").update(String(item.id || "")).digest("hex").slice(0, 12),
+    details: {},
+    cloudBacked: cloudBackedModelName(item.id || ""),
+  })).filter((item) => item.name);
+}
+
+async function probeLoopbackCandidate(candidate) {
+  const started = new Date().toISOString();
+  try {
+    const response = await getJson(candidate.probeUrl, candidate.timeoutMs || 1200);
+    if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
+    const parsed = JSON.parse(response.text || "{}");
+    const models = candidate.kind === "ollama" ? normalizeOllamaModels(parsed) : normalizeOpenAiModels(parsed);
+    const localModels = models.filter((item) => !item.cloudBacked);
+    return {
+      ...candidate,
+      reachable: true,
+      status: localModels.length ? "models-available" : models.length ? "reachable-only-cloud-backed-models" : "reachable-no-models-installed",
+      models,
+      started,
+      error: "",
+    };
+  } catch (error) {
+    return { ...candidate, reachable: false, status: "not reachable", models: [], started, error: errorText(error) };
+  }
+}
+
+function discoveryCandidates() {
+  const candidates = [
+    { id: "ollama-default", kind: "ollama", label: "Ollama on this computer", probeUrl: "http://127.0.0.1:11434/api/tags", inferenceEndpoint: "http://127.0.0.1:11434/api/generate" },
+    { id: "lmstudio-default", kind: "openai-compatible", label: "LM Studio/OpenAI-compatible server", probeUrl: "http://127.0.0.1:1234/v1/models", inferenceEndpoint: "http://127.0.0.1:1234/v1/chat/completions" },
+    { id: "gpt4all-default", kind: "openai-compatible", label: "GPT4All/OpenAI-compatible server", probeUrl: "http://127.0.0.1:4891/v1/models", inferenceEndpoint: "http://127.0.0.1:4891/v1/chat/completions" },
+  ];
+  const configured = configuredModel();
+  const endpointSources = [];
+  if (configured.endpoint) endpointSources.push({ endpoint: configured.endpoint, idPrefix: "configured", labelPrefix: "Configured" });
+  const environmentEndpoint = loopbackEndpoint(process.env.MP_MODEL_ENDPOINT || "");
+  if (environmentEndpoint && environmentEndpoint !== configured.endpoint) endpointSources.push({ endpoint: environmentEndpoint, idPrefix: "environment", labelPrefix: "Environment" });
+  endpointSources.slice(0, 2).reverse().forEach((source) => {
+    if (candidates.some((item) => item.inferenceEndpoint === source.endpoint)) return;
+    try {
+      const url = new URL(source.endpoint);
+      if (/\/api\/generate\/?$/.test(url.pathname)) {
+        const probe = new URL(url.toString());
+        probe.pathname = "/api/tags";
+        candidates.unshift({ id: `${source.idPrefix}-ollama`, kind: "ollama", label: `${source.labelPrefix} Ollama endpoint`, probeUrl: probe.toString(), inferenceEndpoint: source.endpoint });
+      } else if (/\/chat\/completions\/?$/.test(url.pathname)) {
+        const probe = new URL(url.toString());
+        probe.pathname = probe.pathname.replace(/\/chat\/completions\/?$/, "/models");
+        candidates.unshift({ id: `${source.idPrefix}-openai-compatible`, kind: "openai-compatible", label: `${source.labelPrefix} OpenAI-compatible endpoint`, probeUrl: probe.toString(), inferenceEndpoint: source.endpoint });
+      }
+    } catch {}
+  });
+  return candidates.slice(0, 6);
+}
+
+function proposedModelSetup() {
+  return {
+    approvedDownloadPerformed: false,
+    exactNextStep: "If Larry approves the download, install/start Ollama locally, run `ollama pull qwen2.5:7b-instruct`, start the Ollama loopback server, run discovery again, select the model, then run the benign connection check and a fictional assessment.",
+    proposedModel: {
+      name: "qwen2.5:7b-instruct",
+      downloadSize: "4.7 GB model download reported by the Ollama model library",
+      license: "Apache License 2.0",
+      hardware: "CPU-only is possible; practically plan for at least 8 GB free RAM, with 16 GB recommended. A compatible GPU can reduce latency but is not required.",
+      approvalNeeded: "Larry must approve the Ollama installer/download and the 4.7 GB model download before either is installed.",
+      installerSize: "Ollama installer size varies by Windows release and was not downloaded or verified here.",
+    },
+  };
+}
+
+async function discoverLocalModels() {
+  const candidates = await Promise.all(discoveryCandidates().map((candidate) => probeLoopbackCandidate(candidate)));
+  const configured = configuredModel();
+  return {
+    ok: candidates.some((item) => item.reachable && item.models.some((model) => !model.cloudBacked)),
+    status: candidates.some((item) => item.reachable && item.models.some((model) => !model.cloudBacked)) ? "local-models-discovered" : candidates.some((item) => item.reachable) ? "server-reachable-no-local-models" : "no-local-model-server-discovered",
+    scannedAt: new Date().toISOString(),
+    scope: "loopback-only; checked a small allowlist of standard local model ports and any configured loopback endpoint; no download or external request",
+    configured: {
+      endpointConfigured: Boolean(configured.rawEndpoint),
+      endpointValidLoopback: Boolean(configured.endpoint),
+      modelConfigured: Boolean(configured.model),
+      source: configured.source || "none",
+    },
+    candidates,
+    availableModels: candidates.flatMap((candidate) => candidate.models.filter((model) => !model.cloudBacked).map((model) => ({ ...model, candidateId: candidate.id, candidateLabel: candidate.label, inferenceEndpoint: candidate.inferenceEndpoint }))).slice(0, 50),
+    setup: proposedModelSetup(),
+  };
+}
+
+function validateModelSelection(input) {
+  const endpoint = loopbackEndpoint(input?.endpoint || "");
+  const model = String(input?.model || "").trim();
+  const errors = [];
+  if (!endpoint) errors.push("endpoint must be a loopback Ollama /api/generate or OpenAI-compatible /chat/completions URL");
+  else if (!/\/(api\/generate|v1\/chat\/completions|chat\/completions)\/?$/.test(new URL(endpoint).pathname)) errors.push("endpoint path must be /api/generate or /chat/completions");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/+@ -]{0,119}$/.test(model)) errors.push("model must be a simple installed local model identifier");
+  else if (cloudBackedModelName(model)) errors.push("cloud-backed models are not eligible because inference must remain local");
+  return { valid: errors.length === 0, errors, endpoint, model };
+}
+
+async function selectLocalModel(input = {}) {
+  const validation = validateModelSelection(input);
+  if (!validation.valid) return { ok: false, status: "invalid-model-selection", errors: validation.errors };
+  const discovery = await discoverLocalModels();
+  const match = discovery.availableModels.find((item) => item.inferenceEndpoint === validation.endpoint && item.name === validation.model);
+  if (!match) {
+    return { ok: false, status: "selected-model-not-found", error: "The selected model was not reported by that loopback server during discovery. No configuration was saved.", validation, discovery };
+  }
+  const record = { endpoint: validation.endpoint, model: validation.model, updatedAt: new Date().toISOString(), selectedFrom: match.candidateLabel };
+  const file = modelConfigPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(record, null, 2));
+  fs.renameSync(tmp, file);
+  process.env.MP_MODEL_ENDPOINT = validation.endpoint;
+  process.env.MP_MODEL_NAME = validation.model;
+  return {
+    ok: true,
+    status: "local-model-selected",
+    detail: "Loopback model selection saved locally. Run the benign connection check, then generate a fictional assessment; assessment output still must pass schema and evidence validation.",
+    selection: { endpoint: validation.endpoint, model: validation.model, modelIdentifierSha256: crypto.createHash("sha256").update(validation.model).digest("hex").slice(0, 12), source: "operator-selected-local-config" },
+    modelInterface: modelInterfaceStatus(),
   };
 }
 
@@ -693,4 +929,4 @@ async function assess(input = {}) {
   };
 }
 
-module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION };
+module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION };

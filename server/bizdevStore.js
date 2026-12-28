@@ -325,6 +325,14 @@ function mountBizdev(app) {
     });
   });
 
+  app.get("/api/bizdev/mp-model-discovery", async (req, res) => {
+    res.json(redactPrivateLocalDetails(await mpAdapter.discoverLocalModels()));
+  });
+
+  app.post("/api/bizdev/mp-model-selection", express.json({ limit: "20kb" }), async (req, res) => {
+    res.json(redactPrivateLocalDetails(await mpAdapter.selectLocalModel(req.body || {})));
+  });
+
   app.post("/api/bizdev/mp-model-check", async (req, res) => {
     res.json(redactPrivateLocalDetails(await mpAdapter.checkModelConnection()));
   });
