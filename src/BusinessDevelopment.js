@@ -63,6 +63,11 @@ function cleanSentence(value) {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
+function cleanDiagnosticWorkingText(value) {
+  const text = String(value || "").replace(/^(?:a\s+)?working(?:[- ]route)?(?:\s+consequence)?\s*[:,]\s*/i, "");
+  return cleanSentence(text.replace(/^([a-z])/u, (match) => match.toUpperCase()));
+}
+
 function stripEndingPunctuation(value) {
   return String(value || "").replace(/\s+/g, " ").trim().replace(/[.!\s]+$/, "");
 }
@@ -86,6 +91,61 @@ function intakeSupportClientBlocks(support) {
     { kind: "bullet", text: `If it points to the first reply or next step, ${secondAction}.` },
     { kind: "emphasis", text: cleanSentence(support.limitation) },
   ].filter((block) => block.text && !/\.\./.test(block.text));
+}
+
+function tokenizeInsightWords(text) {
+  return Array.from(String(text || "").matchAll(/[\p{L}\p{N}'’-]+/gu)).map((match) => ({ word: match[0], start: match.index, end: match.index + match[0].length }));
+}
+
+function repeatedInsightContextReplacements(parts) {
+  const tokenized = parts.map(tokenizeInsightWords);
+  const replacements = parts.map(() => []);
+  const overlaps = (list, start, end) => list.some((item) => start < item.end && end > item.start);
+  for (let size = 8; size >= 4; size -= 1) {
+    const locations = new Map();
+    tokenized.forEach((tokens, fieldIndex) => {
+      for (let index = 0; index + size <= tokens.length; index += 1) {
+        const key = tokens.slice(index, index + size).map((token) => token.word.toLowerCase()).join(" ");
+        if (!locations.has(key)) locations.set(key, []);
+        locations.get(key).push({ fieldIndex, tokenIndex: index, start: tokens[index].start, end: tokens[index + size - 1].end, first: tokens[index].word.toLowerCase() });
+      }
+    });
+    locations.forEach((list) => {
+      if (new Set(list.map((item) => item.fieldIndex)).size < 2) return;
+      const firstField = Math.min(...list.map((item) => item.fieldIndex));
+      list.filter((item) => item.fieldIndex > firstField).forEach((item) => {
+        if (overlaps(replacements[item.fieldIndex], item.start, item.end)) return;
+        const fieldTokens = tokenized[item.fieldIndex];
+        const endsField = item.tokenIndex + size === fieldTokens.length;
+        if (firstField === 1 && /^(?:by|through|via|using)$/i.test(item.first)) replacements[item.fieldIndex].push({ ...item, replacement: "that way" });
+        else if (endsField && /^(?:after|before|during)$/i.test(item.first)) replacements[item.fieldIndex].push({ ...item, replacement: "" });
+      });
+    });
+  }
+  return replacements;
+}
+
+function applyInsightReplacements(text, replacements) {
+  return replacements
+    .slice()
+    .sort((a, b) => b.start - a.start)
+    .reduce((result, item) => `${result.slice(0, item.start)}${item.replacement}${result.slice(item.end)}`, text)
+    .replace(/\s+([,.;!?])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+export function compactDecisionInsightParts(insight) {
+  const parts = [insight.hypothesis, insight.alternativeExplanation, insight.questionOrTest, insight.answerDependentChange].map(cleanSentence);
+  const replacements = repeatedInsightContextReplacements(parts);
+  return parts.map((part, index) => cleanSentence(applyInsightReplacements(part, replacements[index])));
+}
+
+function decisionInsightClientBlocks(insight) {
+  if (!insight || insight.status !== "propose-insight") return [];
+  const [hypothesis, alternative, questionOrTest, answerDependentChange] = compactDecisionInsightParts(insight);
+  const text = `Hypothesis: ${hypothesis} ${alternative} ${questionOrTest} ${answerDependentChange}`;
+  return [{ kind: "emphasis", text }];
 }
 
 export function mergeAdapterOutputs(content, data) {
@@ -115,6 +175,7 @@ export function mergeAdapterOutputs(content, data) {
     const insertion = [];
     const observationInsertion = [];
     const hypothesisInsertion = [];
+    const insightBlocks = decisionInsightClientBlocks(data.mpOutput.decisionInsight);
     if (data.mpOutput.ownerSummary) observationInsertion.push({ kind: "paragraph", text: data.mpOutput.ownerSummary });
     (data.mpOutput.evidenceFindings || []).forEach((item) => observationInsertion.push({ kind: "bullet", text: clientFacingEvidenceText(item.text) }));
     const evidenceCorpus = JSON.stringify([...(content.sources || []).map((item) => item.excerpt || ""), ...(content.strengths || []).map((item) => item.text || ""), ...(content.opportunities || []).map((item) => `${item.observation || ""} ${item.implication || ""}`)]);
@@ -126,7 +187,7 @@ export function mergeAdapterOutputs(content, data) {
     });
     if (hasDiagnostic) {
       const diagnostic = data.mpOutput.diagnosticStep;
-      insertion.unshift({ kind: "emphasis", text: `Diagnostic: ${cleanSentence(diagnostic.step)} Failure consequences: ${cleanSentence(diagnostic.decisionIfFails)} Working-route consequence: ${cleanSentence(diagnostic.decisionIfWorks)} This shows ${lowerInitial(diagnostic.learn)}.` });
+      insertion.unshift({ kind: "emphasis", text: `Diagnostic: ${cleanSentence(diagnostic.step)} ${cleanSentence(diagnostic.decisionIfFails)} ${cleanDiagnosticWorkingText(diagnostic.decisionIfWorks)}${insightBlocks.length ? "" : ` This shows ${lowerInitial(diagnostic.learn)}.`}` });
     }
     if (content.type === "paid") {
       const decisionInsertion = [...observationInsertion, ...insertion, ...hypothesisInsertion];
@@ -152,7 +213,7 @@ export function mergeAdapterOutputs(content, data) {
     } else {
       const intakeOnly = content.intakeOnly === true;
       const intakeBlocks = intakeOnly && data.mpOutput.intakeSupport ? intakeSupportClientBlocks(data.mpOutput.intakeSupport) : [];
-      const actionBlocks = intakeOnly ? [...filterNovelClientBlocks(observationInsertion, []), ...(intakeBlocks.length ? intakeBlocks : insertion), ...hypothesisInsertion] : insertion;
+      const actionBlocks = intakeOnly ? [...filterNovelClientBlocks(observationInsertion, []), ...(intakeBlocks.length ? intakeBlocks : insertion), ...insightBlocks, ...hypothesisInsertion] : [...insertion, ...insightBlocks];
       clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "primary-action", "One improvement to try this week", actionBlocks);
       if (!intakeOnly) {
         const novelObservations = filterNovelClientBlocks(observationInsertion, clientDocument.blocks);
@@ -1123,14 +1184,14 @@ export default function BusinessDevelopment() {
                 {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.rejectedProposal ? <p><strong>Rejected proposal (redacted):</strong> {describeReviewValue(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.rejectedProposal)}</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.condensedFields || []).length ? <p><strong>Sentence-boundary condensed fields:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.condensedFields.join(", ")} (generated draft only; custom edits are never silently deleted)</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.normalizedFields || []).length ? <p><strong>Branch-condition normalized fields:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.normalizedFields.join(", ")} (redundant field-label wording removed without changing evidence)</p> : null}
-                <p><strong>Semantic value decision:</strong> semantically valid {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.semanticallyValid ? "yes" : "no"} · redundant {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.redundant ? "yes" : "no"} · added value {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.addedValue ? "yes" : "no"} · error stage {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.errorStage || "none"}</p>
+                <p><strong>Semantic value decision:</strong> semantically valid {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.semanticallyValid ? "yes" : "no"} · redundant {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.redundant ? "yes" : "no"} · added value {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.addedValue ? "yes" : "no"} · novel {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.novel ? "yes" : "no"} · consulting value {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.consultingValue ? "yes" : "no"} · error stage {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.errorStage || "none"}</p>
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.valueReasons || []).length ? <p><strong>Added-value assessment:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.valueReasons.join("; ")}</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.applicationLossFields || []).length ? <p><strong>Layout condensation lost meaning in:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.contribution.applicationLossFields.join(", ")}</p> : null}
                 {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.repairedFields || []).length || (content.adapterSynthesis.marketingPowerhouseModelReview.contribution.preservedGoodFields || []).length ? <p><strong>Selective retry:</strong> repaired {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.repairedFields || []).join(", ") || "none"} · preserved correct {(content.adapterSynthesis.marketingPowerhouseModelReview.contribution.preservedGoodFields || []).join(", ") || "none"}</p> : null}
               </div> : null}
               {(content.adapterSynthesis.marketingPowerhouseModelReview.attemptReviews || []).length ? <details><summary>Per-attempt original/processed validation provenance</summary>
                 {content.adapterSynthesis.marketingPowerhouseModelReview.attemptReviews.map((attempt) => <div key={`attempt-${attempt.attempt}`}>
-                  <p><strong>Attempt {attempt.attempt}:</strong> semantically valid {attempt.semanticallyValid ? "yes" : "no"} · redundant {attempt.redundant ? "yes" : "no"} · added value {attempt.addedValue ? "yes" : "no"} · actual-use candidate {attempt.actualUseCandidate ? "yes" : "no"} · error stage {attempt.errorStage || "none"}</p>
+                  <p><strong>Attempt {attempt.attempt}:</strong> semantically valid {attempt.semanticallyValid ? "yes" : "no"} · redundant {attempt.redundant ? "yes" : "no"} · added value {attempt.addedValue ? "yes" : "no"} · novel {attempt.novel ? "yes" : "no"} · consulting value {attempt.consultingValue ? "yes" : "no"} · actual-use candidate {attempt.actualUseCandidate ? "yes" : "no"} · error stage {attempt.errorStage || "none"}</p>
                   <p><strong>Original meaning:</strong> {describeReviewValue(attempt.original)}</p>
                   <p><strong>Processed meaning:</strong> {describeReviewValue(attempt.processed)}</p>
                   {(attempt.valueReasons || []).length ? <p><strong>Added-value reasons:</strong> {attempt.valueReasons.join("; ")}</p> : null}

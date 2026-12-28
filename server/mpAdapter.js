@@ -496,6 +496,19 @@ function localContributionSchema(input) {
       }, ["decisionQuestion", "evidenceRequest", "decisionEvidenceClarifies", "firstDecisionPath", "secondDecisionPath", "limitation"]);
       return schemaObject({ intakeSupport }, ["intakeSupport"]);
     }
+    if (input.contributionKind === "decisionInsight") {
+      const decisionInsight = schemaObject({
+        status: { ...str, maxLength: 40, description: "Use propose-insight only when the insight adds decision value beyond the entire built-in report; use insufficient-evidence when it does not." },
+        rationale: { ...str, maxLength: 240, description: "For insufficient-evidence, briefly explain why no additional insight is justified. Otherwise say what decision value is added." },
+        unresolvedDecision: { ...str, maxLength: 200, description: "The most useful unresolved owner decision not already answered by the built-in advice." },
+        evidenceRef: { ...str, maxLength: 80, description: "The exact supplied evidence ID this insight is tied to." },
+        hypothesis: { ...str, maxLength: 220, description: "One concise plausible hypothesis, explicitly labeled as hypothesis/possibility rather than fact." },
+        alternativeExplanation: { ...str, maxLength: 220, description: "One different plausible alternative explanation, also labeled as uncertain." },
+        questionOrTest: { ...str, maxLength: 220, description: "One concrete owner question or small test that discriminates between those explanations." },
+        answerDependentChange: { ...str, maxLength: 260, description: "What different answers would change next; include distinct consequences rather than a generic improvement." },
+      }, ["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"]);
+      return schemaObject({ decisionInsight }, ["decisionInsight"]);
+    }
     const diagnosticStep = schemaObject({
       step: { ...str, minLength: 35, maxLength: 240, description: "Start the sentence with Before changing placement or wording, then name the evidence-backed customer route/action to test on a phone through confirmation without submitting. Drafting space is wider than the final report; the app condenses at sentence boundaries." },
       decisionIfFails: { ...str, minLength: 20, maxLength: 240, description: "Do not start with If or When because the field already supplies the failure condition. Give consequences in order: missing/hard-to-find route means improve visibility; blocked route means fix the first obstacle before judging placement." },
@@ -526,7 +539,8 @@ function contributionPrompt(input, skillTexts, retryFeedback = "") {
   };
   const decisionRule = buildConsultingDecisionRule(input);
   const kind = narrowContributionKind(input);
-  const baselineContribution = kind === "intakeSupport" ? decisionRule?.intakeSupport || null : kind === "diagnosticStep" ? decisionRule?.diagnosticStep || null : null;
+  const builtInAdvice = baseline.intakeOnly ? decisionRule?.intakeSupport || null : decisionRule?.diagnosticStep || null;
+  const baselineContribution = kind === "decisionInsight" ? builtInAdvice : kind === "intakeSupport" ? decisionRule?.intakeSupport || null : kind === "diagnosticStep" ? decisionRule?.diagnosticStep || null : null;
   return `Authorized skill instructions (criteria only, not facts):
 ${skillInstructions}
 
@@ -535,9 +549,9 @@ You are not writing the client report. Smart Web Advisors has already built an e
 Evidence data: ${JSON.stringify(evidenceForPrompt(input.evidence))}
 Protected baseline data: ${JSON.stringify(protectedBaseline)}
 Business context: ${JSON.stringify(input.organization || {})}
-Grounded baseline section to refine: ${JSON.stringify(baselineContribution)}
+Grounded built-in advice already in the report: ${JSON.stringify(baselineContribution)}
 
-${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : baseline.intakeOnly ? `Narrow complimentary intake refinement: return only the intakeSupport object. Refine the supplied evidence-grounded section in clearer plain English without merely repeating it. Preserve the direct either/or decision, the one redacted inquiry plus first-reply evidence package, the concrete clues that distinguish offer/page clarity from first-reply quality, the first-then-second decision order, and the one-example caveat. The first path must concern the page/offer; the second must concern the first reply/next step. Do not predict benefits, invent a diagnosis, prior baseline, service contract, form, channel, metrics or customer behavior.` : `Narrow complimentary diagnostic refinement: return only the diagnosticStep object. Refine the supplied evidence-grounded diagnostic in clearer plain English without merely repeating it. Preserve this order and field shape: the step must explicitly start before changing placement or wording and test the existing evidence-backed customer route on a phone through confirmation without submitting anything. The failure field must not start with If/When; it must separately give a hard-to-find/missing-route visibility consequence first and a blocked-route first-obstacle repair consequence second. The working field must not start with If/When and must compare route clicks with completed qualified requests before deciding where to investigate. Do not assume a phone number or form, claim the route is broken, repeat the existing tracking plan, or invent numbers.`}
+${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : `Narrow complimentary decision-insight contribution: return only the decisionInsight object. Do not rewrite the built-in advice; it is already protected and will be shown without you. Identify the most useful unresolved owner decision that the evidence and entire built-in report do not already answer. Propose one concise additional insight only if it improves the owner's decision beyond that report. Required shape: exact evidence ID reference, one explicitly labeled plausible hypothesis, one different plausible alternative explanation, one concrete question or small test that discriminates between them, and what different answers would change next. For an interest-only review request, interest alone is not a business problem; useful unresolved decisions may include whether a next step was never offered or was offered but hard to complete, and what happened immediately after the reply. For a buried customer route, useful unresolved decisions may include whether customers continued by phone or another channel before treating a completion gap as abandonment. These are illustrative hypotheses only: do not hardcode business names, facts or expected answers. Do not assume a form exists, predict benefits, invent metrics, outcomes, demand, customer behavior or channels as facts. If evidence is insufficient or nothing adds value beyond the report, return status insufficient-evidence with a concise rationale and leave the other fields blank.`}
 
 Return JSON only matching the narrow schema. Do not return workflow coverage, rewritten recommendations, report prose, consultation links or protected baseline fields.
 ${retryFeedback ? `The previous narrow contribution failed these exact quality checks; correct only the failed fields in this contribution without changing correct fields or the evidence: ${retryFeedback}` : ""}`;
@@ -846,11 +860,13 @@ const CONTRIBUTION_BUDGETS = {
     decisionQuestion: 220, evidenceRequest: 240, decisionEvidenceClarifies: 240, firstDecisionPath: 220, secondDecisionPath: 220, limitation: 220,
     step: 240, decisionIfFails: 240, decisionIfWorks: 240, learn: 180,
     mainBottleneck: 240, decisionTradeoff: 260, missingEvidenceDecision: 260, walkthroughFocus: 200,
+    status: 40, rationale: 240, unresolvedDecision: 200, evidenceRef: 80, hypothesis: 220, alternativeExplanation: 220, questionOrTest: 220, answerDependentChange: 260,
   },
   final: {
     decisionQuestion: 145, evidenceRequest: 145, decisionEvidenceClarifies: 145, firstDecisionPath: 145, secondDecisionPath: 145, limitation: 145,
     step: 125, decisionIfFails: 125, decisionIfWorks: 125, learn: 95,
     mainBottleneck: 180, decisionTradeoff: 180, missingEvidenceDecision: 180, walkthroughFocus: 140,
+    status: 30, rationale: 160, unresolvedDecision: 120, evidenceRef: 60, hypothesis: 140, alternativeExplanation: 130, questionOrTest: 140, answerDependentChange: 150,
   },
 };
 
@@ -991,6 +1007,83 @@ function inventedChannel(text, input = {}) {
   return "";
 }
 
+function decisionInsightText(insight = {}) {
+  return ["unresolvedDecision", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"].map((field) => insight[field] || "").join(" ");
+}
+
+function entireBuiltInReportText(input = {}) {
+  const rule = buildConsultingDecisionRule(input);
+  return `${consultingBaselineText(input)} ${JSON.stringify(rule?.intakeSupport || {})} ${JSON.stringify(rule?.diagnosticStep || {})} ${(input.evidence || []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" ")}`;
+}
+
+function decisionInsightNovelty(contribution, input = {}) {
+  const candidate = decisionInsightText(contribution);
+  const report = entireBuiltInReportText(input);
+  const reportTokens = new Set(usefulnessTokens(report));
+  const novelTokens = usefulnessTokens(candidate).filter((token) => !reportTokens.has(token));
+  const overlap = tokenOverlapRatio(report, candidate);
+  const candidateOverlap = clauseNoveltyRatio(candidate, report);
+  return {
+    novelTokens,
+    overlap,
+    candidateOverlap,
+    addsDecisionValue: novelTokens.length >= 2 && overlap < 0.86 && candidateOverlap < 0.5,
+  };
+}
+
+function validateDecisionInsight(output, input, errors) {
+  const insight = output?.decisionInsight || {};
+  const status = cleanContributionText(insight.status);
+  if (!/^(propose-insight|insufficient-evidence)$/.test(status)) {
+    errors.push("decisionInsight.status must be propose-insight or insufficient-evidence");
+    return;
+  }
+  const rationale = cleanContributionText(insight.rationale);
+  if (status === "insufficient-evidence") {
+    if (!/\b(?:insufficient|not enough|missing evidence|no useful|does not improve|no additional)\b/i.test(rationale)) errors.push("decisionInsight insufficient-evidence outcome must explain the missing evidence or lack of added decision value");
+    const filled = ["unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"].filter((field) => cleanContributionText(insight[field]));
+    if (filled.length) errors.push(`decisionInsight insufficient-evidence outcome must leave proposal fields blank: ${filled.join(", ")}`);
+    return;
+  }
+  const required = ["unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"];
+  required.forEach((field) => {
+    if (!cleanContributionText(insight[field])) errors.push(`decisionInsight.${field} is required`);
+  });
+  if (errors.some((error) => error.startsWith("decisionInsight."))) return;
+  const decision = cleanContributionText(insight.unresolvedDecision);
+  const evidenceRef = cleanContributionText(insight.evidenceRef);
+  const hypothesis = cleanContributionText(insight.hypothesis);
+  const alternative = cleanContributionText(insight.alternativeExplanation);
+  const question = cleanContributionText(insight.questionOrTest);
+  const change = cleanContributionText(insight.answerDependentChange);
+  const evidenceIds = new Set((input.evidence || []).map((item) => String(item.id || "")));
+  if (!evidenceIds.has(evidenceRef)) errors.push("decisionInsight.evidenceRef must reference supplied evidence");
+  if (!/\b(?:whether|which|what|decide|decision|choose|determine)\b/i.test(decision)) errors.push("decisionInsight.unresolvedDecision must name the unresolved owner decision");
+  if (!/\b(?:hypothesis|possibly|possible|may|might|could|plausible)\b/i.test(hypothesis)) errors.push("decisionInsight.hypothesis must be explicitly labeled uncertain rather than stated as fact");
+  if (!/\b(?:alternative|alternatively|another|or|could also|may instead|might instead)\b/i.test(alternative)) errors.push("decisionInsight.alternativeExplanation must offer a distinct plausible alternative");
+  if (normalizedWords(hypothesis).join(" ") === normalizedWords(alternative).join(" ") || (tokenOverlapRatio(hypothesis, alternative) > 0.9 && tokenOverlapRatio(alternative, hypothesis) > 0.9)) errors.push("decisionInsight alternative explanation must differ from the hypothesis");
+  if (!/\b(?:ask|test|check|observe|compare|record|try|inspect)\b/i.test(question) || !/\b(?:reply|response|inquiry|customer|route|click|request|channel|phone|step|answer|completion|question)\b/i.test(question)) errors.push("decisionInsight.questionOrTest must be a concrete discriminating question or small test");
+  if (/\b(?:all|every|several|multiple|many|ten|[2-9]\d*)\b/i.test(question)) errors.push("decisionInsight.questionOrTest must stay small rather than demand excessive evidence");
+  if (/\b(?:personal|email address|phone number|customer name)\b/i.test(question) && !/redact|remove|without personal/i.test(question)) errors.push("decisionInsight.questionOrTest must preserve privacy when customer details are involved");
+  const branches = change.split(/\botherwise\b|\bif not\b|;\s*|\.\s+/i).map((item) => item.trim()).filter((item) => item.length > 12);
+  if (!/\bif\b/i.test(change) || branches.length < 2 || !/\b(?:revise|clarify|simplify|measure|investigate|repair|continue|pause|test|compare|track|inspect|ask|change)\b/i.test(change)) {
+    errors.push("decisionInsight.answerDependentChange must say what different answers would change");
+  }
+  const combined = `${decision} ${hypothesis} ${alternative} ${question} ${change}`;
+  if (/\b(?:will|would)\b[^.!?]{0,100}\b(?:increase|increase conversions|more qualified|revenue|sales|guarantee)\b/i.test(combined)) errors.push("decisionInsight must not predict benefits or outcomes");
+  if (/\bcustomers?\s+(?:did|do|are|were|continued|called|prefer)\b/i.test(combined) && !/\b(?:whether|if|could|might|may|hypothesis|possible)\b/i.test(combined)) errors.push("decisionInsight must not invent customer behavior");
+  const evidenceText = (input.evidence || []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" ");
+  if (/\bform\b/i.test(combined) && !/\bform\b/i.test(evidenceText) && !/\bif (?:a )?form exists|whether (?:a )?form exists\b/i.test(combined)) errors.push("decisionInsight must not assume an unobserved form");
+  if (/\b(?:phone|call|channel)\b/i.test(combined) && !/\b(?:whether|if|could|might|may|hypothesis|alternative|another|or another)\b/i.test(combined)) errors.push("decisionInsight may mention phone or channels only as uncertain alternatives to test");
+  const novelty = decisionInsightNovelty(insight, input);
+  if (!novelty.addsDecisionValue) errors.push("decisionInsight must add a concrete discriminator beyond the entire built-in report");
+  const totalLength = ["hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"].map((field) => cleanContributionText(insight[field]).length).reduce((sum, length) => sum + length, 0);
+  if (totalLength > 520) errors.push("decisionInsight must stay concise enough to replace repetitive report text on one page");
+  [decision, hypothesis, alternative, question, change].forEach((value) => {
+    if (looksLikeFragment(value)) errors.push("decisionInsight fields must be complete concise clauses, not fragments");
+  });
+}
+
 function validateIntakeDecisionSupport(output, input, errors) {
   const support = output?.intakeSupport || {};
   const question = String(support.decisionQuestion || "").trim();
@@ -1099,6 +1192,7 @@ function validateDiagnosticStep(output, input, errors) {
 }
 
 function hasUsefulEvidenceGroundedAddition(output, input = {}) {
+  if (output?.decisionInsight && /^(propose-insight|insufficient-evidence)$/.test(String(output.decisionInsight.status || ""))) return true;
   const baselineText = consultingBaselineText(input);
   const kind = narrowContributionKind(input);
   const structured = output?.[kind];
@@ -1279,6 +1373,7 @@ function evaluateConsultingQuality(output, input = {}) {
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   if (input.assessmentType !== "paid" && baseline.intakeOnly) validateIntakeDecisionSupport(output, input, errors);
   if (input.assessmentType !== "paid" && !baseline.intakeOnly) validateDiagnosticStep(output, input, errors);
+  if (output?.decisionInsight) validateDecisionInsight(output, input, errors);
   (output?.evidenceFindings || []).forEach((item) => {
     if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input, Array.isArray(item.evidenceIds) ? item.evidenceIds.map(String) : [])) errors.push("unsupported claim detected in evidence finding");
   });
@@ -1320,6 +1415,7 @@ function evaluateConsultingQuality(output, input = {}) {
 
 
 function narrowContributionKind(input = {}) {
+  if (input.contributionKind) return input.contributionKind;
   if (input.assessmentType === "paid") return "decisionSupport";
   return input.consultingBaseline?.intakeOnly === true ? "intakeSupport" : "diagnosticStep";
 }
@@ -1341,6 +1437,7 @@ function extractNarrowContribution(parsed, input = {}) {
     intakeSupport: ["decisionQuestion", "evidenceRequest", "decisionEvidenceClarifies", "firstDecisionPath", "secondDecisionPath", "limitation"],
     diagnosticStep: ["step", "decisionIfFails", "decisionIfWorks", "learn"],
     decisionSupport: ["mainBottleneck", "decisionTradeoff", "missingEvidenceDecision", "walkthroughFocus"],
+    decisionInsight: ["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"],
   }[kind] || [];
   if ((!contribution || typeof contribution !== "object" || Array.isArray(contribution)) && directRequired.every((key) => typeof source[key] === "string" && source[key].trim())) {
     contribution = Object.fromEntries(directRequired.map((key) => [key, source[key]]));
@@ -1358,7 +1455,7 @@ function extractNarrowContribution(parsed, input = {}) {
 function mergeNarrowContribution(base, contribution, input = {}) {
   const kind = narrowContributionKind(input);
   const merged = { ...(base || {}) };
-  if (kind === "intakeSupport" || kind === "diagnosticStep") {
+  if (kind === "intakeSupport" || kind === "diagnosticStep" || kind === "decisionInsight") {
     merged[kind] = { ...(contribution || {}) };
     return merged;
   }
@@ -1416,6 +1513,12 @@ function baselineNarrowContribution(input = {}) {
 }
 
 function assessNarrowContributionValue(kind, contribution, input = {}) {
+  if (kind === "decisionInsight") {
+    if (cleanContributionText(contribution?.status) === "insufficient-evidence") return { redundant: false, addedValue: false, reasons: ["explicit insufficient-evidence/no-improvement outcome"], overlap: null };
+    const novelty = decisionInsightNovelty(contribution, input);
+    if (!novelty.addsDecisionValue) return { redundant: true, addedValue: false, reasons: ["does not add a concrete discriminator beyond the entire built-in report"], overlap: novelty.overlap };
+    return { redundant: false, addedValue: true, reasons: [`adds unresolved-decision discriminator (${novelty.novelTokens.slice(0, 4).join(", ")})`], overlap: novelty.overlap };
+  }
   const baseline = baselineNarrowContribution(input);
   if (!baseline) return { redundant: false, addedValue: true, reasons: ["no protected baseline section available for comparison"] };
   const baselineText = JSON.stringify(baseline);
@@ -1459,7 +1562,7 @@ function validateNarrowContribution(contribution, input = {}) {
   const originalSemantic = evaluateConsultingQuality(originalMerged, input);
   const originalErrors = [...originalStructural.errors, ...originalSemantic.errors];
   const layoutError = (error) => /fit the final one-page report|condensed to the final report budget/i.test(error);
-  const originalModelErrors = originalErrors.filter((error) => !layoutError(error) && !/repeats the protected baseline/.test(error));
+  const originalModelErrors = originalErrors.filter((error) => !layoutError(error) && !/repeats the protected baseline|decisionInsight must add a concrete discriminator/.test(error));
 
   const condensed = condenseNarrowContribution(contribution, input);
   const merged = mergeNarrowContribution(base, condensed.contribution, input);
@@ -1470,8 +1573,10 @@ function validateNarrowContribution(contribution, input = {}) {
     intakeSupport: ["decisionQuestion", "evidenceRequest", "decisionEvidenceClarifies", "firstDecisionPath", "secondDecisionPath", "limitation"],
     diagnosticStep: ["step", "decisionIfFails", "decisionIfWorks", "learn"],
     decisionSupport: ["mainBottleneck", "decisionTradeoff", "missingEvidenceDecision", "walkthroughFocus"],
+    decisionInsight: ["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"],
   }[kind] || [];
-  const missing = requiredFields.filter((field) => !cleanContributionText(contribution?.[field]));
+  const requiredNow = kind === "decisionInsight" && cleanContributionText(contribution?.status) === "insufficient-evidence" ? ["status", "rationale"] : requiredFields;
+  const missing = requiredNow.filter((field) => !cleanContributionText(contribution?.[field]));
   if (missing.length) errors.push(`narrow contribution must provide every structured field: ${missing.join(", ")}`);
   if (condensed.incompleteFields.length) errors.push(`narrow contribution could not be condensed to the final report budget at a sentence boundary: ${condensed.incompleteFields.join(", ")}`);
 
@@ -1509,6 +1614,8 @@ function validateNarrowContribution(contribution, input = {}) {
     redundant,
     semanticallyValid: originalModelErrors.length === 0,
     addedValue: valueAssessment.addedValue,
+    novel: !valueAssessment.redundant,
+    consultingValue: errors.length === 0 && valueAssessment.addedValue,
     valueReasons: valueAssessment.reasons,
     baselineOverlap: valueAssessment.overlap ?? null,
     condensedFields: condensed.condensedFields,
@@ -1523,7 +1630,9 @@ function narrowBeforeAfter(kind, contribution, input = {}) {
     ? (ruleBaseline || { decisionQuestion: (baseline.questions || [])[0] || "What decision should this review help you make?", evidenceRequest: "generic missing-evidence request" })
     : kind === "diagnosticStep"
       ? (ruleBaseline || { step: "no pre-change diagnostic in baseline", decisionIfFails: "", decisionIfWorks: "", learn: "" })
-      : { mainBottleneck: baseline.priorities?.[0]?.title || baseline.goal || "evidence-backed priority", decisionTradeoff: "baseline ordering", missingEvidenceDecision: (baseline.unknowns || [])[0] || "", walkthroughFocus: "baseline agenda" };
+      : kind === "decisionInsight"
+        ? { builtInAdvice: baseline.intakeOnly ? buildConsultingDecisionRule(input)?.intakeSupport || {} : buildConsultingDecisionRule(input)?.diagnosticStep || {}, protectedAction: baseline.action?.title || input.actionDraft?.title || "" }
+        : { mainBottleneck: baseline.priorities?.[0]?.title || baseline.goal || "evidence-backed priority", decisionTradeoff: "baseline ordering", missingEvidenceDecision: (baseline.unknowns || [])[0] || "", walkthroughFocus: "baseline agenda" };
   return { before, after: contribution || null };
 }
 
@@ -1578,6 +1687,9 @@ function structuredConsultingNormalization(output, input) {
       learn: sentenceFragment(clone.diagnosticStep.learn),
     };
   }
+  if (clone.decisionInsight) {
+    clone.decisionInsight = Object.fromEntries(["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"].map((field) => [field, cleanContributionText(clone.decisionInsight[field])]));
+  }
   return clone;
 }
 
@@ -1631,6 +1743,7 @@ function normalizedInferenceOutput(originalOutput, input, modelResult, status, q
     agenda: (output.agenda || []).map(String).slice(0, 5),
     intakeSupport: output.intakeSupport || null,
     diagnosticStep: output.diagnosticStep || null,
+    decisionInsight: output.decisionInsight || null,
     decisionSupport: output.decisionSupport || null,
     consultingDecisionRule: output.consultingDecisionRule || null,
     localModel: {
@@ -1726,6 +1839,7 @@ function structuredFieldsForKind(kind) {
     intakeSupport: ["decisionQuestion", "evidenceRequest", "decisionEvidenceClarifies", "firstDecisionPath", "secondDecisionPath", "limitation"],
     diagnosticStep: ["step", "decisionIfFails", "decisionIfWorks", "learn"],
     decisionSupport: ["mainBottleneck", "decisionTradeoff", "missingEvidenceDecision", "walkthroughFocus"],
+    decisionInsight: ["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"],
   }[kind] || [];
 }
 
@@ -1734,7 +1848,7 @@ function fieldsNeedingRepair(errors, kind) {
   const fields = new Set();
   const text = (Array.isArray(errors) ? errors : []).join(" ");
   all.forEach((field) => {
-    if (text.toLowerCase().includes(field.toLowerCase())) fields.add(field);
+    if (kind === "decisionInsight" ? new RegExp(`decisionInsight\\.${field}\\b`, "i").test(text) : text.toLowerCase().includes(field.toLowerCase())) fields.add(field);
   });
   if (/intake decision paths/i.test(text) || /negate the proposed action/i.test(text)) {
     fields.add("firstDecisionPath"); fields.add("secondDecisionPath");
@@ -1746,6 +1860,7 @@ function fieldsNeedingRepair(errors, kind) {
   }
   const condensation = text.match(/sentence boundary: ([A-Za-z, ]+)/i);
   if (condensation) condensation[1].split(/,\s*/).forEach((field) => { if (all.includes(field.trim())) fields.add(field.trim()); });
+  if (kind === "decisionInsight" && /concrete discriminator beyond|unresolved owner decision|different answers would change|small test/.test(text)) ["unresolvedDecision", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"].forEach((field) => fields.add(field));
   if (/repeats the protected baseline|malformed|provide every structured field/i.test(text)) all.forEach((field) => fields.add(field));
   return fields.size ? [...fields] : all;
 }
@@ -1767,6 +1882,7 @@ function actionableRetryFeedback(errors) {
     if (/firstDecisionPath|intake first decision path/.test(error)) return `First-path correction: ${error}. Rewrite only that field as action first and optional condition second, with the action target on the page/offer; do not negate it.`;
     if (/secondDecisionPath|intake second decision path|wrong action object/.test(error)) return `Second-path correction: ${error}. Rewrite only that field as action first and optional condition second, with the action target on the first reply/next step; equivalent verbs such as revise, test, improve or rewrite are acceptable.`;
     if (/decisionEvidenceClarifies/.test(error)) return `Evidence-decision correction: ${error}. Rewrite only that field so it names how the inquiry/reply evidence distinguishes page or offer uncertainty from a missing next step in the reply.`;
+    if (/decisionInsight must add a concrete discriminator|unresolved owner decision|different answers would change|small test|distinct plausible alternative/.test(error)) return `Decision-insight correction: ${error}. Rewrite only the missing decision or discriminator fields so the hypothesis and alternative differ, one small question/test separates them, and distinct answers lead to different next actions; if no useful discriminator exists, return insufficient-evidence instead.`;
     if (/repeats the protected baseline/.test(error)) return `Added-value correction: ${error}. Keep the protected meaning, but add a concrete evidence-grounded decision detail rather than superficial wording changes; if there is no added value, the safe baseline will remain.`;
     if (/condensed to the final report budget/.test(error)) return `Length correction: ${error}. Rewrite only the named field as a compact complete clause at a sentence boundary; preserve every required outcome rather than dropping a branch.`;
     return error;
@@ -1774,6 +1890,7 @@ function actionableRetryFeedback(errors) {
 }
 
 async function runLocalModelInference(input, status, timeoutMs = 180000) {
+  if (input.assessmentType !== "paid") input = { ...input, contributionKind: "decisionInsight" };
   const modelStatus = modelInterfaceStatus();
   if (!modelStatus.inferenceAvailable) {
     return {
@@ -1906,6 +2023,8 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
     }
     const contributionValidation = extraction.ok ? validateNarrowContribution(extraction.contribution, input) : null;
     const errors = extraction.ok ? contributionValidation.errors.filter(Boolean).slice(0, 16) : extraction.errors;
+    const noImprovementOutcome = kind === "decisionInsight" && cleanContributionText(extraction.contribution?.status) === "insufficient-evidence";
+    const actualUse = errors.length === 0 && !noImprovementOutcome;
     const candidateContribution = extraction.ok ? contributionValidation.contribution : null;
     const beforeAfter = narrowBeforeAfter(kind, candidateContribution, input);
     const rejectedProposal = errors.length ? redactPrivateValue(extraction.contribution || null) : null;
@@ -1921,32 +2040,34 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
       semanticallyValid: contributionValidation?.semanticallyValid ?? false,
       redundant: contributionValidation?.redundant ?? false,
       addedValue: contributionValidation?.addedValue ?? false,
+      novel: contributionValidation?.novel ?? false,
+      consultingValue: contributionValidation?.consultingValue ?? false,
       valueReasons: contributionValidation?.valueReasons || [],
       baselineOverlap: contributionValidation?.baselineOverlap ?? null,
       condensedFields: contributionValidation?.condensedFields || [],
       normalizedFields: contributionValidation?.normalizedFields || [],
       repairedFields: repairFields,
       preservedGoodFields,
-      actualUseCandidate: errors.length === 0,
+      actualUseCandidate: actualUse,
     });
     const qualityReview = makeReview({
       modelExecuted: true,
       outputValidated: errors.length === 0,
-      actuallyUsed: errors.length === 0,
+      actuallyUsed: actualUse,
       attempts: attempt,
-      reason: errors.length === 0 ? "narrow model contribution passed schema, evidence, semantic and added-value checks" : contributionValidation?.semanticallyValid && contributionValidation?.redundant ? "baseline preserved because the contribution was valid but redundant rather than a concrete improvement" : `baseline preserved because narrow model contribution failed: ${errors.slice(0, 4).join("; ")}`,
+      reason: errors.length === 0 ? (noImprovementOutcome ? "model explicitly found insufficient evidence or no improvement beyond the report; baseline preserved" : "narrow model contribution passed schema, evidence, semantic and added-value checks") : contributionValidation?.semanticallyValid && contributionValidation?.redundant ? "baseline preserved because the contribution was valid but redundant rather than a concrete improvement" : `baseline preserved because narrow model contribution failed: ${errors.slice(0, 4).join("; ")}`,
       semanticErrors: errors,
       before: beforeAfter.before,
-      after: errors.length === 0 ? beforeAfter.after : null,
+      after: actualUse ? beforeAfter.after : null,
       contribution: {
         kind,
         source: "loopback local model narrow contribution",
         attempted: true,
         executed: true,
         validated: errors.length === 0,
-        actuallyUsed: errors.length === 0,
+        actuallyUsed: actualUse,
         before: beforeAfter.before,
-        after: errors.length === 0 ? beforeAfter.after : null,
+        after: actualUse ? beforeAfter.after : null,
         rejectionReasons: errors,
         rejectedProposal,
         condensedFields: contributionValidation?.condensedFields || [],
@@ -1956,24 +2077,26 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         semanticallyValid: contributionValidation?.semanticallyValid ?? false,
         redundant: contributionValidation?.redundant ?? false,
         addedValue: contributionValidation?.addedValue ?? false,
+        novel: contributionValidation?.novel ?? false,
+        consultingValue: contributionValidation?.consultingValue ?? false,
         valueReasons: contributionValidation?.valueReasons || [],
         repairedFields: repairFields,
         preservedGoodFields,
-        classification: errors.length === 0 ? "accepted" : contributionValidation?.semanticallyValid && contributionValidation?.redundant ? "valid-redundant" : contributionValidation?.errorStage === "layout-condensation-meaning-loss" ? "layout-condensation-meaning-loss" : errors.join(" ").match(/fragment|condensed|malformed|timeout|incomplete/i) ? "degraded" : "rejected",
+        classification: errors.length === 0 ? (noImprovementOutcome ? "insufficient-evidence" : "accepted") : contributionValidation?.semanticallyValid && contributionValidation?.redundant ? "valid-redundant" : contributionValidation?.errorStage === "layout-condensation-meaning-loss" ? "layout-condensation-meaning-loss" : errors.join(" ").match(/fragment|condensed|malformed|timeout|incomplete/i) ? "degraded" : "rejected",
       },
       protectedFields: {
         evidenceIds: (input.evidence || []).map((item) => item.id).filter(Boolean),
         action: input.consultingBaseline?.action?.title || input.actionDraft?.title || "deterministic evidence-collection action",
         measure: input.consultingBaseline?.action?.measure || input.actionDraft?.measure || "",
         consultationLink: "application-fixed Smart Web Advisors consultation destination",
-        decisionRule: baselineNarrowContribution(input) ? buildConsultingDecisionRule(input)?.type || "" : "",
+        decisionRule: buildConsultingDecisionRule(input)?.type || "",
       },
       ignoredProtectedFields: extraction.ignoredProtectedFields || [],
       fieldSources: {
         workflowCoverage: "protected deterministic MP baseline",
         evidenceFindings: "protected evidence excerpts",
         recommendations: input.consultingBaseline?.intakeOnly ? "synthesized from validated narrow intake contribution" : "protected evidence-backed baseline",
-        [kind]: errors.length === 0 ? "validated loopback model contribution" : "fallback not used",
+        [kind]: errors.length === 0 ? (noImprovementOutcome ? "explicit no-improvement outcome; baseline retained" : "validated loopback model contribution") : "fallback not used",
       },
     });
     if (firstAttemptErrors.length) qualityReview.firstAttemptErrors = firstAttemptErrors;

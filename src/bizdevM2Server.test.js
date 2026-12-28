@@ -15,6 +15,7 @@ const mpAdapter = require("../server/mpAdapter");
 const { seedDemoState, complimentaryReview } = require("./bizdevLogic");
 const { mergeAdapterOutputs } = require("./BusinessDevelopment");
 const m28ValidationReplay = require("./bizdevM28ValidationReplay.json");
+const m28WindowsReplay = require("./bizdevM28WindowsReplay.json");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -287,8 +288,8 @@ else:
       expect(solidResult.status).toBe(200);
       const solidParsed = JSON.parse(solidResult.body.toString());
       expect(solidParsed.mpModelReview.actuallyUsed).toBe(true);
-      expect(solidParsed.mpModelReview.before.step).toMatch(/without submitting/i);
-      expect(solidParsed.mpModelReview.after.step).toMatch(/existing remodeling estimate route/i);
+      expect(solidParsed.mpModelReview.before.builtInAdvice.step).toMatch(/without submitting/i);
+      expect(solidParsed.mpModelReview.after.questionOrTest).toMatch(/phone or another channel/i);
       expect(solidParsed.mpModelReview.protectedFields.action).toContain("estimate action");
       expect(solidParsed.mpOutput.recommendations[0].measure).toMatch(/prior 30-day baseline/);
       expect(JSON.stringify(solidParsed)).not.toMatch(/mp-route-quality|\/tmp\/|\/home\//);
@@ -613,6 +614,32 @@ function writeExactMpFixture(root) {
   fs.writeFileSync(path.join(root, "plugin.json"), JSON.stringify({ name: "marketing-powerhouse", version: "0.9.22" }));
 }
 
+function validDecisionInsight(evidenceId = "ev-model", route = true) {
+  return {
+    status: "propose-insight",
+    rationale: route ? "This distinguishes abandonment from channel switching." : "This distinguishes reply content from completion friction.",
+    unresolvedDecision: route ? "Whether a completion gap means abandonment or continuation through another channel" : "Whether to revise the reply content or simplify the next-step completion path",
+    evidenceRef: evidenceId,
+    hypothesis: route ? "Customers may abandon after starting the route." : "The next step may never have been offered in the first reply.",
+    alternativeExplanation: route ? "Alternatively, customers might continue by phone or another channel." : "Alternatively, the next step could have been clearly offered but hard to complete.",
+    questionOrTest: route ? "Ask whether one recent customer continued by phone or another channel after starting the route." : "Ask what happened immediately after the first reply in one redacted example.",
+    answerDependentChange: route ? "If they abandoned, investigate completion friction; if they switched channels, measure channel switching before changing placement." : "If no next step was offered, revise the reply; if completion was hard, simplify that step.",
+  };
+}
+
+function weakDecisionInsight() {
+  return { status: "propose-insight", rationale: "It sounds useful.", unresolvedDecision: "What to do", evidenceRef: "missing", hypothesis: "Customers did abandon the route.", alternativeExplanation: "Customers did abandon the route.", questionOrTest: "Send all customer history.", answerDependentChange: "This will increase conversions." };
+}
+
+function narrowFixturePayload(output, body) {
+  if (output?.decisionInsight) return output;
+  if (output?.decisionSupport) return output;
+  const weak = /response time|Draft a review/.test(JSON.stringify(output || {}));
+  if (weak) return { decisionInsight: weakDecisionInsight() };
+  const evidenceId = String(body?.prompt || "").match(/"id":"([^"]+)"/)?.[1] || output?.evidenceFindings?.[0]?.evidenceIds?.[0] || "ev-model";
+  return { ...output, decisionInsight: validDecisionInsight(evidenceId, !output?.intakeSupport) };
+}
+
 function validFakeModelOutput(fact) {
   return {
     workflowCoverage: [
@@ -646,7 +673,7 @@ test("controlled loopback model fixture validates evidence-grounded MP inference
       const parsed = JSON.parse(body || "{}");
       const fact = parsed.prompt.match(/"fact":"([^"]+)/)?.[1] || "supplied evidence";
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(validFakeModelOutput(fact)) }));
+      res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(narrowFixturePayload(validFakeModelOutput(fact), parsed)) }));
     });
   });
   await new Promise((resolve) => modelServer.listen(0, "127.0.0.1", resolve));
@@ -660,8 +687,8 @@ test("controlled loopback model fixture validates evidence-grounded MP inference
     expect(first.output.localModel.endpoint).toMatch(/redacted/);
     expect(first.provenance.endpoint).toMatch(/redacted/);
     expect(first.output.localModel.skillsUsed).toEqual(["source-intelligence", "brand-profile", "strategy", "local-services", "quality-review"]);
-    const changed = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ ...evidence[0], fact: "The pricing next step is unclear." }], organization: { name: "Fixture Co" } });
-    expect(changed.output.ownerSummary).toContain("pricing next step is unclear");
+    const changed = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ ...evidence[0], fact: "The consultation action is buried." }], organization: { name: "Fixture Co" } });
+    expect(changed.output.ownerSummary).toContain("consultation action is buried");
     expect(changed.output.recommendations[0].evidenceIds).toEqual(["ev-model"]);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
@@ -778,7 +805,8 @@ async function runFixtureModelServer(responder) {
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(responder(JSON.parse(body || "{}"))) }));
+      const parsedBody = JSON.parse(body || "{}");
+      res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(narrowFixturePayload(responder(parsedBody), parsedBody)) }));
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -808,10 +836,10 @@ test("semantic MP quality gate retries once and uses stronger validated complime
     expect(result.executedInference).toBe(true);
     expect(calls).toBe(2);
     expect(result.modelReview).toMatchObject({ modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 2 });
-    expect(result.modelReview.firstAttemptErrors.join(" ")).toMatch(/diagnosticStep|unsupported audit|response time/);
+    expect(result.modelReview.firstAttemptErrors.join(" ")).toMatch(/decisionInsight|invent customer behavior|predict benefits/i);
     expect(result.output.recommendations[0].description).toContain("Request a Remodeling Estimate");
     expect(result.output.recommendations[0].measure).toMatch(/prior 30-day baseline/);
-    expect(prompts[1]).toMatch(/diagnosticStep|unsupported audit|response time/);
+    expect(prompts[1]).toMatch(/decision-insight correction|decisionInsight|discriminator/i);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);
@@ -1215,49 +1243,115 @@ test("M2.8 Windows replay classifies all eight attempts and eighteen analyst con
   expect(controlCount).toBe(18);
 });
 
-test("M2.8 retry preserves correct first-attempt fields and records private per-attempt meaning", async () => {
-  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m28-retry-skills-"));
+test("M2.9 replays the attached M28 Windows attempts as legacy controls without false acceptance", () => {
+  expect(m28WindowsReplay.rows).toHaveLength(8);
+  m28WindowsReplay.rows.forEach((row) => {
+    const input = row.family === "solid-diagnostic"
+      ? { assessmentType: "complimentary", contributionKind: "diagnosticStep", evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried." }], consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action }
+      : { assessmentType: "complimentary", contributionKind: "intakeSupport", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form." }], consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } };
+    const result = mpAdapter.validateNarrowContribution(row.original, input);
+    if (row.family === "solid-diagnostic" && row.attempt === 1) {
+      expect(result.valid).toBe(false);
+      expect(result.semanticallyValid).toBe(false);
+      expect(result.errors.join(" ")).toMatch(/blocked-route obstacle/i);
+    } else {
+      expect(result.valid).toBe(false);
+      expect(result.semanticallyValid).toBe(true);
+      expect(result.redundant).toBe(true);
+      expect(result.addedValue).toBe(false);
+      expect(result.errorStage).toBe("redundant-baseline");
+    }
+  });
+});
+
+test("M2.9 retry preserves correct first-attempt insight fields and records private per-attempt provenance", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m29-retry-skills-"));
   writeExactMpFixture(mpRoot);
   process.env.MP_PLUGIN_PATH = mpRoot;
   process.env.MP_MODEL_NAME = "fictional-local-test-model";
   let calls = 0;
-  const firstGoodPath = "Clarify the service page when the customer asked what is included.";
+  const first = validDecisionInsight("ev-inbound", false);
+  const firstGoodHypothesis = first.hypothesis;
+  first.alternativeExplanation = first.hypothesis;
+  const retry = validDecisionInsight("ev-inbound", false);
+  retry.hypothesis = "Customers did not reply because the service is weak.";
+  retry.questionOrTest = "Ask for every customer message without redaction.";
   const server = await runFixtureModelServer(() => {
     calls += 1;
-    return calls === 1 ? {
-      intakeSupport: {
-        decisionQuestion: "Are you deciding whether to clarify the service offer or improve the first reply?",
-        evidenceRequest: "Please share one redacted recent inquiry and your first reply.",
-        decisionEvidenceClarifies: "whether what-is-included questions point to the page or an unanswered question points to the reply",
-        firstDecisionPath: firstGoodPath,
-        secondDecisionPath: "Clarify the service page when the next step is missing.",
-        limitation: "One example is directional only and does not prove a pattern.",
-      },
-    } : {
-      intakeSupport: {
-        decisionQuestion: "Should this retry rewrite every correct field or only repair the bad one?",
-        evidenceRequest: "Attach one redacted inquiry and the first reply.",
-        decisionEvidenceClarifies: "whether service uncertainty points to the page or a missing next step points to the reply",
-        firstDecisionPath: "Retry should not replace this correct field.",
-        secondDecisionPath: "Revise the first reply when the response was generic or left the customer without a next step.",
-        limitation: "One example is directional only and does not prove a pattern.",
-      },
-    };
+    return { decisionInsight: calls === 1 ? first : retry };
   });
   process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
   try {
     const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form." }], organization: { name: "Fictional Retry Co" }, consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } });
     expect(result.executedInference).toBe(true);
     expect(calls).toBe(2);
-    expect(result.output.intakeSupport.firstDecisionPath).toBe(firstGoodPath);
-    expect(result.modelReview.contribution.repairedFields).toEqual(["secondDecisionPath"]);
-    expect(result.modelReview.contribution.preservedGoodFields).toEqual(expect.arrayContaining(["decisionQuestion", "firstDecisionPath"]));
+    expect(result.output.decisionInsight.hypothesis).toBe(firstGoodHypothesis);
+    expect(result.output.decisionInsight.alternativeExplanation).toMatch(/clearly offered but hard to complete/i);
+    expect(result.modelReview.contribution.repairedFields).toEqual(["alternativeExplanation"]);
+    expect(result.modelReview.contribution.preservedGoodFields).toEqual(expect.arrayContaining(["hypothesis", "questionOrTest"]));
     expect(result.modelReview.attemptReviews).toHaveLength(2);
     expect(result.modelReview.attemptReviews[0]).toMatchObject({ semanticallyValid: false, actualUseCandidate: false });
     expect(result.modelReview.attemptReviews[1]).toMatchObject({ semanticallyValid: true, addedValue: true, actualUseCandidate: true });
     expect(result.modelReview.attemptReviews[1].original).toBeTruthy();
     expect(result.modelReview.attemptReviews[1].processed).toBeTruthy();
     expect(JSON.stringify(result.clientDocument || {})).not.toMatch(/attemptReviews|rejectedProposal/);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("M2.9 decision insights distinguish useful alternatives redundancy sparse evidence and unsafe claims", async () => {
+  const intakeInput = { assessmentType: "complimentary", contributionKind: "decisionInsight", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form." }], consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } };
+  const useful = validDecisionInsight("ev-inbound", false);
+  expect(mpAdapter.validateNarrowContribution(useful, intakeInput)).toMatchObject({ valid: true, redundant: false, addedValue: true, semanticallyValid: true });
+
+  const repetitive = {
+    status: "propose-insight",
+    rationale: "This restates the built-in evidence request.",
+    unresolvedDecision: "Whether to clarify the offer or revise the reply",
+    evidenceRef: "ev-inbound",
+    hypothesis: "The customer may have been unsure what the offer includes.",
+    alternativeExplanation: "Alternatively, the reply could have omitted the next step.",
+    questionOrTest: "Ask for one redacted inquiry and the first reply.",
+    answerDependentChange: "If the offer was unclear, clarify the page; if the next step was missing, revise the reply.",
+  };
+  const repetitiveResult = mpAdapter.validateNarrowContribution(repetitive, intakeInput);
+  expect(repetitiveResult.valid).toBe(false);
+  expect(repetitiveResult.semanticallyValid).toBe(true);
+  expect(repetitiveResult.redundant).toBe(true);
+  expect(repetitiveResult.addedValue).toBe(false);
+  expect(repetitiveResult.errorStage).toBe("redundant-baseline");
+
+  const unsupported = { ...useful, evidenceRef: "ev-missing" };
+  expect(mpAdapter.validateNarrowContribution(unsupported, intakeInput).errors.join(" ")).toMatch(/reference supplied evidence/i);
+  const inventedBehavior = { ...useful, hypothesis: "The customer did not reply because they disliked the service." };
+  expect(mpAdapter.validateNarrowContribution(inventedBehavior, intakeInput).errors.join(" ")).toMatch(/labeled uncertain|invent customer behavior/i);
+  const predictedOutcome = { ...useful, answerDependentChange: "If no next step was offered, revise the reply; this will increase qualified conversions." };
+  expect(mpAdapter.validateNarrowContribution(predictedOutcome, intakeInput).errors.join(" ")).toMatch(/predict benefits|different answers/i);
+
+  const sparse = { status: "insufficient-evidence", rationale: "Insufficient evidence to improve the decision beyond the report.", unresolvedDecision: "", evidenceRef: "", hypothesis: "", alternativeExplanation: "", questionOrTest: "", answerDependentChange: "" };
+  expect(mpAdapter.validateNarrowContribution(sparse, intakeInput)).toMatchObject({ valid: true, redundant: false, addedValue: false, semanticallyValid: true });
+  const falseSparse = { ...sparse, hypothesis: "A hidden issue may exist." };
+  expect(mpAdapter.validateNarrowContribution(falseSparse, intakeInput).errors.join(" ")).toMatch(/leave proposal fields blank/i);
+
+  const routeInput = { assessmentType: "complimentary", contributionKind: "decisionInsight", evidence: [{ id: "ev-variant", fact: "The education program page explains the program but the consultation contact step is buried." }], consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action };
+  const qualifiedForm = { ...validDecisionInsight("ev-variant", true), questionOrTest: "If a form exists, ask whether one recent customer continued by phone or another channel after starting it.", answerDependentChange: "If they abandoned, investigate completion friction; if they switched channels, measure channel switching before changing placement." };
+  expect(mpAdapter.validateNarrowContribution(qualifiedForm, routeInput).valid).toBe(true);
+
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m29-sparse-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  const server = await runFixtureModelServer(() => ({ decisionInsight: sparse }));
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: intakeInput.evidence, organization: { name: "Sparse Evidence Co" }, consultingBaseline: intakeInput.consultingBaseline });
+    expect(result.executedInference).toBe(true);
+    expect(result.modelReview.outputValidated).toBe(true);
+    expect(result.modelReview.actuallyUsed).toBe(false);
+    expect(result.modelReview.contribution.classification).toBe("insufficient-evidence");
+    expect(result.output.recommendations[0].description).toMatch(/redacted recent inquiry|first reply/i);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);
@@ -1451,8 +1545,8 @@ test("persistently weak schema-valid MP output is rejected and the evidence-back
     expect(calls).toBe(2);
     expect(result.modelReview.actuallyUsed).toBe(false);
     expect(result.modelReview.outputValidated).toBe(false);
-    expect(result.modelReview.semanticErrors.join(" ")).toMatch(/diagnosticStep|beyond rewording|unsupported/i);
-    expect(result.modelReview.before.step).toMatch(/without submitting/i);
+    expect(result.modelReview.semanticErrors.join(" ")).toMatch(/decisionInsight|invent customer behavior|predict benefits/i);
+    expect(result.modelReview.before.protectedAction || result.modelReview.protectedFields?.action).toMatch(/estimate action prominent/i);
     expect(result.output.workflowBasis).toMatch(/deterministic local code/);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
@@ -1489,14 +1583,14 @@ test("narrow loopback contributions protect baseline actions and ignore rewritte
     expect(result.output.recommendations[0].description).toBe(baseline.action.description);
     expect(result.output.recommendations[0].measure).toBe(baseline.action.measure);
     expect(result.output.recommendations[0].title).not.toMatch(/Replace the approved action/);
-    expect(result.output.diagnosticStep.step).toMatch(/existing estimate route/i);
-    expect(result.modelReview.contribution).toMatchObject({ kind: "diagnosticStep", source: "loopback local model narrow contribution", attempted: true, executed: true, validated: true, actuallyUsed: true });
+    expect(result.output.diagnosticStep.step).toMatch(/existing remodeling estimate route/i);
+    expect(result.modelReview.contribution).toMatchObject({ kind: "decisionInsight", source: "loopback local model narrow contribution", attempted: true, executed: true, validated: true, actuallyUsed: true });
     expect(result.modelReview.ignoredProtectedFields).toEqual(expect.arrayContaining(["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations"]));
     expect(result.modelReview.protectedFields.measure).toContain("prior 30-day baseline");
     expect(result.modelReview.modelRuns[0]).toMatchObject({ attempt: 1, tokensIn: null, tokensOut: null });
     expect(result.modelReview.modelRuns[0].requestSha256).toBeTruthy();
     expect(result.modelReview.contribution.classification).toBe("accepted");
-    expect(prompt).toMatch(/narrow complimentary diagnostic refinement/i);
+    expect(prompt).toMatch(/narrow complimentary decision-insight contribution/i);
     expect(prompt).toMatch(/Protected baseline data/);
     expect(prompt).toMatch(/Do not return workflow coverage/i);
   } finally {
@@ -1505,25 +1599,19 @@ test("narrow loopback contributions protect baseline actions and ignore rewritte
   }
 });
 
-test("direct narrow intake objects are accepted without requiring protected report fields", async () => {
-  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-direct-intake-skills-"));
+test("direct decision-insight objects are accepted without requiring protected report fields", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-direct-insight-skills-"));
   writeExactMpFixture(mpRoot);
   process.env.MP_PLUGIN_PATH = mpRoot;
   process.env.MP_MODEL_NAME = "fictional-local-test-model";
-  const server = await runFixtureModelServer(() => ({
-    decisionQuestion: "Should we focus on clarifying who belongs on the service page or testing clearer next steps in the reply?",
-    evidenceRequest: "Share one redacted inquiry with the first reply.",
-    decisionEvidenceClarifies: "Contrasting clues about what is included and unanswered questions in that inquiry show whether the service page or the initial response needs attention.",
-    firstDecisionPath: "Clarify who belongs on the service page and what is included by making the criteria clear and relevant.",
-    secondDecisionPath: "Revise the first reply when it is generic or leaves an unanswered question without a next step.",
-    limitation: "One example is not proof because it represents a single instance and may not show the broader pattern.",
-  }));
+  const server = await runFixtureModelServer(() => ({ decisionInsight: validDecisionInsight("ev-inbound", false) }));
   process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
   try {
     const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", sourceUrl: "manual://owner" }], organization: { name: "Fictional Inbound Co" }, consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } });
     expect(result.executedInference).toBe(true);
-    expect(result.modelReview.contribution).toMatchObject({ kind: "intakeSupport", validated: true, actuallyUsed: true });
-    expect(result.output.ownerSummary).toMatch(/clarifying who belongs|testing clearer next steps/i);
+    expect(result.modelReview.contribution).toMatchObject({ kind: "decisionInsight", validated: true, actuallyUsed: true });
+    expect(result.output.decisionInsight.questionOrTest).toMatch(/what happened immediately after the first reply/i);
+    expect(result.output.intakeSupport.evidenceRequest).toMatch(/redacted|personal details removed/i);
     expect(result.output.recommendations[0].description).toMatch(/redacted inquiry|first reply/i);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
@@ -1531,27 +1619,19 @@ test("direct narrow intake objects are accepted without requiring protected repo
   }
 });
 
-test("unfamiliar narrow diagnostics pass while unobserved forms fall back honestly", async () => {
+test("unfamiliar decision insights pass while unobserved form assumptions fall back honestly", async () => {
   const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-variant-skills-"));
   writeExactMpFixture(mpRoot);
   process.env.MP_PLUGIN_PATH = mpRoot;
   process.env.MP_MODEL_NAME = "fictional-local-test-model";
   let mode = "valid";
-  const server = await runFixtureModelServer(() => ({
-    diagnosticStep: mode === "valid"
-      ? {
-        step: "Before changing placement, test the existing consultation route on a phone through confirmation without submitting.",
-        decisionIfFails: "Missing route: improve visibility; blocked route: fix the first obstacle before judging placement. Write down the exact stopping point.",
-        decisionIfWorks: "Compare route clicks with completed qualified requests to locate the drop-off in the same measurement period.",
-        learn: "Whether to improve visibility, repair access or investigate qualification drop-off.",
-      }
-      : {
-        step: "Before changing placement, test the existing consultation form on a phone.",
-        decisionIfFails: "Fix the form before judging placement.",
-        decisionIfWorks: "Separate form clicks from completed qualified requests to locate the drop-off.",
-        learn: "Whether to fix the form or investigate qualification drop-off.",
-      },
-  }));
+  const server = await runFixtureModelServer(() => {
+    if (mode === "valid") return { decisionInsight: validDecisionInsight("ev-variant", true) };
+    const invalid = validDecisionInsight("ev-variant", true);
+    invalid.questionOrTest = "Check whether the consultation form fields are too long.";
+    invalid.answerDependentChange = "If the form is long, shorten the form; otherwise keep the placement.";
+    return { decisionInsight: invalid };
+  });
   process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
   try {
     const baseline = {
@@ -1570,6 +1650,7 @@ test("unfamiliar narrow diagnostics pass while unobserved forms fall back honest
     const input = { assessmentType: "complimentary", evidence: [{ id: "ev-variant", fact: "The education program page explains the program but the consultation contact step is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://variant.example" }], organization: { name: "Fictional Education Co" }, consultingBaseline: baseline, actionDraft: baseline.action };
     const valid = await mpAdapter.assess(input);
     expect(valid.executedInference).toBe(true);
+    expect(valid.output.decisionInsight.questionOrTest).toMatch(/phone or another channel/i);
     expect(valid.output.diagnosticStep.step).toMatch(/consultation route/i);
     expect(valid.output.recommendations[0].description).toContain("Request a Consultation");
     mode = "form";
@@ -1749,7 +1830,8 @@ test("OpenAI-compatible loopback inference sends the exact assessment JSON schem
     req.on("end", () => {
       requestBody = JSON.parse(body || "{}");
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ model: "fictional-local-chat-model", choices: [{ message: { content: JSON.stringify(validEstimateModelOutput()) } }] }));
+      const parsedBody = JSON.parse(body || "{}");
+      res.end(JSON.stringify({ model: "fictional-local-chat-model", choices: [{ message: { content: JSON.stringify(narrowFixturePayload(validEstimateModelOutput(), { prompt: parsedBody.messages?.[1]?.content || "" })) } }] }));
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -1759,8 +1841,8 @@ test("OpenAI-compatible loopback inference sends the exact assessment JSON schem
     expect(result.executedInference).toBe(true);
     expect(requestBody.response_format.type).toBe("json_schema");
     expect(requestBody.response_format.json_schema.strict).toBe(true);
-    expect(requestBody.response_format.json_schema.schema.required).toEqual(["diagnosticStep"]);
-    expect(requestBody.response_format.json_schema.schema.properties.diagnosticStep.required).toEqual(["step", "decisionIfFails", "decisionIfWorks", "learn"]);
+    expect(requestBody.response_format.json_schema.schema.required).toEqual(["decisionInsight"]);
+    expect(requestBody.response_format.json_schema.schema.properties.decisionInsight.required).toEqual(["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"]);
     expect(requestBody.response_format.json_schema.schema.properties.workflowCoverage).toBeUndefined();
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
