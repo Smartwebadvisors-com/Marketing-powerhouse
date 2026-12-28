@@ -156,11 +156,35 @@ function compareTokens(value) {
   return new Set(compareText(value).split(" ").filter((token) => token.length > 2 && !COMPARE_STOP_WORDS.has(token)));
 }
 
+function distinctCriticalDetails(candidate, existing) {
+  const original = [candidate, existing].map((value) => String(value || "").toLowerCase());
+  const numbers = original.map((text) => new Set((text.match(/\b\d+(?:[,.]\d+)?\b/g) || []).map((item) => item.replace(/,/g, ""))));
+  if (numbers[0].size && numbers[1].size && [...numbers[0]].some((item) => !numbers[1].has(item))) return true;
+  const devices = original.map((text) => new Set((text.match(/\b(?:mobile|desktop|tablet|phone)\b/g) || [])));
+  if (devices[0].size && devices[1].size && [...devices[0]].some((item) => !devices[1].has(item))) return true;
+  const actor = original.map((text) => (text.match(/\b(?:owner|staff|team|employee)\b/g) || []).join(" "));
+  if (actor[0] && actor[1] && actor[0] !== actor[1]) return true;
+  const labels = ["measure", "stop rule", "resources/cost", "owner"];
+  return labels.some((label) => {
+    const segments = original.map((text) => {
+      const match = text.match(new RegExp(`${label.replace("/", "\/")}:\\s*([^.]+)`));
+      return match ? compareText(match[1]) : "";
+    });
+    if (!segments[0] || !segments[1] || segments[0] === segments[1]) return false;
+    const left = new Set(segments[0].split(" ").filter((token) => token.length > 2 && !COMPARE_STOP_WORDS.has(token)));
+    const right = new Set(segments[1].split(" ").filter((token) => token.length > 2 && !COMPARE_STOP_WORDS.has(token)));
+    if (!left.size || !right.size) return true;
+    const overlap = [...left].filter((token) => right.has(token)).length;
+    return overlap / Math.min(left.size, right.size) < 0.75;
+  });
+}
+
 export function clientTextRepeat(candidate, existing) {
   const left = compareText(candidate);
   const right = compareText(existing);
   if (!left || !right) return false;
   if (left === right) return true;
+  if (distinctCriticalDetails(candidate, existing)) return false;
   const leftTokens = compareTokens(candidate);
   const rightTokens = compareTokens(existing);
   if (!leftTokens.size || !rightTokens.size) return false;

@@ -407,6 +407,8 @@ test('paid fallback keeps every 30/60/90 row measurable and frames missing evide
 test('generated document dedupe removes paraphrased repeats but preserves distinct evidence details', () => {
   expect(clientTextRepeat('Track inquiry to appointment, estimate and job won before crediting the page change.', 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.')).toBe(true);
   expect(clientTextRepeat('Record source, service and qualified status for each inquiry.', 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.')).toBe(false);
+  expect(clientTextRepeat('Days 1–30: place the estimate action first. Owner: owner. Measure: compare qualified inquiries. Stop rule: pause if quality drops.', 'Days 31–60: place the estimate action first. Owner: owner. Measure: compare qualified inquiries. Stop rule: expand only after outcomes are recorded.')).toBe(false);
+  expect(clientTextRepeat('The mobile estimate button is below the service details, so phone visitors may miss it.', 'The desktop estimate button is below the service details, so desktop visitors may miss it.')).toBe(false);
   const state = seedDemoState();
   const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
   const review = complimentaryReview(state, org);
