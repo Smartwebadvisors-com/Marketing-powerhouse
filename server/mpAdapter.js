@@ -789,10 +789,10 @@ function clausePolarityMatches(evidenceText, claimText) {
 
 
 function ownerSummaryClaimPieces(summary) {
-  return String(summary || "")
-    .split(/[.!?\n]+/)
+  return (String(summary || "").match(/[^.!?\n]+[.!?]?/g) || [])
     .map((item) => item.trim())
     .filter((item) => item.length >= 24)
+    .filter((item) => !/[?？]$/.test(item))
     .filter((item) => !/\b(?:what|which|who|how|why)\b/i.test(item))
     .filter((item) => /\b(?:is|are|was|were|has|have|shows?|means?|because|causing|losing|lost|problem|issue|weak|poor|slow|missing|broken|buried|clear|easy|hard)\b/i.test(item));
 }
@@ -1151,6 +1151,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
     ...overrides,
   });
   let retryFeedback = "";
+  let firstAttemptErrors = [];
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     let envelope;
     try {
@@ -1225,6 +1226,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
       before: semantic.before,
       after: semantic.after,
     });
+    if (firstAttemptErrors.length) qualityReview.firstAttemptErrors = firstAttemptErrors;
     if (!errors.length) {
       return {
         ok: true,
@@ -1245,6 +1247,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
       };
     }
     if (attempt === 1) {
+      firstAttemptErrors = errors;
       retryFeedback = errors.join("; ");
       continue;
     }

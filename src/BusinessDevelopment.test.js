@@ -286,6 +286,36 @@ test('accepted MP output is routed once across observations action measurement a
 
 });
 
+test('accepted structured intake MP output asks the direct choice and evidence request once', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'inboundreviewrequest');
+  const review = complimentaryReview(state, org);
+  const question = 'Are you deciding whether to change the page or improve the first follow-up reply?';
+  const evidenceRequest = 'Please send one redacted recent inquiry and your first reply.';
+  const merged = mergeAdapterOutputs(review, {
+    integration: { marketingPowerhouse: { executedInference: true } },
+    mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 2, reason: 'validated useful addition used' },
+    mpOutput: {
+      ownerSummary: question,
+      evidenceFindings: [],
+      recommendations: [{
+        title: 'Choose the useful evidence',
+        description: `${evidenceRequest} Use it to clarify whether the page message or the first response needs attention and decide whether to clarify the page offer or test a different first reply. One example is directional only and does not prove a pattern.`,
+        measure: 'No business result is claimed until the owner chooses the decision and supplies this evidence.',
+        evidenceIds: [review.sources?.[0]?.evidenceId || 'ev1'],
+        hypotheses: [],
+      }],
+    },
+  });
+  const text = merged.sections.join('\n');
+  const occurrences = (needle) => (text.match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
+  expect(occurrences(question)).toBe(1);
+  expect(occurrences(evidenceRequest)).toBe(1);
+  expect(occurrences('One example is directional only and does not prove a pattern.')).toBe(1);
+  expect(text).not.toMatch(/previous reviews|response time|audit|diagnos/i);
+  expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
+});
+
 test('unvalidated or weak MP output does not replace the stronger baseline document', () => {
   const merged = mergeAdapterOutputs({
     type: 'complimentary',

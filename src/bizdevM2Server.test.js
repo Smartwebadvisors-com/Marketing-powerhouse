@@ -800,6 +800,7 @@ test("semantic MP quality gate retries once and uses stronger validated complime
     expect(result.executedInference).toBe(true);
     expect(calls).toBe(2);
     expect(result.modelReview).toMatchObject({ modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 2 });
+    expect(result.modelReview.firstAttemptErrors.join(" ")).toMatch(/diagnosticStep|unsupported audit|response time/);
     expect(result.output.recommendations[0].description).toContain("Request a Remodeling Estimate");
     expect(result.output.recommendations[0].measure).toMatch(/prior 30-day baseline/);
     expect(prompts[1]).toMatch(/diagnosticStep|unsupported audit|response time/);
