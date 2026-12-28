@@ -1119,6 +1119,32 @@ test("narrow loopback contributions protect baseline actions and ignore rewritte
   }
 });
 
+test("direct narrow intake objects are accepted without requiring protected report fields", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-direct-intake-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  const server = await runFixtureModelServer(() => ({
+    decisionQuestion: "Should we focus on clarifying who belongs on the service page or testing clearer next steps in the reply?",
+    evidenceRequest: "Share one redacted inquiry with the first reply.",
+    decisionEvidenceClarifies: "Contrasting clues about fit and next steps in that inquiry show whether the service page or the initial response needs attention.",
+    firstDecisionPath: "Clarify who belongs on the service page by making the criteria clear and relevant.",
+    secondDecisionPath: "Test clearer next steps in the reply by refining the call to action based on the inquiry.",
+    limitation: "One example is not proof because it represents a single instance and may not show the broader pattern.",
+  }));
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", sourceUrl: "manual://owner" }], organization: { name: "Fictional Inbound Co" }, consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } });
+    expect(result.executedInference).toBe(true);
+    expect(result.modelReview.contribution).toMatchObject({ kind: "intakeSupport", validated: true, actuallyUsed: true });
+    expect(result.output.ownerSummary).toMatch(/clarifying who belongs|testing clearer next steps/i);
+    expect(result.output.recommendations[0].description).toMatch(/redacted inquiry|first reply/i);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
 test("unfamiliar narrow diagnostics pass while unobserved forms fall back honestly", async () => {
   const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-variant-skills-"));
   writeExactMpFixture(mpRoot);

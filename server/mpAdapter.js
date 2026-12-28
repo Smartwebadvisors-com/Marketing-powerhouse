@@ -1116,13 +1116,21 @@ function extractNarrowContribution(parsed, input = {}) {
   const kind = narrowContributionKind(input);
   const source = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   let contribution = source[kind];
+  const directRequired = {
+    intakeSupport: ["decisionQuestion", "evidenceRequest", "decisionEvidenceClarifies", "firstDecisionPath", "secondDecisionPath", "limitation"],
+    diagnosticStep: ["step", "decisionIfFails", "decisionIfWorks", "learn"],
+    decisionSupport: ["mainBottleneck", "decisionTradeoff", "missingEvidenceDecision", "walkthroughFocus"],
+  }[kind] || [];
+  if ((!contribution || typeof contribution !== "object" || Array.isArray(contribution)) && directRequired.every((key) => typeof source[key] === "string" && source[key].trim())) {
+    contribution = Object.fromEntries(directRequired.map((key) => [key, source[key]]));
+  }
   if ((!contribution || typeof contribution !== "object" || Array.isArray(contribution)) && kind === "decisionSupport" && (source.ownerSummary || source.tradeoffs || source.missingDecisionEvidence || source.agenda)) {
     contribution = legacyDecisionSupport(source);
   }
   if (!contribution || typeof contribution !== "object" || Array.isArray(contribution)) {
     return { ok: false, errors: [`${kind} narrow contribution is required`], ignoredProtectedFields: [] };
   }
-  const ignoredProtectedFields = Object.keys(source).filter((key) => key !== kind && ["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations", "tradeoffs", "planActions", "missingDecisionEvidence", "agenda"].includes(key));
+  const ignoredProtectedFields = Object.keys(source).filter((key) => key !== kind && !directRequired.includes(key) && ["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations", "tradeoffs", "planActions", "missingDecisionEvidence", "agenda"].includes(key));
   return { ok: true, kind, contribution, ignoredProtectedFields };
 }
 
