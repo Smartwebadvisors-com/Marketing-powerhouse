@@ -683,7 +683,7 @@ function estimateBaseline() {
     unknowns: ["Qualified inquiry baseline is missing."],
     questions: ["Which inquiries count as qualified?"],
     priorities: [{ title: "Make the estimate action prominent", rationale: "The contact step is buried.", evidenceRefs: ["ev-model"] }],
-    plan: [{ phase: "30 days", action: "Add the estimate action.", owner: "Owner", resources: "One hour", measure: "Track baseline", stopRule: "Stop if quality drops.", evidenceRefs: ["ev-model"] }],
+    plan: [{ phase: "30 days", action: "Add the estimate action.", owner: "Owner", resources: "One hour, one working session and one review meeting", measure: "Track baseline", stopRule: "Stop if quality drops.", evidenceRefs: ["ev-model"] }],
     goal: "Decide whether to improve qualified estimate inquiries",
   };
 }
@@ -855,6 +855,25 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     const supportedBudgetOutput = { ...validPaidModelOutput(), ownerSummary: "The owner-reported $500 monthly budget should stay fixed while the estimate action is tested." };
     const supportedBudgetGate = mpAdapter.evaluateConsultingQuality(supportedBudgetOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported a $500 monthly budget." }] });
     expect(supportedBudgetGate.errors.join(" ")).not.toMatch(/financial quantity/i);
+
+    const partialMoneyOutput = { ...validPaidModelOutput(), ownerSummary: "Keep the test within a $50 budget." };
+    const partialMoneyGate = mpAdapter.evaluateConsultingQuality(partialMoneyOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported a $500 monthly budget." }] });
+    expect(partialMoneyGate.errors.join(" ")).toMatch(/financial quantity/i);
+
+    const partialPercentOutput = { ...validPaidModelOutput(), ownerSummary: "Expect 0% change." };
+    const partialPercentGate = mpAdapter.evaluateConsultingQuality(partialPercentOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported 20% growth." }] });
+    expect(partialPercentGate.errors.join(" ")).toMatch(/financial quantity/i);
+
+    const reformattedMoneyOutput = { ...validPaidModelOutput(), ownerSummary: "Keep the test within the owner-reported $1500 budget." };
+    const reformattedMoneyGate = mpAdapter.evaluateConsultingQuality(reformattedMoneyOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported a $1,500 budget." }] });
+    expect(reformattedMoneyGate.errors.join(" ")).not.toMatch(/financial quantity/i);
+
+    for (const resources of ["two owner hours weekly", "2-hour weekly setup"]) {
+      const unsupportedTimeOutput = validPaidModelOutput();
+      unsupportedTimeOutput.planActions[0].resources = resources;
+      const unsupportedTimeGate = mpAdapter.evaluateConsultingQuality(unsupportedTimeOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] });
+      expect(unsupportedTimeGate.errors.join(" ")).toMatch(/invents unsupported owner time/i);
+    }
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);
