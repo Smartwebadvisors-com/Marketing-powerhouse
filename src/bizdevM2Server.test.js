@@ -842,6 +842,23 @@ test("baseline-repeat MP rewording is rejected while an evidence-grounded implem
   expect(unfamiliarGate.valid).toBe(true);
 });
 
+test("intake targeted questions in the owner summary can satisfy the useful-addition gate", () => {
+  const output = validIntakeModelOutput();
+  output.ownerSummary = "Which one decision should this review help you make first: adjust page messaging or improve owner follow-up?";
+  const copiedAction = {
+    title: output.recommendations[0].title,
+    description: output.recommendations[0].description,
+    measure: output.recommendations[0].measure,
+    hypotheses: [],
+  };
+  const gate = mpAdapter.evaluateConsultingQuality(output, {
+    assessmentType: "complimentary",
+    consultingBaseline: { intakeOnly: true, action: copiedAction, questions: ["What decision should this review help you make?"], unknowns: [] },
+    evidence: [{ id: "ev-model" }],
+  });
+  expect(gate.errors.join(" ")).not.toMatch(/beyond rewording/);
+});
+
 test("persistently weak schema-valid MP output is rejected and the evidence-backed baseline is preserved", async () => {
   const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-weak-skills-"));
   writeExactMpFixture(mpRoot);

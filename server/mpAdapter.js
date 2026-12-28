@@ -567,8 +567,10 @@ function safeStrings(value) {
   return (Array.isArray(value) ? value : []).filter((item) => typeof item === "string");
 }
 
-function consultingOutputText(output) {
+function consultingOutputText(output, input = {}) {
+  const intakeTargetedQuestion = input.consultingBaseline?.intakeOnly ? [output?.ownerSummary] : [];
   return [
+    ...intakeTargetedQuestion,
     ...safeObjects(output?.recommendations).flatMap((item) => [item.title, item.description, item.measure, ...safeStrings(item.hypotheses)]),
     ...safeStrings(output?.tradeoffs),
     ...safeObjects(output?.planActions).flatMap((item) => [item.action, item.owner, item.resources, item.measure, item.decisionRule]),
@@ -605,7 +607,7 @@ function usefulConsultingClause(clause) {
 function hasUsefulEvidenceGroundedAddition(output, input = {}) {
   const baselineText = consultingBaselineText(input);
   const baseline = new Set(significantTokens(baselineText, 0));
-  return outputClausePieces(consultingOutputText(output)).some((clause) => {
+  return outputClausePieces(consultingOutputText(output, input)).some((clause) => {
     if (!usefulConsultingClause(clause)) return false;
     if (clauseNoveltyRatio(clause, baselineText) < 0.45) return true;
     let streak = 0;
