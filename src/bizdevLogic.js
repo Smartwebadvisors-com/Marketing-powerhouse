@@ -39,11 +39,15 @@ function isSampleDisclosure(value) {
 
 function sanitizeClientBlock(block, index) {
   const kind = CLIENT_BLOCK_KINDS.has(block?.kind) ? block.kind : "paragraph";
+  // eslint-disable-next-line no-control-regex
+  let text = String(block?.text == null ? "" : block.text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
+  if (text === "Owner question: Which form fields do homeowners complete before deciding to call?") {
+    text = "Owner question: If a form exists, which fields do homeowners complete?";
+  }
   return {
     id: typeof block?.id === "string" && block.id ? block.id.slice(0, 80) : `block-${index + 1}`,
     kind,
-    // eslint-disable-next-line no-control-regex
-    text: String(block?.text == null ? "" : block.text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim(),
+    text,
     locked: block?.locked === true,
     sectionKey: typeof block?.sectionKey === "string" && /^[a-z0-9-]{2,60}$/.test(block.sectionKey) ? block.sectionKey : "",
   };

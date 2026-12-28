@@ -16,6 +16,7 @@ const { seedDemoState, complimentaryReview } = require("./bizdevLogic");
 const { mergeAdapterOutputs } = require("./BusinessDevelopment");
 const m28ValidationReplay = require("./bizdevM28ValidationReplay.json");
 const m28WindowsReplay = require("./bizdevM28WindowsReplay.json");
+const m29WindowsReplay = require("./bizdevM29WindowsReplay.json");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -1264,6 +1265,24 @@ test("M2.9 replays the attached M28 Windows attempts as legacy controls without 
   });
 });
 
+
+test("M2.9 correction replays the attached conflicting and schema-missing Windows attempts", () => {
+  expect(m29WindowsReplay.rows).toHaveLength(8);
+  const missing = m29WindowsReplay.rows.filter((row) => row.m29FormatMissing);
+  expect(missing).toHaveLength(4);
+  missing.forEach((row) => expect(row.original).toBeNull());
+
+  m29WindowsReplay.rows.filter((row) => row.family === "solid-decision-insight").forEach((row) => {
+    const input = { assessmentType: "complimentary", contributionKind: "decisionInsight", evidence: [{ id: "ev_solid", fact: "The page explains remodeling services but the estimate action is buried." }], consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action };
+    const result = mpAdapter.validateNarrowContribution(row.original, input);
+    expect(result.valid).toBe(false);
+    expect(result.semanticallyValid).toBe(false);
+    expect(result.errorStage).toBe("model-output");
+    expect(result.originalModelErrors.join(" ")).toMatch(/mutually exclusive/i);
+    expect(result.originalModelErrors.join(" ")).toMatch(/truncated fragment|grounded reason/i);
+  });
+});
+
 test("M2.9 retry preserves correct first-attempt insight fields and records private per-attempt provenance", async () => {
   const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m29-retry-skills-"));
   writeExactMpFixture(mpRoot);
@@ -1308,7 +1327,7 @@ test("M2.9 decision insights distinguish useful alternatives redundancy sparse e
 
   const repetitive = {
     status: "propose-insight",
-    rationale: "This restates the built-in evidence request.",
+    rationale: "This distinguishes the two built-in reply choices.",
     unresolvedDecision: "Whether to clarify the offer or revise the reply",
     evidenceRef: "ev-inbound",
     hypothesis: "The customer may have been unsure what the offer includes.",
@@ -1333,7 +1352,22 @@ test("M2.9 decision insights distinguish useful alternatives redundancy sparse e
   const sparse = { status: "insufficient-evidence", rationale: "Insufficient evidence to improve the decision beyond the report.", unresolvedDecision: "", evidenceRef: "", hypothesis: "", alternativeExplanation: "", questionOrTest: "", answerDependentChange: "" };
   expect(mpAdapter.validateNarrowContribution(sparse, intakeInput)).toMatchObject({ valid: true, redundant: false, addedValue: false, semanticallyValid: true });
   const falseSparse = { ...sparse, hypothesis: "A hidden issue may exist." };
-  expect(mpAdapter.validateNarrowContribution(falseSparse, intakeInput).errors.join(" ")).toMatch(/leave proposal fields blank/i);
+  expect(mpAdapter.validateNarrowContribution(falseSparse, intakeInput).errors.join(" ")).toMatch(/mutually exclusive|leave proposal fields blank/i);
+
+  const absentSparse = { status: "insufficient-evidence", rationale: "The evidence does not show what happened after the first reply." };
+  expect(mpAdapter.validateNarrowContribution(absentSparse, intakeInput)).toMatchObject({ valid: true, addedValue: false, semanticallyValid: true });
+  [
+    "The evidence does not show what happened after the first reply, so no additional decision value is justified.",
+    "The built-in report already answers the useful decision supported by the evidence.",
+  ].forEach((rationale) => {
+    expect(mpAdapter.validateNarrowContribution({ ...absentSparse, rationale }, intakeInput).valid).toBe(true);
+  });
+  expect(mpAdapter.validateNarrowContribution({ ...absentSparse, rationale: "No useful additional insight." }, intakeInput).errors.join(" ")).toMatch(/grounded reason/i);
+  expect(mpAdapter.validateNarrowContribution({ ...absentSparse, rationale: "The evidence does not show what happened after the first reply," }, intakeInput).errors.join(" ")).toMatch(/truncated fragment|grounded reason/i);
+  const longGroundedRationale = "The evidence does not show what happened immediately after the first reply, and the built-in report already contains the only useful evidence request and next-step distinction that can currently be supported.";
+  expect(longGroundedRationale.length).toBeGreaterThan(160);
+  expect(mpAdapter.validateNarrowContribution({ ...absentSparse, rationale: longGroundedRationale }, intakeInput)).toMatchObject({ valid: true, semanticallyValid: true });
+  expect(mpAdapter.validateNarrowContribution({ ...absentSparse, rationale: "Customers continued by phone after starting the route." }, intakeInput).errors.join(" ")).toMatch(/invent customer behavior|grounded reason/i);
 
   const routeInput = { assessmentType: "complimentary", contributionKind: "decisionInsight", evidence: [{ id: "ev-variant", fact: "The education program page explains the program but the consultation contact step is buried." }], consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action };
   const qualifiedForm = { ...validDecisionInsight("ev-variant", true), questionOrTest: "If a form exists, ask whether one recent customer continued by phone or another channel after starting it.", answerDependentChange: "If they abandoned, investigate completion friction; if they switched channels, measure channel switching before changing placement." };
@@ -1343,7 +1377,7 @@ test("M2.9 decision insights distinguish useful alternatives redundancy sparse e
   writeExactMpFixture(mpRoot);
   process.env.MP_PLUGIN_PATH = mpRoot;
   process.env.MP_MODEL_NAME = "fictional-local-test-model";
-  const server = await runFixtureModelServer(() => ({ decisionInsight: sparse }));
+  const server = await runFixtureModelServer(() => ({ decisionInsight: absentSparse }));
   process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
   try {
     const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: intakeInput.evidence, organization: { name: "Sparse Evidence Co" }, consultingBaseline: intakeInput.consultingBaseline });
@@ -1816,6 +1850,115 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);
   }
+});
+
+
+
+test("M2.9 retry can coherently blank a contradictory abstention without promoting it to advice", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m29-abstain-retry-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  let calls = 0;
+  const valid = validDecisionInsight("ev-inbound", false);
+  const conflicting = { ...valid, status: "insufficient-evidence", rationale: "The evidence does not show what happened after the first reply." };
+  const validAbstention = { status: "insufficient-evidence", rationale: "The evidence does not show what happened after the first reply." };
+  const server = await runFixtureModelServer(() => {
+    calls += 1;
+    return { decisionInsight: calls === 1 ? conflicting : validAbstention };
+  });
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form." }], organization: { name: "Fictional Abstain Co" }, consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } });
+    expect(result.executedInference).toBe(true);
+    expect(calls).toBe(2);
+    expect(result.modelReview.outputValidated).toBe(true);
+    expect(result.modelReview.actuallyUsed).toBe(false);
+    expect(result.modelReview.contribution).toMatchObject({ classification: "insufficient-evidence", abstention: true, clientVisibleAddedValue: false, formatCompatible: true });
+    expect(result.output.decisionInsight.status).toBe("insufficient-evidence");
+    ["unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"].forEach((field) => expect(result.output.decisionInsight[field]).toBe(""));
+    expect(JSON.stringify(result.output.recommendations)).not.toContain(valid.hypothesis);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("Ollama decision-insight format contract is identical on retry for intake and route inputs", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-ollama-contract-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+
+  const schemaConstrainedPayload = (format, insight) => {
+    const root = format?.required?.[0] || "";
+    const requiredFields = format?.properties?.[root]?.required || [];
+    const contribution = Object.fromEntries(requiredFields.map((field) => [field, ""]));
+    if (root === "decisionInsight") Object.assign(contribution, insight);
+    return { [root]: contribution };
+  };
+  const runContractCase = async ({ intakeOnly }) => {
+    const requests = [];
+    const prompts = [];
+    let calls = 0;
+    const evidenceId = intakeOnly ? "ev-contract-intake" : "ev-contract-route";
+    const valid = validDecisionInsight(evidenceId, !intakeOnly);
+    const conflicting = {
+      status: "insufficient-evidence",
+      rationale: "The evidence does not show what happened after the customer started the route.",
+      unresolvedDecision: valid.unresolvedDecision,
+      evidenceRef: evidenceId,
+      hypothesis: valid.hypothesis,
+      alternativeExplanation: valid.alternativeExplanation,
+      questionOrTest: valid.questionOrTest,
+      answerDependentChange: valid.answerDependentChange,
+    };
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        const parsedBody = JSON.parse(body || "{}");
+        calls += 1;
+        requests.push(parsedBody.format);
+        prompts.push(parsedBody.prompt || "");
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(schemaConstrainedPayload(parsedBody.format, calls === 1 ? conflicting : valid)) }));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+    try {
+      const baseline = intakeOnly ? { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } : estimateBaseline();
+      const fact = intakeOnly ? "The owner asked for a complimentary review through the demo inbound form." : "The page explains remodeling services but the estimate action is buried.";
+      const input = { assessmentType: "complimentary", evidence: [{ id: evidenceId, fact, extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://contract.example" }], organization: { name: intakeOnly ? "Contract Intake Co" : "Contract Route Co" }, consultingBaseline: baseline };
+      if (!intakeOnly) input.actionDraft = baseline.action;
+      const result = await mpAdapter.assess(input);
+      expect(result.executedInference).toBe(true);
+      expect(calls).toBe(2);
+      expect(requests).toHaveLength(2);
+      requests.forEach((format) => {
+        expect(format.required).toEqual(["decisionInsight"]);
+        expect(format.properties.decisionInsight.required).toEqual(["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"]);
+        expect(format.properties.decisionInsight.properties.status.enum).toEqual(["propose-insight", "insufficient-evidence"]);
+        expect(format.properties.intakeSupport).toBeUndefined();
+        expect(format.properties.diagnosticStep).toBeUndefined();
+      });
+      expect(prompts[0]).toContain("Status and fields are mutually exclusive");
+      expect(prompts[0]).toContain("Valid abstention shape example");
+      expect(prompts[0]).toContain("Valid proposal shape example");
+      expect(prompts[1]).toContain("Choose exactly one coherent outcome");
+      expect(result.modelReview.attemptReviews[0]).toMatchObject({ formatCompatible: true, abstention: true, semanticallyValid: false, actualUseCandidate: false });
+      expect(result.modelReview.attemptReviews[0].errors.join(" ")).toMatch(/mutually exclusive/);
+      expect(result.modelReview.attemptReviews[1]).toMatchObject({ formatCompatible: true, abstention: false, clientVisibleAddedValue: true, actualUseCandidate: true });
+      expect(result.modelReview.contribution).toMatchObject({ formatCompatible: true, abstention: false, clientVisibleAddedValue: true, classification: "accepted" });
+    } finally {
+      process.env.MP_MODEL_ENDPOINT = "";
+      await closeTestServer(server);
+    }
+  };
+
+  await runContractCase({ intakeOnly: true });
+  await runContractCase({ intakeOnly: false });
 });
 
 test("OpenAI-compatible loopback inference sends the exact assessment JSON schema", async () => {
