@@ -734,7 +734,7 @@ function validPaidModelOutput() {
     tradeoffs: ["Focus owner time on the estimate action first and delay broader spending until the baseline shows whether it helps."],
     planActions: [
       { phase: "30 days", action: "Place the prominent “Request a Remodeling Estimate” button and set up source, service and qualified-status tracking.", owner: "Owner with Larry guiding setup", resources: "One working session and existing website access", measure: "Record qualified estimate inquiries weekly and compare with the prior 30-day baseline.", decisionRule: "If tracking is incomplete after one week, fix tracking before judging the page change.", evidenceIds: ["ev-model"] },
-      { phase: "60 days", action: "Review inquiry quality and adjust only the button placement or wording.", owner: "Owner", resources: "Thirty minutes weekly", measure: "Compare qualified estimate inquiries and quality against the first 30 days.", decisionRule: "If qualified inquiries are flat or down, pause expansion and review tracking and placement.", evidenceIds: ["ev-model"] },
+      { phase: "60 days", action: "Review inquiry quality and adjust only the button placement or wording.", owner: "Owner", resources: "One hour weekly", measure: "Compare qualified estimate inquiries and quality against the first 30 days.", decisionRule: "If qualified inquiries are flat or down, pause expansion and review tracking and placement.", evidenceIds: ["ev-model"] },
       { phase: "90 days", action: "Document, expand or stop the change based on the measured outcome.", owner: "Owner and Larry", resources: "One review meeting", measure: "Compare the full 60-day test period with the prior baseline.", decisionRule: "Expand only if qualified inquiries improve without quality loss; otherwise stop or revise.", evidenceIds: ["ev-model"] },
     ],
     missingDecisionEvidence: ["A qualified-inquiry baseline is missing; without it Larry cannot decide whether the change worked."],
@@ -834,6 +834,57 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     const missingEvidenceGate = mpAdapter.evaluateConsultingQuality({ ...validPaidModelOutput(), missingDecisionEvidence: [] }, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] });
     expect(missingEvidenceGate.valid).toBe(false);
     expect(missingEvidenceGate.errors.join(" ")).toMatch(/decision it prevents/i);
+
+    const duplicatePhaseOutput = validPaidModelOutput();
+    duplicatePhaseOutput.planActions[1].phase = "30 days";
+    const duplicateValidation = mpAdapter.validateInferenceOutput(duplicatePhaseOutput, [{ id: "ev-model" }], { assessmentType: "paid" });
+    expect(duplicateValidation.valid).toBe(false);
+    expect(duplicateValidation.errors.join(" ")).toMatch(/each phase exactly once/i);
+
+    const inventedBudgetOutput = validPaidModelOutput();
+    inventedBudgetOutput.planActions[0].resources = "$500 budget and two hours weekly";
+    const inventedBudgetGate = mpAdapter.evaluateConsultingQuality(inventedBudgetOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] });
+    expect(inventedBudgetGate.valid).toBe(false);
+    expect(inventedBudgetGate.errors.join(" ")).toMatch(/invented budget|invents unsupported owner time/i);
+
+    const inventedPercentOutput = { ...validPaidModelOutput(), ownerSummary: "Expect 20% more inquiries." };
+    const inventedPercentGate = mpAdapter.evaluateConsultingQuality(inventedPercentOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] });
+    expect(inventedPercentGate.valid).toBe(false);
+    expect(inventedPercentGate.errors.join(" ")).toMatch(/financial quantity/i);
+
+    const supportedBudgetOutput = { ...validPaidModelOutput(), ownerSummary: "The owner-reported $500 monthly budget should stay fixed while the estimate action is tested." };
+    const supportedBudgetGate = mpAdapter.evaluateConsultingQuality(supportedBudgetOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported a $500 monthly budget." }] });
+    expect(supportedBudgetGate.errors.join(" ")).not.toMatch(/financial quantity/i);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("OpenAI-compatible loopback inference sends the exact assessment JSON schema", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-chat-schema-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-chat-model";
+  let requestBody = null;
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      requestBody = JSON.parse(body || "{}");
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ model: "fictional-local-chat-model", choices: [{ message: { content: JSON.stringify(validEstimateModelOutput()) } }] }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/chat/completions`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
+    expect(result.executedInference).toBe(true);
+    expect(requestBody.response_format.type).toBe("json_schema");
+    expect(requestBody.response_format.json_schema.strict).toBe(true);
+    expect(requestBody.response_format.json_schema.schema.required).toEqual(expect.arrayContaining(["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations"]));
+    expect(requestBody.response_format.json_schema.schema.properties.recommendations.items.required).toEqual(expect.arrayContaining(["title", "description", "measure", "evidenceIds", "hypotheses"]));
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);

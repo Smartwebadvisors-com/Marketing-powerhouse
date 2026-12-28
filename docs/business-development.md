@@ -206,7 +206,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2.5 AI-quality follow-up: 12 passed, 12 total; 123 passed, 123 total; no Jest open-handle warning
+# Milestone 2.5 AI-quality follow-up: 12 passed, 12 total; 124 passed, 124 total; no Jest open-handle warning
 
 npm run build
 # Compiled successfully

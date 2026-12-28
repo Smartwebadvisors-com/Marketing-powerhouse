@@ -61,6 +61,10 @@ export function mergeAdapterOutputs(content, data) {
     });
     if (content.type === "paid") {
       (data.mpOutput.tradeoffs || []).forEach((item) => insertion.push({ kind: "bullet", text: `Trade-off: ${item}` }));
+      const ownerGoal = String(content.intake?.goal || "").trim();
+      const normalizedGoal = ownerGoal.toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "");
+      const goalIncluded = ownerGoal && insertion.some((block) => String(block.text || "").toLowerCase().replace(/\s+/g, " ").includes(normalizedGoal));
+      if (ownerGoal && !goalIncluded) insertion.unshift({ kind: "paragraph", text: `The decision facing you: ${ownerGoal}` });
       clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "decision-recommendation", "Decision and recommendation", insertion);
       if ((data.mpOutput.planActions || []).length === 3) {
         clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "plan", "30/60/90-day action plan", [

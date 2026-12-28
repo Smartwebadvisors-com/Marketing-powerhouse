@@ -259,6 +259,7 @@ test('validated paid MP output uses semantic section keys for decision plan miss
   const merged = mergeAdapterOutputs({
     type: 'paid',
     unknowns: [],
+    intake: { goal: 'Decide whether to increase qualified remodeling inquiries' },
     clientDocument: { blocks: [
       { kind: 'heading', text: 'Decision and recommendation', sectionKey: 'decision-recommendation' },
       { kind: 'paragraph', text: 'Baseline decision' },
@@ -287,6 +288,8 @@ test('validated paid MP output uses semantic section keys for decision plan miss
     },
   });
   const text = merged.sections.join(' ');
+  expect(text).toContain('The decision facing you: Decide whether to increase qualified remodeling inquiries');
+  expect(text.indexOf('The decision facing you:')).toBeLessThan(text.indexOf('first supported bottleneck'));
   expect(text).toContain('first supported bottleneck');
   expect(text).toContain('Trade-off: Delay broader spending');
   expect(text).toContain('30 days: Place action and tracking');

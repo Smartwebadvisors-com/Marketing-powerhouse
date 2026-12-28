@@ -498,10 +498,17 @@ function validateInferenceOutput(output, evidence, input = {}) {
   if (paid) {
     if (!Array.isArray(output?.tradeoffs) || !output.tradeoffs.length) errors.push("paid output must name practical tradeoffs");
     if (!Array.isArray(output?.planActions) || output.planActions.length !== 3) errors.push("paid output must contain exactly three 30/60/90 planActions");
+    const phaseNumbers = [];
     (output?.planActions || []).forEach((item, index) => {
       ["phase", "action", "owner", "resources", "measure", "decisionRule"].forEach((field) => { if (!String(item?.[field] || "").trim()) errors.push(`planActions[${index}].${field} is required`); });
       if (!Array.isArray(item?.evidenceIds) || !item.evidenceIds.length || item.evidenceIds.some((id) => !evidenceIds.has(id))) errors.push(`planActions[${index}] must reference supplied evidence IDs`);
+      const phaseMatch = String(item?.phase || "").match(/\b(30|60|90)\b/);
+      if (phaseMatch) phaseNumbers.push(phaseMatch[1]);
+      else errors.push(`planActions[${index}].phase must identify the 30, 60 or 90 day phase`);
     });
+    if ((output?.planActions || []).length === 3 && (new Set(phaseNumbers).size !== 3 || ["30", "60", "90"].some((phase) => !phaseNumbers.includes(phase)))) {
+      errors.push("paid 30/60/90 planActions must cover each phase exactly once");
+    }
     if (!Array.isArray(output?.missingDecisionEvidence)) errors.push("missingDecisionEvidence must be an array");
     if (!Array.isArray(output?.agenda) || output.agenda.length < 3) errors.push("paid output must include a useful agenda");
   }
@@ -551,7 +558,7 @@ function measureDriftErrors(baselineMeasure, candidateMeasure) {
   return [...new Set(errors)];
 }
 
-function supportedByEvidenceOrBaseline(text, input = {}) {
+function consultingSupportText(input = {}) {
   const evidenceText = (Array.isArray(input.evidence) ? input.evidence : []).map((item) => `${item.fact || ""} ${item.implication || ""} ${item.ownerQuestion || ""}`).join(" ");
   const baseline = input.consultingBaseline || {};
   const baselineAction = baseline.action || input.actionDraft || {};
@@ -559,11 +566,58 @@ function supportedByEvidenceOrBaseline(text, input = {}) {
     baselineAction.title, baselineAction.description, baselineAction.measure,
     ...(baseline.questions || []),
     ...(baseline.priorities || []).map((item) => `${item.title || ""} ${item.rationale || ""}`),
-    ...(baseline.plan || []).map((item) => `${item.action || ""} ${item.measure || ""}`),
+    ...(baseline.plan || []).map((item) => `${item.phase || ""} ${item.action || ""} ${item.resources || ""} ${item.measure || ""}`),
   ].filter(Boolean).join(" ");
-  const support = new Set([...significantTokens(evidenceText), ...significantTokens(baselineText)]);
+  return `${evidenceText} ${baselineText}`.toLowerCase();
+}
+
+function supportedByEvidenceOrBaseline(text, input = {}) {
+  const supportText = consultingSupportText(input);
+  const support = new Set(significantTokens(supportText));
   const overlap = significantTokens(text).filter((word) => support.has(word));
   return overlap.length >= 2 || overlap.some((word) => word.length >= 8);
+}
+
+const QUANTITY_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
+const QUANTITY_WORD_PATTERN = Object.keys(QUANTITY_WORDS).join("|");
+
+function canonicalQuantity(token) {
+  const cleaned = String(token || "").toLowerCase().replace(/,/g, "");
+  if (Object.prototype.hasOwnProperty.call(QUANTITY_WORDS, cleaned)) return String(QUANTITY_WORDS[cleaned]);
+  const numeric = Number(cleaned);
+  return Number.isFinite(numeric) ? String(numeric).replace(/\.0$/, "") : cleaned;
+}
+
+function quantityAliases(token) {
+  const canonical = canonicalQuantity(token);
+  const word = Object.keys(QUANTITY_WORDS).find((key) => String(QUANTITY_WORDS[key]) === canonical);
+  return [...new Set([canonical, word, String(token || "").toLowerCase()].filter(Boolean))];
+}
+
+function quantitySupported(supportText, numberToken, unit) {
+  const unitText = String(unit || "").toLowerCase().replace(/s$/, "");
+  return quantityAliases(numberToken).some((number) => {
+    if (unitText === "%" || unitText === "percent") return supportText.includes(`${number}%`) || supportText.includes(`${number} percent`);
+    if (unitText === "dollar" || unitText === "usd" || unitText === "cost") return supportText.includes(`$${number}`) || new RegExp(`\\b${number}\\s*(?:dollars?|usd)\\b`, "i").test(supportText);
+    return new RegExp(`\\b${number}\\s*[- ]?${unitText}s?\\b`, "i").test(supportText);
+  });
+}
+
+function unsupportedFinancialQuantity(text, input = {}) {
+  const supportText = consultingSupportText(input);
+  const source = String(text || "");
+  const patterns = [
+    { regex: /\$\s*(\d[\d,.]*)/gi, unit: () => "dollar", number: (match) => match[1] },
+    { regex: new RegExp(`\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*(%|percent|dollars?|usd)(?=[^a-z0-9]|$)`, "gi"), unit: (match) => match[2], number: (match) => match[1] },
+    { regex: new RegExp(`\\b(?:budget|cost|spend|investment|price)\\s+(?:of|at|is|under|less\\s+than|about|around)?\\s*(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\b`, "gi"), unit: () => "cost", number: (match) => match[1] },
+  ];
+  return patterns.some(({ regex, unit, number }) => [...source.matchAll(regex)].some((match) => !quantitySupported(supportText, number(match), unit(match))));
+}
+
+function unsupportedResourceQuantity(text, input = {}) {
+  const supportText = consultingSupportText(input);
+  const regex = new RegExp(`\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s+(minutes?|hours?|days?|weeks?|months?|sessions?|meetings?)\\b`, "gi");
+  return [...String(text || "").matchAll(regex)].some((match) => !quantitySupported(supportText, match[1], match[2]));
 }
 
 function evaluateConsultingQuality(output, input = {}) {
@@ -575,6 +629,7 @@ function evaluateConsultingQuality(output, input = {}) {
   const combinedOutput = JSON.stringify(output || {});
   if (repeatedSentenceOrQuestion(`${output?.ownerSummary || ""}\n${recommendation.description || ""}`)) errors.push("repeated filler or repeated question detected");
   if (/\b(?:we|i)\s+(?:visited|audited|diagnosed)\b|\baudit shows\b|\bdiagnosis shows\b|\bcrawl shows\b|\bprevious reviews\b|\bresponse time\b|\bguaranteed\b|\bproven roi\b/i.test(combinedOutput)) errors.push("unsupported audit, visit, diagnosis, history or certainty claim detected");
+  if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   (output?.evidenceFindings || []).forEach((item) => {
     if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input)) errors.push("unsupported claim detected in evidence finding");
   });
@@ -582,6 +637,7 @@ function evaluateConsultingQuality(output, input = {}) {
     (output.planActions || []).forEach((item, index) => {
       if (!/compare|track|measure|record|collect|baseline/.test(String(item.measure || "").toLowerCase())) errors.push(`planActions[${index}] lacks a baseline or collection measure`);
       if (!/if|stop|pause|revise|expand|continue|review/.test(String(item.decisionRule || "").toLowerCase())) errors.push(`planActions[${index}] lacks an explicit decision rule`);
+      if (unsupportedResourceQuantity(item.resources, input)) errors.push(`planActions[${index}] invents unsupported owner time, budget or capacity`);
     });
     if ((baseline.unknowns || []).length) {
       if (!(output.missingDecisionEvidence || []).length) errors.push("missing evidence must identify the decision it prevents");
@@ -789,7 +845,14 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
           { role: "user", content: prompt },
         ],
         temperature: 0.1,
-        response_format: { type: "json_object" },
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "marketing_powerhouse_assessment_editor",
+            strict: true,
+            schema: localAssessmentSchema(input),
+          },
+        },
       } : {
         model: config.model,
         prompt,
