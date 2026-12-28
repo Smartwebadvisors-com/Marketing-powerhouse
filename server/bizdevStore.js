@@ -330,7 +330,7 @@ function mountBizdev(app) {
   });
 
 
-  app.post("/api/bizdev/assessment-integrations", express.json({ limit: "2mb" }), (req, res) => {
+  app.post("/api/bizdev/assessment-integrations", express.json({ limit: "2mb" }), async (req, res) => {
     const workspace = readStore().workspaces.operator;
     const organizationId = String(req.body?.organizationId || "");
     const org = workspace.organizations.find((item) => item.id === organizationId);
@@ -376,7 +376,7 @@ function mountBizdev(app) {
 
     const mpCapabilities = mpAdapter.capabilities();
     const bgaCapabilities = capabilities();
-    const mpResult = mpAdapter.assess({
+    const mpResult = await mpAdapter.assess({
       organization: { id: org.id, name: org.name, industry: org.industry, branch: org.branch, serviceArea: org.serviceArea },
       assessmentType: assessment.type,
       evidence: [...evidencePool.values()],
@@ -597,7 +597,7 @@ function mountBizdev(app) {
     const content = assessmentContent(record);
     const buffer = await buildPdfBuffer(content);
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${exportFileName(content, "pdf")}"`);
+    res.setHeader("Content-Disposition", `${req.query.inline === "1" ? "inline" : "attachment"}; filename="${exportFileName(content, "pdf")}"`);
     res.send(buffer);
   });
 }

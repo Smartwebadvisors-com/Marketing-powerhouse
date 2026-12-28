@@ -19,8 +19,13 @@ import {
   workspaceSizeBytes,
   uid,
   isoNow,
+  normalizeClientDocument,
+  flattenClientDocument,
+  clientDocumentWithBlockBefore,
 } from "./bizdevLogic";
 import "./BusinessDevelopment.css";
+
+const numberInputWheelProps = { onWheel: (event) => event.currentTarget.blur() };
 
 const EMPTY_PAID_FORM = { organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false, currency: "", period: "", unitPrice: "", variableCostPerJob: "", units: "", periodFixedCosts: "" };
 
@@ -29,8 +34,8 @@ export function mergeAdapterOutputs(content, data) {
   const adapterUnknowns = readinessGaps.slice(0, 3).map((gap) => `BGA schema-v2 readiness: ${gap.field} unknown — ${gap.reason}`);
   const calculation = data.bgaCalculation || null;
   const results = calculation?.output?.results || calculation?.output || null;
-  const sections = [...(content.sections || [])];
   let contributionScenario = null;
+  let clientDocument = normalizeClientDocument(content);
   if (content.type === "paid" && results && results.contribution_per_unit !== undefined) {
     contributionScenario = {
       model: calculation.model || calculation.input?.model || "unit_economics",
@@ -40,13 +45,31 @@ export function mergeAdapterOutputs(content, data) {
       operatingResult: results.operating_result == null ? null : String(results.operating_result),
       limits: results.limits || calculation.limitations || "Arithmetic is not business validation.",
     };
-    sections.push(`BGA unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.`);
+    clientDocument = clientDocumentWithBlockBefore(clientDocument, "Evidence limits and unknowns", { kind: "paragraph", text: `Unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.` });
   }
+  const mpInferenceUsed = data.integration?.marketingPowerhouse?.executedInference === true && data.mpOutput?.workflowBasis?.startsWith("real loopback model inference");
+  if (mpInferenceUsed) {
+    const insertion = [];
+    if (data.mpOutput.ownerSummary) insertion.push({ kind: "paragraph", text: data.mpOutput.ownerSummary });
+    (data.mpOutput.evidenceFindings || []).forEach((item) => insertion.push({ kind: "bullet", text: item.text }));
+    (data.mpOutput.recommendations || []).forEach((item) => {
+      insertion.push({ kind: "paragraph", text: `${item.title} — ${item.description}` });
+      insertion.push({ kind: "emphasis", text: `Measure: ${item.measure}` });
+      (item.hypotheses || []).forEach((hypothesis) => insertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
+    });
+    const target = content.type === "paid" ? "30/60/90-day action plan" : "One improvement to try this week";
+    insertion.reverse().forEach((block) => {
+      clientDocument = clientDocumentWithBlockBefore(clientDocument, target, block);
+    });
+  }
+  const sections = flattenClientDocument(clientDocument);
   return {
     ...content,
+    clientDocument,
     sections,
     contributionScenario,
-    unknowns: [...new Set([...(content.unknowns || []), ...adapterUnknowns])],
+    unknowns: [...new Set([...(content.unknowns || [])])],
+    operatorNotes: adapterUnknowns,
     integration: data.integration,
     adapterSynthesis: {
       marketingPowerhouse: data.mpOutput || null,
@@ -122,6 +145,7 @@ export default function BusinessDevelopment() {
   const [manualEvidence, setManualEvidence] = useState({ organizationId: "", evidenceType: "owner-reported", fact: "", implication: "", ownerQuestion: "", confidence: "medium" });
   const [inboundForm, setInboundForm] = useState({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
   const [serverSynced, setServerSynced] = useState(false);
+  const [saveVersion, setSaveVersion] = useState(0);
   const stateRef = useRef(null);
   const syncRef = useRef(false);
   const serverRevisionRef = useRef(0);
@@ -191,13 +215,14 @@ export default function BusinessDevelopment() {
   }, [state, serverSynced]);
 
   const persistState = (snapshot, synced) => {
-    if (!snapshot) return;
+    if (!snapshot) return Promise.resolve(false);
     if (!synced) {
       localStorage.setItem("mp.bizdev.demo", JSON.stringify(snapshot));
-      return;
+      setSaveVersion((value) => value + 1);
+      return Promise.resolve(true);
     }
     const baseRevision = Math.max(1, Number(serverRevisionRef.current) || 1);
-    fetch("/api/bizdev", {
+    return fetch("/api/bizdev", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...snapshot, revision: baseRevision }),
@@ -207,7 +232,10 @@ export default function BusinessDevelopment() {
         serverRevisionRef.current = Math.max(baseRevision + 1, Number(saved?.revision) || baseRevision + 1);
         localStorage.removeItem("mp.bizdev.demo");
         setServerStatus("Connected");
-      } else if (res.status === 409) {
+        setSaveVersion((value) => value + 1);
+        return true;
+      }
+      if (res.status === 409) {
         const data = await res.json().catch(() => ({}));
         if (data.workspace && Array.isArray(data.workspace.organizations)) {
           serverRevisionRef.current = Math.max(1, Number(data.workspace.revision) || 1);
@@ -216,11 +244,20 @@ export default function BusinessDevelopment() {
           merged.revision = serverRevisionRef.current;
           setState(merged);
           setServerStatus("Connected");
-        } else setServerStatus("Needs attention");
+          setSaveVersion((value) => value + 1);
+          return true;
+        }
+        setServerStatus("Needs attention");
       } else if (res.status === 401) setServerStatus("Manual");
       else setServerStatus("Needs attention");
-    }).catch(() => setServerStatus("Needs attention"));
+      return false;
+    }).catch(() => {
+      setServerStatus("Needs attention");
+      return false;
+    });
   };
+
+  const flushWorkspaceSave = async () => persistState(stateRef.current, syncRef.current);
 
   useEffect(() => {
     if (!state) return undefined;
@@ -504,14 +541,55 @@ export default function BusinessDevelopment() {
     setTab("assessments");
   };
 
-  const patchAssessmentSection = (assessmentId, index, value) => update((draft) => {
+  const patchAssessmentBlock = (assessmentId, index, value) => update((draft) => {
     const item = draft.assessments.find((entry) => entry.id === assessmentId);
     if (!item) return;
-    item.content.sections[index] = value;
+    const document = normalizeClientDocument(item.content);
+    const block = document.blocks[index];
+    if (!block || block.locked) return;
+    block.text = value;
+    item.content.clientDocument = document;
+    item.content.sections = flattenClientDocument(document);
     item.content.previewEdited = true;
     item.updatedAt = isoNow();
-    addActivity(draft, item.organizationId, "assessment-edited", "Editable assessment preview changed; private briefing unchanged");
+    addActivity(draft, item.organizationId, "assessment-edited", "Editable client document changed; private briefing unchanged");
   });
+
+  const deleteAssessmentBlock = (assessmentId, index) => update((draft) => {
+    const item = draft.assessments.find((entry) => entry.id === assessmentId);
+    if (!item) return;
+    const document = normalizeClientDocument(item.content);
+    const block = document.blocks[index];
+    if (!block || block.locked) return;
+    document.blocks.splice(index, 1);
+    item.content.clientDocument = document;
+    item.content.sections = flattenClientDocument(document);
+    item.content.previewEdited = true;
+    item.updatedAt = isoNow();
+    addActivity(draft, item.organizationId, "assessment-edited", "A client document block was deleted; private briefing unchanged");
+  });
+
+  const downloadAssessmentExport = async (assessment, format) => {
+    const saved = await flushWorkspaceSave();
+    if (!saved && serverSynced) {
+      setNotice("The client document could not be saved, so export was not started.");
+      return;
+    }
+    const response = await fetch(`/api/bizdev/assessments/${assessment.id}/export.${format}`);
+    if (!response.ok) {
+      setNotice("Branded export is unavailable until the workspace is connected and saved.");
+      return;
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${assessment.content?.preparedFor || "assessment"}-${format}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const downloadBgaPrompt = (org, assessment) => {
     const handoff = buildBgaHandoff(state, org, assessment?.content || null);
@@ -722,10 +800,10 @@ export default function BusinessDevelopment() {
         <div className="bd-grid bd-paid-inputs">
           <Field label="Currency for scenario"><input value={paidForm.currency} onChange={(e) => setPaidForm({ ...paidForm, currency: e.target.value })} placeholder="USD" /></Field>
           <Field label="Source period"><input value={paidForm.period} onChange={(e) => setPaidForm({ ...paidForm, period: e.target.value })} placeholder="Prior 30 days" /></Field>
-          <Field label="Average job price"><input type="number" min="0" step="0.01" value={paidForm.unitPrice} onChange={(e) => setPaidForm({ ...paidForm, unitPrice: e.target.value })} /></Field>
-          <Field label="Variable cost per job"><input type="number" min="0" step="0.01" value={paidForm.variableCostPerJob} onChange={(e) => setPaidForm({ ...paidForm, variableCostPerJob: e.target.value })} /></Field>
-          <Field label="Completed jobs in period"><input type="number" min="0" step="1" value={paidForm.units} onChange={(e) => setPaidForm({ ...paidForm, units: e.target.value })} /></Field>
-          <Field label="Period fixed costs"><input type="number" min="0" step="0.01" value={paidForm.periodFixedCosts} onChange={(e) => setPaidForm({ ...paidForm, periodFixedCosts: e.target.value })} /></Field>
+          <Field label="Average job price"><input {...numberInputWheelProps} type="number" min="0" step="0.01" value={paidForm.unitPrice} onChange={(e) => setPaidForm({ ...paidForm, unitPrice: e.target.value })} /></Field>
+          <Field label="Variable cost per job"><input {...numberInputWheelProps} type="number" min="0" step="0.01" value={paidForm.variableCostPerJob} onChange={(e) => setPaidForm({ ...paidForm, variableCostPerJob: e.target.value })} /></Field>
+          <Field label="Completed jobs in period"><input {...numberInputWheelProps} type="number" min="0" step="1" value={paidForm.units} onChange={(e) => setPaidForm({ ...paidForm, units: e.target.value })} /></Field>
+          <Field label="Period fixed costs"><input {...numberInputWheelProps} type="number" min="0" step="0.01" value={paidForm.periodFixedCosts} onChange={(e) => setPaidForm({ ...paidForm, periodFixedCosts: e.target.value })} /></Field>
         </div>
         <p className="bd-muted">Optional unit economics are labeled scenario inputs. Empty or unknown costs stay unknown; no profit claim or BGA calculation is invented.</p>
         <label className="bd-check"><input type="checkbox" checked={paidForm.scopeConfirmed} onChange={(e) => setPaidForm({ ...paidForm, scopeConfirmed: e.target.checked })} /> Scope confirmed</label>
@@ -735,7 +813,9 @@ export default function BusinessDevelopment() {
       {state.assessments.length ? state.assessments.map((assessment) => {
         const org = state.organizations.find((o) => o.id === assessment.organizationId);
         const content = assessment.content || {};
-        const sections = Array.isArray(content.sections) ? content.sections : [];
+        const clientDocument = normalizeClientDocument(content);
+        const blocks = clientDocument.blocks;
+        const sections = flattenClientDocument(clientDocument);
         const isNewest = selectedAssessmentId === assessment.id;
         const handoff = org ? buildBgaHandoff(state, org, content) : null;
         return <article className={`bd-card ${isNewest ? "bd-selected" : ""}`} key={assessment.id}>
@@ -743,8 +823,9 @@ export default function BusinessDevelopment() {
           <p>Prepared for {org?.name || content.preparedFor || "Unknown business"} · branch {org?.branch || content.branch || "Main"} · prepared {content.preparedAt || assessment.createdAt ? new Date(content.preparedAt || assessment.createdAt).toLocaleString() : "date unavailable"} · status {content.status || assessment.status} · type {content.type || assessment.type || "complimentary"}</p>
           <div className="bd-provenance">Evidence boundary: observed, owner-reported, calculated, hypothetical and unavailable items are labeled. Manual handoff/fixture status is explicit; no hosted integration is claimed.</div>
           {content.integration ? <details><summary>Adapter execution and provenance</summary>
-            <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {content.integration.marketingPowerhouse?.executedInference ? "real runtime inference executed" : "no plugin runtime inference executed"}</p>
+            <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {content.integration.marketingPowerhouse?.executedInference ? "validated loopback model inference executed" : "no MP inference executed"}</p>
             <p><strong>Loaded MP skills:</strong> {(content.integration.marketingPowerhouse?.loadedSkills || []).join(", ") || "none"}</p>
+            {content.adapterSynthesis?.marketingPowerhouse?.localModel ? <p><strong>Local MP model:</strong> interface {content.adapterSynthesis.marketingPowerhouse.localModel.interface} · identifier hash {content.adapterSynthesis.marketingPowerhouse.localModel.modelIdentifierSha256} · version {content.adapterSynthesis.marketingPowerhouse.localModel.modelVersion} · endpoint {content.adapterSynthesis.marketingPowerhouse.localModel.endpoint} · skills used {(content.adapterSynthesis.marketingPowerhouse.localModel.skillsUsed || []).join(", ")}</p> : null}
             <p><strong>MP workflow loader:</strong> {content.integration.marketingPowerhouse?.provenance?.contractVersion || content.integration.marketingPowerhouse?.capabilities?.workflowLoaderVersion || "mp-evidence-recommendation-v1"} · inference {content.integration.marketingPowerhouse?.provenance?.modelInference || content.integration.marketingPowerhouse?.capabilities?.modelInterface?.missingDependency || "not verified"}</p>
             <p><strong>BGA:</strong> {content.integration.businessGrowthAdvisor?.status || "unavailable"} · package {content.integration.businessGrowthAdvisor?.packageVersion || "unknown"} / runtime {content.integration.businessGrowthAdvisor?.runtimeVersion || "unreported"} / expected {content.integration.businessGrowthAdvisor?.expectedVersion || "0.9.0"} · validation {content.integration.businessGrowthAdvisor?.validationStatus || "not run"}</p>
             <p>{content.integration.businessGrowthAdvisor?.plainEnglish || content.integration.marketingPowerhouse?.plainEnglish || "Integration fallback is labeled."}</p>
@@ -752,8 +833,14 @@ export default function BusinessDevelopment() {
             <p><strong>BGA calculation:</strong> {content.integration.businessGrowthAdvisor?.calculationSupport?.status || "not run"} — {content.integration.businessGrowthAdvisor?.calculationSupport?.detail || "No calculation details."}</p>
             {content.adapterSynthesis?.businessGrowthAdvisorCalculation?.output ? <p><strong>Scenario output:</strong> contribution per unit {content.adapterSynthesis.businessGrowthAdvisorCalculation.output.results?.contribution_per_unit || content.adapterSynthesis.businessGrowthAdvisorCalculation.output.contribution_per_unit || "unavailable"} · included in client report as labeled scenario arithmetic only</p> : null}
           </details> : null}
-          <h4>Editable client preview</h4>
-          {sections.map((section, i) => <Field key={`${assessment.id}-${i}`} label={`Client section ${i + 1}`}><textarea value={section} rows={Math.min(8, Math.max(3, Math.ceil(section.length / 140)))} onChange={(e) => patchAssessmentSection(assessment.id, i, e.target.value)} /></Field>)}
+          <h4>Edit client document</h4>
+          <p className="bd-muted">This saved document is the single source for the paginated preview, Word and PDF. Technical readiness, provenance, scoring and sales notes stay in the private operator areas below.</p>
+          {blocks.map((block, i) => <div className="bd-doc-edit-row" key={`${assessment.id}-${block.id}-${i}`}>
+            <Field label={`Client section ${i + 1} — ${block.kind}${block.locked ? " (required demo disclosure)" : ""}`}><textarea value={block.text} readOnly={block.locked} rows={Math.min(8, Math.max(2, Math.ceil(block.text.length / 140)))} onChange={(e) => patchAssessmentBlock(assessment.id, i, e.target.value)} /></Field>
+            {!block.locked ? <button type="button" className="danger" onClick={() => deleteAssessmentBlock(assessment.id, i)}>Delete section</button> : null}
+          </div>)}
+          <h4>Accurate paginated client preview</h4>
+          {serverSynced ? <iframe className="bd-pdf-preview" key={`${assessment.id}-${saveVersion}`} title={`Paginated preview for ${clientDocument.title}`} src={`/api/bizdev/assessments/${assessment.id}/export.pdf?inline=1&v=${saveVersion}`} /> : <div className="bd-paper-preview">{blocks.map((block, i) => <p key={`offline-${i}`} className={`bd-doc-${block.kind}`}>{block.text}</p>)}</div>}
           {content.strengths?.length || content.opportunities?.length ? <details><summary>Structured findings</summary>
             {(content.strengths || []).map((item, index) => <p key={`s${index}`}><strong>Strength ({item.status}):</strong> {item.text}</p>)}
             {(content.opportunities || []).map((item, index) => <p key={`o${index}`}><strong>Opportunity ({item.status}):</strong> {item.observation} <em>Try/confirm:</em> {item.tryOrConfirm}</p>)}
@@ -765,8 +852,8 @@ export default function BusinessDevelopment() {
             {(content.unknowns || []).map((item) => <p key={item}>Unknown: {item}</p>)}
           </details>
           <div className="bd-actions">
-            <a className="bd-file-link" href={`/api/bizdev/assessments/${assessment.id}/export.docx`}>Download branded Word</a>
-            <a className="bd-file-link" href={`/api/bizdev/assessments/${assessment.id}/export.pdf`}>Download branded PDF</a>
+            <button type="button" onClick={() => downloadAssessmentExport(assessment, "docx")}>Download branded Word</button>
+            <button type="button" onClick={() => downloadAssessmentExport(assessment, "pdf")}>Download branded PDF</button>
             <button type="button" onClick={() => downloadText(`${content.preparedFor || org?.name || "assessment"}-${content.type || "review"}-editable.txt`, `${content.title}\n\n${sections.join("\n\n")}`)}>Download editable text</button>
             {org ? <button type="button" className="secondary" onClick={() => downloadBgaPrompt(org, assessment)}>Download BGA manual handoff</button> : null}
           </div>
@@ -791,7 +878,7 @@ export default function BusinessDevelopment() {
       <Field label="Desired customer"><input name="desiredCustomer" defaultValue={state.setup.desiredCustomer} /></Field>
       <Field label="Service"><input name="service" defaultValue={state.setup.service} /></Field>
       <Field label="Time zone"><input name="timeZone" defaultValue={state.setup.timeZone} /></Field>
-      <Field label="Research cap per run"><input name="researchCap" type="number" min="1" max="10" defaultValue={state.setup.researchCap} /></Field>
+      <Field label="Research cap per run"><input {...numberInputWheelProps} name="researchCap" type="number" min="1" max="10" defaultValue={state.setup.researchCap} /></Field>
       <Field label="Excluded companies" hint="Comma or line separated"><textarea name="excludedCompanies" defaultValue={state.setup.excludedCompanies} /></Field>
       <button type="submit">Save setup</button>
     </form>

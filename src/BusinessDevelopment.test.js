@@ -131,9 +131,10 @@ test('generating a review opens an editable client-safe assessment with exports 
   expect(screen.getByText(/branch Main/i)).toBeInTheDocument();
   expect(screen.getByText(/status draft/i)).toBeInTheDocument();
   expect(screen.getByText(/type complimentary/i)).toBeInTheDocument();
-  expect(screen.getByText(/Editable client preview/i)).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: /download branded word/i })).toHaveAttribute('href', expect.stringContaining('/export.docx'));
-  expect(screen.getByRole('link', { name: /download branded pdf/i })).toHaveAttribute('href', expect.stringContaining('/export.pdf'));
+  expect(screen.getByText(/Edit client document/i)).toBeInTheDocument();
+  expect(screen.getByText(/Accurate paginated client preview/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /download branded word/i })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /download branded pdf/i })).toBeInTheDocument();
   expect(screen.getByText(/Private advisor briefing — never exported or sent to the client/i)).toBeInTheDocument();
   const sections = screen.getAllByLabelText(/Client section /i).map((item) => item.value).join('\n');
   expect(sections).toContain('https://solidrockcontracting.example');
@@ -142,6 +143,9 @@ test('generating a review opens an editable client-safe assessment with exports 
   const editor = screen.getAllByLabelText(/Client section 1/i)[0];
   fireEvent.change(editor, { target: { value: 'Larry edited this client-safe section.' } });
   expect(editor.value).toBe('Larry edited this client-safe section.');
+  const beforeDelete = screen.getAllByLabelText(/Client section /i).length;
+  fireEvent.click(screen.getAllByRole('button', { name: /delete section/i })[0]);
+  await waitFor(() => expect(screen.getAllByLabelText(/Client section /i)).toHaveLength(beforeDelete - 1));
 });
 
 test('paid assessment stays blocked until scope and engagement are both confirmed', async () => {
@@ -192,5 +196,24 @@ test('adapter calculation output enters paid client report only as labeled scena
   expect(merged.sections.join(' ')).toMatch(/scenario arithmetic only/i);
   expect(merged.sections.join(' ')).not.toMatch(/verified profit|invented profit/i);
   expect(merged.contributionScenario.contributionPerUnit).toBe('350');
-  expect(merged.unknowns.join(' ')).toMatch(/constraints unknown/i);
+  expect(merged.unknowns.join(' ')).not.toMatch(/constraints unknown|BGA schema-v2 readiness/i);
+  expect(merged.operatorNotes.join(' ')).toMatch(/constraints unknown/i);
+  expect(merged.sections.join(' ')).not.toMatch(/BGA schema-v2 readiness/i);
+});
+
+test('validated MP local inference output is inserted into the canonical client document', () => {
+  const merged = mergeAdapterOutputs({ type: 'complimentary', sections: ['What is already clear', 'The page clearly explains remodeling services.', 'One improvement to try this week', 'Original action'], unknowns: [] }, {
+    integration: { marketingPowerhouse: { executedInference: true } },
+    mpOutput: {
+      workflowBasis: 'real loopback model inference using authorized Marketing Powerhouse skill instructions; output validated against supplied evidence IDs',
+      ownerSummary: 'The service description is clear, but the next step may be hard to notice.',
+      evidenceFindings: [{ text: 'The contact step is buried below long sections.', evidenceIds: ['ev1'] }],
+      recommendations: [{ title: 'Make the estimate action prominent', description: 'Place one request action near the top.', measure: 'Compare qualified inquiries for 30 days with the prior 30 days.', evidenceIds: ['ev1'], hypotheses: ['A shorter form may improve completion.'] }],
+    },
+  });
+  const flattened = merged.clientDocument.blocks.map((block) => block.text);
+  expect(flattened).toEqual(merged.sections);
+  expect(merged.sections.join(' ')).toContain('The service description is clear');
+  expect(merged.sections.join(' ')).toContain('Make the estimate action prominent');
+  expect(merged.sections.join(' ')).toContain('Hypothesis, not finding');
 });

@@ -222,7 +222,7 @@ test('inbound review request is intent only and setup assumptions stay unconfirm
   expect(review.opportunities).toHaveLength(0);
   expect(review.action.title).toMatch(/confirm the decision/i);
   expect(review.questions.join(' ')).toMatch(/what decision should this review help/i);
-  expect(review.sections.join('\n')).toMatch(/intent only/i);
+  expect(review.sections.join('\n')).toMatch(/interest only/i);
   expect(review.sections.join('\n')).not.toMatch(/what already works: the owner asked/i);
   const score = scoreOrganization(state, org);
   expect(score.total).toBe(50);

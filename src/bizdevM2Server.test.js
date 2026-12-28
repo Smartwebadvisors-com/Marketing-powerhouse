@@ -10,6 +10,7 @@ const { mountStudio } = require("../server/studio");
 const { mountBizdev, mountPublicBizdev, emptyState } = require("../server/bizdevStore");
 const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExportLine } = require("../server/assessmentExport");
 const { MAX_BYTES, analyzeRetrievedText, fetchLimited, parsePublicUrl, pinnedLookup, privateIp, resolvePublicAddresses } = require("../server/research");
+const mpAdapter = require("../server/mpAdapter");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -41,7 +42,7 @@ describe("milestone 2 server boundaries", () => {
   const originalPassword = process.env.STUDIO_PASSWORD;
   const originalData = process.env.BIZDEV_DATA_PATH;
   const originalRequired = process.env.STUDIO_AUTH_REQUIRED;
-  const envKeys = ["BGA_RUNTIME_PATH", "BGA_PLUGIN_PATH", "BGA_DISABLE_DISCOVERY", "MP_PLUGIN_PATH", "MP_RUNTIME_PATH", "MP_DISABLE_DISCOVERY"];
+  const envKeys = ["BGA_RUNTIME_PATH", "BGA_PLUGIN_PATH", "BGA_DISABLE_DISCOVERY", "MP_PLUGIN_PATH", "MP_RUNTIME_PATH", "MP_DISABLE_DISCOVERY", "MP_MODEL_ENDPOINT", "MP_MODEL_NAME", "MP_MODEL_TIMEOUT_MS"];
   const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   let server;
   let dataFile;
@@ -419,6 +420,37 @@ test("exports distinguish fixture, owner, unavailable and successful retrieval w
   ])).not.toMatch(/checked/i);
 });
 
+
+test("canonical client document order is the export source and operator-only readiness stays out", async () => {
+  const blocks = [
+    { kind: "heading", text: "Your review request" },
+    { kind: "paragraph", text: "Thank you for requesting a complimentary review." },
+    { kind: "bullet", text: "One useful evidence request: send one recent inquiry outcome." },
+    { kind: "emphasis", text: "Why it matters: the decision is not yet confirmed." },
+  ];
+  const payload = {
+    title: "Canonical Review",
+    type: "complimentary",
+    preparedFor: "Canonical Co",
+    clientDocument: { version: 1, title: "Canonical Review", type: "complimentary", preparedFor: "Canonical Co", blocks },
+    sections: ["stale section that must not be regenerated"],
+    unknowns: ["BGA schema-v2 readiness: goal unknown — technical operator detail"],
+    integration: { businessGrowthAdvisor: { runtimePath: "PRIVATE" }, marketingPowerhouse: { provenance: "PRIVATE" } },
+    score: { total: 50 },
+    setupStatus: "incomplete",
+    salesNotes: "PRIVATE SALES",
+  };
+  const normalized = clientPayload(payload);
+  expect(normalized.sections).toEqual(blocks.map((block) => block.text));
+  expect(normalized.sections).not.toContain("stale section that must not be regenerated");
+  const text = docxChildren(normalized).map((item) => JSON.stringify(item)).join("\n");
+  expect(text.indexOf("Your review request")).toBeLessThan(text.indexOf("Thank you for requesting"));
+  expect(text.indexOf("Thank you for requesting")).toBeLessThan(text.indexOf("One useful evidence request"));
+  expect(text).not.toMatch(/BGA schema-v2 readiness|PRIVATE SALES|technical operator detail|setupStatus|score/);
+  const pdf = await buildPdfBuffer(payload);
+  expect(pdf.slice(0, 4).toString()).toBe("%PDF");
+});
+
 test("concise complimentary PDF remains one page and repeated recommendations are not duplicated", async () => {
   const recommendation = "Add a prominent Request a Remodeling Estimate button near the top of the relevant page.";
   const payload = {
@@ -437,6 +469,32 @@ test("concise complimentary PDF remains one page and repeated recommendations ar
     assumptions: ["All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred."],
     unknowns: [],
     sources: [{ url: "https://solidrockcontracting.example", observedAt: "2026-12-23T12:00:00.000Z", excerpt: "Fixture evidence", evidenceOrigin: "fixture", retrievalStatus: "fixture-not-retrieved", status: "observed" }],
+    clientDocument: {
+      version: 1,
+      title: "Business Growth Opportunity Review — Solid Rock Contracting",
+      type: "complimentary",
+      preparedFor: "Solid Rock Contracting",
+      branch: "Main",
+      preparedAt: "2026-12-27T12:00:00.000Z",
+      status: "draft",
+      blocks: [
+        { kind: "heading", text: "What is already clear" },
+        { kind: "paragraph", text: "The page clearly explains remodeling services." },
+        { kind: "heading", text: "What may be getting in the way" },
+        { kind: "paragraph", text: "The contact step is below several long sections." },
+        { kind: "emphasis", text: "Why it matters: a ready customer may not notice the estimate action quickly." },
+        { kind: "heading", text: "One improvement to try this week" },
+        { kind: "paragraph", text: `Make the remodeling estimate action prominent — ${recommendation}` },
+        { kind: "emphasis", text: "Measure: For 30 days, compare qualified inquiries with the prior 30-day baseline." },
+        { kind: "heading", text: "Hypotheses to verify — not findings" },
+        { kind: "bullet", text: "Simplify form inputs to project type, location and timeline." },
+        { kind: "bullet", text: "Track inquiry → appointment → estimate → job won." },
+        { kind: "heading", text: "Evidence limits" },
+        { kind: "paragraph", text: "All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred.", locked: true },
+        { kind: "heading", text: "What we reviewed" },
+        { kind: "bullet", text: "https://solidrockcontracting.example fixture example dated 2026-12-23; not retrieved" },
+      ],
+    },
     sections: [],
   };
   const pdf = await buildPdfBuffer(payload);
@@ -471,15 +529,120 @@ test("edited client preview is what branded exports render", async () => {
   expect(text).not.toContain("original source");
 });
 
-test("edited paid exports retain only the non-editable walkthrough agenda", () => {
-  const payload = { title: "Edited paid", type: "paid", preparedFor: "Co", previewEdited: true, demoData: true, sections: ["Edited paid plan"], strengths: [], opportunities: [], action: {}, questions: [], assumptions: ["Superseded paid assumption"], unknowns: [], sources: [], walkthrough: { agenda: ["Confirm the goal — 10 minutes"] }, plan: [] };
+test("edited paid exports render the saved walkthrough agenda document blocks", () => {
+  const payload = { title: "Edited paid", type: "paid", preparedFor: "Co", previewEdited: true, demoData: true, sections: ["Edited paid plan", "45-minute walkthrough agenda", "Confirm the goal — 10 minutes"], strengths: [], opportunities: [], action: {}, questions: [], assumptions: ["Superseded paid assumption"], unknowns: [], sources: [], walkthrough: { agenda: ["Confirm the goal — 10 minutes"] }, plan: [] };
   const text = docxChildren(clientPayload(payload)).map((item) => JSON.stringify(item)).join("\n");
   expect(text).toContain("Edited paid plan");
   expect(text).toContain("45-minute walkthrough agenda");
   expect(text).toContain("Confirm the goal — 10 minutes");
-  expect(text).toContain("Demo data disclosure");
   expect(text).toContain("fictional demo records");
   expect(text).not.toContain("Superseded paid assumption");
   const alreadyDisclosed = docxChildren(clientPayload({ ...payload, sections: ["Edited plan. All businesses and observations in this workspace are fictional demo records; no real crawl of demo URLs occurred."] })).map((item) => JSON.stringify(item)).join("\n");
-  expect(alreadyDisclosed.match(/Demo data disclosure/g)).toBeNull();
+  expect((alreadyDisclosed.match(/fictional demo records/g) || []).length).toBe(2);
+});
+
+function writeExactMpFixture(root) {
+  for (const skill of ["source-intelligence", "brand-profile", "strategy", "local-services", "quality-review"]) {
+    fs.mkdirSync(path.join(root, "skills", skill), { recursive: true });
+    fs.writeFileSync(path.join(root, "skills", skill, "SKILL.md"), `---\nname: ${skill}\ndescription: fixture review guidance\n---\nUse evidence only; never invent facts.\n`);
+  }
+  fs.writeFileSync(path.join(root, "plugin.json"), JSON.stringify({ name: "marketing-powerhouse", version: "0.9.22" }));
+}
+
+function validFakeModelOutput(fact) {
+  return {
+    workflowCoverage: [
+      { workflow: "source intelligence", skill: "source-intelligence", appliedChecks: ["evidence boundary"] },
+      { workflow: "brand and message clarity", skill: "brand-profile", appliedChecks: ["plain language"] },
+      { workflow: "customer journey", skill: "strategy", appliedChecks: ["customer next step"] },
+      { workflow: "conversion and measurement", skill: "local-services", appliedChecks: ["baseline comparison"] },
+      { workflow: "quality review", skill: "quality-review", appliedChecks: ["no padding"] },
+    ],
+    ownerSummary: `Evidence review for the owner: ${fact}`,
+    evidenceFindings: [{ text: `Evidence-grounded finding: ${fact}`, evidenceIds: ["ev-model"] }],
+    recommendations: [{ title: "Confirm the customer impact", description: "Test one evidence-supported change before expanding it.", measure: "Compare qualified inquiries for 30 days with the prior 30 days without inventing a target.", evidenceIds: ["ev-model"], hypotheses: ["A clearer next step may improve qualified completion."] }],
+  };
+}
+
+test("controlled loopback model fixture validates evidence-grounded MP inference wiring and changed evidence", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-exact-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  const modelServer = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      const parsed = JSON.parse(body || "{}");
+      const fact = parsed.prompt.match(/"fact":"([^"]+)/)?.[1] || "supplied evidence";
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(validFakeModelOutput(fact)) }));
+    });
+  });
+  await new Promise((resolve) => modelServer.listen(0, "127.0.0.1", resolve));
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${modelServer.address().port}/api/generate`;
+  try {
+    const evidence = [{ id: "ev-model", fact: "The estimate action is buried.", extractionStatus: "observed", retrievalStatus: "fixture-not-retrieved", sourceUrl: "https://example.test" }];
+    const first = await mpAdapter.assess({ assessmentType: "complimentary", evidence, organization: { name: "Fixture Co" } });
+    expect(first.executedInference).toBe(true);
+    expect(first.mode).toBe("real-local-model-inference");
+    expect(first.output.ownerSummary).toContain("estimate action is buried");
+    expect(first.output.localModel.endpoint).toMatch(/redacted/);
+    expect(first.provenance.endpoint).toMatch(/redacted/);
+    expect(first.output.localModel.skillsUsed).toEqual(["source-intelligence", "brand-profile", "strategy", "local-services", "quality-review"]);
+    const changed = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ ...evidence[0], fact: "The pricing next step is unclear." }], organization: { name: "Fixture Co" } });
+    expect(changed.output.ownerSummary).toContain("pricing next step is unclear");
+    expect(changed.output.recommendations[0].evidenceIds).toEqual(["ev-model"]);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    modelServer.closeAllConnections?.();
+    await new Promise((resolve) => modelServer.close(resolve));
+  }
+});
+
+test("malformed, timed-out, missing and non-loopback model interfaces stay explicitly unclaimed", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-exact-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  const evidence = [{ id: "ev-model", fact: "The estimate action is buried.", extractionStatus: "observed", retrievalStatus: "fixture-not-retrieved", sourceUrl: "https://example.test" }];
+
+  delete process.env.MP_MODEL_ENDPOINT;
+  const missing = await mpAdapter.assess({ assessmentType: "complimentary", evidence });
+  expect(missing.executedInference).toBe(false);
+  expect(missing.provenance.modelInterface.status).toBe("unverified-missing-local-model");
+
+  process.env.MP_MODEL_ENDPOINT = "https://example.com/api/generate";
+  const external = await mpAdapter.assess({ assessmentType: "complimentary", evidence });
+  expect(external.executedInference).toBe(false);
+  expect(external.provenance.modelInterface.status).toBe("rejected-non-loopback-endpoint");
+
+  const malformedServer = http.createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ model: "fictional-local-test-model", response: "not json" }));
+  });
+  await new Promise((resolve) => malformedServer.listen(0, "127.0.0.1", resolve));
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${malformedServer.address().port}/api/generate`;
+  const malformed = await mpAdapter.assess({ assessmentType: "complimentary", evidence });
+  expect(malformed.executedInference).toBe(false);
+  expect(malformed.provenance.modelInference).toMatch(/malformed-model-output/);
+  malformedServer.closeAllConnections?.();
+  await new Promise((resolve) => malformedServer.close(resolve));
+
+  process.env.MP_MODEL_TIMEOUT_MS = "120";
+  let timeoutSocket = null;
+  let timeoutTimer = null;
+  const timeoutServer = http.createServer((req, res) => {
+    timeoutTimer = setTimeout(() => res.end(JSON.stringify({ response: "{}" })), 700);
+  });
+  timeoutServer.on("connection", (socket) => { timeoutSocket = socket; });
+  await new Promise((resolve) => timeoutServer.listen(0, "127.0.0.1", resolve));
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${timeoutServer.address().port}/api/generate`;
+  const timedOut = await mpAdapter.assess({ assessmentType: "complimentary", evidence });
+  expect(timedOut.executedInference).toBe(false);
+  expect(timedOut.provenance.modelInference).toMatch(/local-model-timeout/);
+  clearTimeout(timeoutTimer);
+  timeoutSocket?.destroy();
+  timeoutServer.closeAllConnections?.();
+  await new Promise((resolve) => timeoutServer.close(resolve));
 });
