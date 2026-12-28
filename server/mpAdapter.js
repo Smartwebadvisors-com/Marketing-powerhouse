@@ -679,21 +679,26 @@ function discoveryCandidates() {
     { id: "gpt4all-default", kind: "openai-compatible", label: "GPT4All/OpenAI-compatible server", probeUrl: "http://127.0.0.1:4891/v1/models", inferenceEndpoint: "http://127.0.0.1:4891/v1/chat/completions" },
   ];
   const configured = configuredModel();
-  if (configured.endpoint && !candidates.some((item) => item.inferenceEndpoint === configured.endpoint)) {
+  const endpointSources = [];
+  if (configured.endpoint) endpointSources.push({ endpoint: configured.endpoint, idPrefix: "configured", labelPrefix: "Configured" });
+  const environmentEndpoint = loopbackEndpoint(process.env.MP_MODEL_ENDPOINT || "");
+  if (environmentEndpoint && environmentEndpoint !== configured.endpoint) endpointSources.push({ endpoint: environmentEndpoint, idPrefix: "environment", labelPrefix: "Environment" });
+  endpointSources.slice(0, 2).reverse().forEach((source) => {
+    if (candidates.some((item) => item.inferenceEndpoint === source.endpoint)) return;
     try {
-      const url = new URL(configured.endpoint);
+      const url = new URL(source.endpoint);
       if (/\/api\/generate\/?$/.test(url.pathname)) {
         const probe = new URL(url.toString());
         probe.pathname = "/api/tags";
-        candidates.unshift({ id: "configured-ollama", kind: "ollama", label: "Configured Ollama endpoint", probeUrl: probe.toString(), inferenceEndpoint: configured.endpoint });
+        candidates.unshift({ id: `${source.idPrefix}-ollama`, kind: "ollama", label: `${source.labelPrefix} Ollama endpoint`, probeUrl: probe.toString(), inferenceEndpoint: source.endpoint });
       } else if (/\/chat\/completions\/?$/.test(url.pathname)) {
         const probe = new URL(url.toString());
         probe.pathname = probe.pathname.replace(/\/chat\/completions\/?$/, "/models");
-        candidates.unshift({ id: "configured-openai-compatible", kind: "openai-compatible", label: "Configured OpenAI-compatible endpoint", probeUrl: probe.toString(), inferenceEndpoint: configured.endpoint });
+        candidates.unshift({ id: `${source.idPrefix}-openai-compatible`, kind: "openai-compatible", label: `${source.labelPrefix} OpenAI-compatible endpoint`, probeUrl: probe.toString(), inferenceEndpoint: source.endpoint });
       }
     } catch {}
-  }
-  return candidates.slice(0, 5);
+  });
+  return candidates.slice(0, 6);
 }
 
 function proposedModelSetup() {

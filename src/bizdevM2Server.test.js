@@ -782,6 +782,23 @@ test("model discovery hardening covers localhost IPv6 incomplete responses cloud
     expect(persistedInterface.endpoint).toBe(endpoint);
     expect(persistedInterface.inferenceAvailable).toBe(true);
 
+    const replacementServer = http.createServer((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.method === "GET" && req.url === "/api/tags") res.end(JSON.stringify({ models: [{ name: "replacement-local-model" }] }));
+      else {
+        res.statusCode = 404;
+        res.end("{}");
+      }
+    });
+    servers.push(replacementServer);
+    await new Promise((resolve) => replacementServer.listen(0, "127.0.0.1", resolve));
+    const replacementEndpoint = `http://127.0.0.1:${replacementServer.address().port}/api/generate`;
+    process.env.MP_MODEL_ENDPOINT = replacementEndpoint;
+    const replacementDiscovery = await mpAdapter.discoverLocalModels();
+    expect(replacementDiscovery.candidates.find((item) => item.id === "environment-ollama").reachable).toBe(true);
+    const replacementSelection = await mpAdapter.selectLocalModel({ endpoint: replacementEndpoint, model: "replacement-local-model" });
+    expect(replacementSelection.ok).toBe(true);
+
     fs.rmSync(configPath, { force: true });
     const ipv6Server = http.createServer((req, res) => {
       res.setHeader("Content-Type", "application/json");
