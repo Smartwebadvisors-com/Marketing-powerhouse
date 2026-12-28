@@ -274,6 +274,27 @@ node scripts\check-m26-qwen-consulting.cjs --report=m26-qwen-report.json
 
 `check-m26-qwen-consulting.cjs` runs both Main fictional cases twice locally. Exit `0` means validated narrow advice was actually used in all four runs. Exit `2` means MP skills were not loaded. Exit `3` means at least one case honestly fell back; inspect `rejectionReasons`, `attempts`, before/after and `actuallyUsed` in the JSON rather than treating fallback as a pass. Then regenerate both Main complimentary reports and one fictional paid report in the app and confirm preview/PDF/Word parity, one-page complimentary exports, private contribution metadata and operator notes. No external inference, download, send or provider write is part of this check.
 
+## Milestone 2.7 consulting decision logic, refinement and formatting
+
+Milestone 2.7 keeps the Milestone 2.6 protected-baseline architecture but changes the model job from inventing missing advice to refining one grounded decision section. Reusable evidence-driven rules now derive observations, unknowns, one discriminating question or diagnostic test, concrete clues and distinct next actions without company-name branches. The intake rule distinguishes offer/page clarity from first-reply quality using one redacted inquiry and first reply; fit, scope or price-framing questions point to the offer/page while an unanswered question or missing next step points to the reply. The customer-route rule separates missing-route visibility, a blocked route and qualification drop-off: test the existing route on a phone without submitting, improve visibility if it is missing, fix the first obstacle if blocked, and compare route clicks with completed qualified requests if it works.
+
+The deterministic complimentary baseline now includes that decision logic even when local Qwen fails. Form-specific hypotheses are shown only when form evidence exists; no phone number or form is assumed. Protected facts, evidence IDs, actions, measurements, outcome order and the fixed consultation link remain application-controlled. Local Qwen receives the grounded section and may only refine it in plain English. Exact baseline repetition is not counted as model use. Validation checks meaning and actionability across equivalent paraphrases and caveats while rejecting reversed decision paths, unsupported promises, invented channels or numbers, fragments, unobserved forms, vague actions, excessive evidence requests and changed-evidence mismatches. Attached M26 7B/14B outputs are represented in tests as labeled distilled replay fixtures, not live inference and not copied raw benchmark files.
+
+Drafting space is now separate from final one-page layout. Diagnostic draft fields allow up to 240/180 characters while final fields target 125/95 characters; wider intake/paid budgets are recorded in `CONTRIBUTION_BUDGETS`. Generated model text is condensed only at sentence or clause boundaries, then revalidated for meaning and branch order. If condensation would leave a fragment or drop required meaning, the contribution is rejected and the baseline remains. Custom operator edits are never silently deleted. Private operator metadata records accepted/rejected/degraded classification, redacted rejected proposals, sentence-condensed fields, per-attempt latency, token counts when the local interface reports them, stop reasons and request/response hashes.
+
+Repeatable Windows 7B benchmark with fixed seed 42, temperature 0.1, 8192 context, 700 complimentary output tokens and fictional Main inputs:
+
+```bat
+set MP_MODEL_ENDPOINT=http://127.0.0.1:11434/api/generate
+set MP_MODEL_NAME=qwen2.5:7b-instruct
+set MP_MODEL_TIMEOUT_MS=180000
+rem Set MP_PLUGIN_PATH and BGA_RUNTIME_PATH to the authorized local package paths first.
+node scripts\check-mp-model-readiness.cjs
+node scripts\check-m27-qwen-benchmark.cjs --report=m27-qwen-report.json
+```
+
+`check-m27-qwen-benchmark.cjs` runs both Main fictional cases twice, reports per-run total latency, per-attempt token/stop evidence when available, before/after advice, acceptance classification and rejection reasons. Exit `0` means validated refined advice was actually used in all four runs. Exit `2` means MP skills were not loaded. Exit `3` means at least one run honestly retained the baseline; fallback is not a pass. This benchmark verifies only this application configuration and these fictional cases; it is not a broad pilot-readiness claim.
+
 ## Milestone 3 simulated supervised outreach
 
 The Milestone 3 follow-up adds a finite-state, local-only supervised outreach workflow for fictional `.example` records. It is deliberately not a mail integration.

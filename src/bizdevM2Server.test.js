@@ -986,6 +986,28 @@ test("paired Qwen validation controls distinguish equivalent wording from vague 
   const mismatchedErrors = mpAdapter.evaluateConsultingQuality(mismatchedVaguePaths, intakeInput).errors.join(" ");
   expect(mismatchedErrors).toMatch(/what Larry would do differently|meaningfully different/);
 
+  const sevenBRetryErrors = replayIntake({
+    decisionQuestion: "What decision should this review help you make?",
+    evidenceRequest: "Please provide one redacted inquiry with its first reply. This will help clarify whether the page or offer needs improvement.",
+    decisionEvidenceClarifies: "This example will help determine if the page or offer needs clarification or if the initial response to inquiries needs improvement.",
+    firstDecisionPath: "If the inquiry and response clarify the need for page/offer clarification, focus on improving the page's content and messaging.",
+    secondDecisionPath: "If the inquiry and response indicate a need to improve the initial response to inquiries, focus on refining the first reply to better address customer concerns.",
+    limitation: "Please note that this example is provided to guide your next steps and is not definitive proof. Further evidence may be required to make a final decision.",
+  });
+  expect(sevenBRetryErrors.join(" ")).toMatch(/direct either\/or/);
+  expect(sevenBRetryErrors.join(" ")).not.toMatch(/limitation must explain/);
+
+  const fourteenBFirstErrors = replayIntake({
+    decisionQuestion: "What decision should this review help you make?",
+    evidenceRequest: "Which missing public page, screenshot or measurement evidence should Larry review first?",
+    decisionEvidenceClarifies: "This evidence will clarify whether the current page or offer needs improvement or if the initial response strategy should be refined.",
+    firstDecisionPath: "If Larry reviews the page, he can determine if the offer is clear and compelling, leading to actionable insights for page optimization.",
+    secondDecisionPath: "If Larry reviews the initial response, he can identify areas for improvement in the customer engagement process, leading to better customer satisfaction and conversion rates.",
+    limitation: "One example is directional and intended to guide the next step rather than providing conclusive proof.",
+  });
+  expect(fourteenBFirstErrors.join(" ")).toMatch(/direct either\/or|minimal evidence request|predict benefits/);
+  expect(fourteenBFirstErrors.join(" ")).not.toMatch(/limitation must explain/);
+
   const solidInput = { assessmentType: "complimentary", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried." }] };
   const solidOutput = (fields) => {
     const output = validEstimateModelOutput();
@@ -1147,6 +1169,24 @@ test("benchmark replay fixtures reject outcome prediction reversal fragments and
   });
   expect(inventedPhone14B.join(" ")).toMatch(/unsupported phone|invent an unsupported phone/);
   expect(inventedPhone14B.join(" ")).toMatch(/fragments/);
+
+  const incompleteBranches7B = replaySolid({
+    step: "Test the existing customer route on a phone to confirm visibility and usability.",
+    decisionIfFails: "Improve visibility if the route is not found.",
+    decisionIfWorks: "Compare route clicks with completed qualified requests to identify next steps.",
+    learn: "Observe if the estimate action is easily noticeable and accessible on a mobile device.",
+  });
+  expect(incompleteBranches7B.join(" ")).toMatch(/before changing placement|stop before submitting|separate missing-route/);
+  expect(incompleteBranches7B.join(" ")).toMatch(/decision the diagnostic clarifies/);
+
+  const tooShort14B = replaySolid({
+    step: "Test existing customer route on a phone",
+    decisionIfFails: "Improve visibility of the estimate action",
+    decisionIfWorks: "Compare route clicks with completed qualified requests",
+    learn: "Identify if the existing route is visible and functional",
+  });
+  expect(tooShort14B.join(" ")).toMatch(/before changing placement|stop before submitting|evidence-backed customer action/);
+  expect(tooShort14B.join(" ")).toMatch(/separate missing-route|decision the diagnostic clarifies/);
 });
 
 test("drafting space condenses at sentence boundaries and rejects fragments repetition and invented numbers", () => {
