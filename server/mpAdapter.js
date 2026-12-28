@@ -155,10 +155,15 @@ function storedModelConfig() {
 
 function configuredModel() {
   const stored = storedModelConfig();
-  const rawEndpoint = process.env.MP_MODEL_ENDPOINT || stored.endpoint || "";
+  const useStored = Boolean(stored.endpoint || stored.model);
+  const rawEndpoint = useStored ? stored.endpoint : (process.env.MP_MODEL_ENDPOINT || "");
   const endpoint = loopbackEndpoint(rawEndpoint);
-  const model = String(process.env.MP_MODEL_NAME || stored.model || "").trim();
-  return { rawEndpoint, endpoint, model, source: process.env.MP_MODEL_ENDPOINT ? "environment" : stored.source || "none", timeoutMs: Math.max(100, Math.min(120000, Number(process.env.MP_MODEL_TIMEOUT_MS) || 30000)) };
+  const model = String(useStored ? stored.model : (process.env.MP_MODEL_NAME || "")).trim();
+  return { rawEndpoint, endpoint, model, source: useStored ? stored.source || "operator-selected-local-config" : process.env.MP_MODEL_ENDPOINT ? "environment" : "none", timeoutMs: Math.max(100, Math.min(120000, Number(process.env.MP_MODEL_TIMEOUT_MS) || 30000)) };
+}
+
+function cloudBackedModelName(model) {
+  return /(?:^|[:+/@._ -])cloud(?:$|[:+/@._ -])/i.test(String(model || "").trim());
 }
 
 function modelInterfaceStatus() {
@@ -187,11 +192,21 @@ function modelInterfaceStatus() {
       missingDependency: "MP_MODEL_NAME is required and must name an already-installed no-cost local model.",
     };
   }
+  if (cloudBackedModelName(config.model)) {
+    return {
+      inferenceAttempted: false,
+      inferenceAvailable: false,
+      status: "rejected-cloud-backed-model",
+      missingDependency: "The configured model name is marked as cloud-backed. Select an installed local model instead so private assessment evidence is never sent to a cloud provider.",
+    };
+  }
   return {
     inferenceAttempted: false,
     inferenceAvailable: true,
     status: "configured-unverified-local-model",
     interface: /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname) ? "local-openai-compatible-chat" : "local-ollama-generate",
+    endpoint: config.endpoint,
+    modelIdentifierSha256: crypto.createHash("sha256").update(config.model).digest("hex").slice(0, 12),
     timeoutMs: config.timeoutMs,
     missingDependency: "",
   };
@@ -446,16 +461,34 @@ function isLoopbackAddress(address) {
 }
 
 function loopbackLookup(hostname, options, callback) {
-  dns.lookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
-    if (error) {
-      callback(error);
-      return;
-    }
+  const normalizedHost = String(hostname || "").replace(/^\[|\]$/g, "");
+  const respond = (addresses) => {
     if (!addresses.length || addresses.some((entry) => !isLoopbackAddress(entry.address))) {
       callback(new Error("configured model host does not resolve exclusively to loopback"));
       return;
     }
-    callback(null, addresses[0].address, addresses[0].family);
+    const requestedFamily = options && (options.family === 4 || options.family === 6) ? options.family : 0;
+    const matching = requestedFamily ? addresses.filter((entry) => entry.family === requestedFamily) : addresses;
+    if (!matching.length) {
+      callback(new Error("configured model host has no loopback address for the requested IP family"));
+      return;
+    }
+    if (options && options.all) {
+      callback(null, matching);
+      return;
+    }
+    callback(null, matching[0].address, matching[0].family);
+  };
+  if (net.isIP(normalizedHost)) {
+    respond([{ address: normalizedHost, family: net.isIP(normalizedHost) }]);
+    return;
+  }
+  dns.lookup(normalizedHost, { all: true, verbatim: true }, (error, addresses) => {
+    if (error) {
+      callback(error);
+      return;
+    }
+    respond(addresses);
   });
 }
 
@@ -473,8 +506,16 @@ function postJson(endpoint, body, timeoutMs) {
       timeout: timeoutMs,
     }, (res) => {
       const chunks = [];
+      let ended = false;
       res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("end", () => {
+        ended = true;
+        resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") });
+      });
+      res.on("error", reject);
+      res.on("close", () => {
+        if (!ended) reject(new Error("local model response closed before completion"));
+      });
     });
     req.on("timeout", () => req.destroy(Object.assign(new Error("local model request timed out"), { code: "ETIMEDOUT" })));
     req.on("error", reject);
@@ -569,8 +610,16 @@ function getJson(endpoint, timeoutMs = 1200) {
       timeout: timeoutMs,
     }, (res) => {
       const chunks = [];
+      let ended = false;
       res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("end", () => {
+        ended = true;
+        resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") });
+      });
+      res.on("error", reject);
+      res.on("close", () => {
+        if (!ended) reject(new Error("local discovery response closed before completion"));
+      });
     });
     req.on("timeout", () => req.destroy(Object.assign(new Error("local discovery probe timed out"), { code: "ETIMEDOUT" })));
     req.on("error", reject);
@@ -588,6 +637,7 @@ function normalizeOllamaModels(parsed) {
     sizeBytes: Number(item.size) || null,
     digestSha256: crypto.createHash("sha256").update(String(item.digest || item.name || "")).digest("hex").slice(0, 12),
     details: item.details ? { family: item.details.family || "", parameterSize: item.details.parameter_size || "", quantization: item.details.quantization_level || "" } : {},
+    cloudBacked: cloudBackedModelName(item.name || item.model || ""),
   })).filter((item) => item.name);
 }
 
@@ -597,6 +647,7 @@ function normalizeOpenAiModels(parsed) {
     sizeBytes: null,
     digestSha256: crypto.createHash("sha256").update(String(item.id || "")).digest("hex").slice(0, 12),
     details: {},
+    cloudBacked: cloudBackedModelName(item.id || ""),
   })).filter((item) => item.name);
 }
 
@@ -607,10 +658,11 @@ async function probeLoopbackCandidate(candidate) {
     if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
     const parsed = JSON.parse(response.text || "{}");
     const models = candidate.kind === "ollama" ? normalizeOllamaModels(parsed) : normalizeOpenAiModels(parsed);
+    const localModels = models.filter((item) => !item.cloudBacked);
     return {
       ...candidate,
       reachable: true,
-      status: models.length ? "models-available" : "reachable-no-models-installed",
+      status: localModels.length ? "models-available" : models.length ? "reachable-only-cloud-backed-models" : "reachable-no-models-installed",
       models,
       started,
       error: "",
@@ -663,8 +715,8 @@ async function discoverLocalModels() {
   const candidates = await Promise.all(discoveryCandidates().map((candidate) => probeLoopbackCandidate(candidate)));
   const configured = configuredModel();
   return {
-    ok: candidates.some((item) => item.reachable && item.models.length),
-    status: candidates.some((item) => item.reachable && item.models.length) ? "local-models-discovered" : candidates.some((item) => item.reachable) ? "server-reachable-no-models" : "no-local-model-server-discovered",
+    ok: candidates.some((item) => item.reachable && item.models.some((model) => !model.cloudBacked)),
+    status: candidates.some((item) => item.reachable && item.models.some((model) => !model.cloudBacked)) ? "local-models-discovered" : candidates.some((item) => item.reachable) ? "server-reachable-no-local-models" : "no-local-model-server-discovered",
     scannedAt: new Date().toISOString(),
     scope: "loopback-only; checked a small allowlist of standard local model ports and any configured loopback endpoint; no download or external request",
     configured: {
@@ -674,7 +726,7 @@ async function discoverLocalModels() {
       source: configured.source || "none",
     },
     candidates,
-    availableModels: candidates.flatMap((candidate) => candidate.models.map((model) => ({ ...model, candidateId: candidate.id, candidateLabel: candidate.label, inferenceEndpoint: candidate.inferenceEndpoint }))).slice(0, 50),
+    availableModels: candidates.flatMap((candidate) => candidate.models.filter((model) => !model.cloudBacked).map((model) => ({ ...model, candidateId: candidate.id, candidateLabel: candidate.label, inferenceEndpoint: candidate.inferenceEndpoint }))).slice(0, 50),
     setup: proposedModelSetup(),
   };
 }
@@ -685,7 +737,8 @@ function validateModelSelection(input) {
   const errors = [];
   if (!endpoint) errors.push("endpoint must be a loopback Ollama /api/generate or OpenAI-compatible /chat/completions URL");
   else if (!/\/(api\/generate|v1\/chat\/completions|chat\/completions)\/?$/.test(new URL(endpoint).pathname)) errors.push("endpoint path must be /api/generate or /chat/completions");
-  if (!/^[a-zA-Z0-9._:/+@-]{1,120}$/.test(model)) errors.push("model must be a simple installed local model identifier");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/+@ -]{0,119}$/.test(model)) errors.push("model must be a simple installed local model identifier");
+  else if (cloudBackedModelName(model)) errors.push("cloud-backed models are not eligible because inference must remain local");
   return { valid: errors.length === 0, errors, endpoint, model };
 }
 

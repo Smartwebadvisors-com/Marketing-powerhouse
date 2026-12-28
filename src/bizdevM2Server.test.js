@@ -731,6 +731,96 @@ test("loopback model discovery and operator selection validate existing local mo
     await new Promise((resolve) => server.close(resolve));
   }
 });
+test("model discovery hardening covers localhost IPv6 incomplete responses cloud models spaces and persisted selection", async () => {
+  const priorEndpoint = process.env.MP_MODEL_ENDPOINT;
+  const priorName = process.env.MP_MODEL_NAME;
+  const priorConfig = process.env.MP_MODEL_CONFIG_PATH;
+  const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mp-model-hardening-")), "selection.json");
+  const servers = [];
+  async function closeServer(server) {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  process.env.MP_MODEL_CONFIG_PATH = configPath;
+  try {
+    const apiServer = http.createServer((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.method === "GET" && req.url === "/api/tags") {
+        res.end(JSON.stringify({ models: [{ name: "Phi-3 Mini Instruct", digest: "local" }, { name: "gemma4:cloud", digest: "cloud" }] }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/generate") {
+        res.end(JSON.stringify({ response: "{\"ok\":true}" }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end("{}");
+    });
+    servers.push(apiServer);
+    await new Promise((resolve) => apiServer.listen(0, "127.0.0.1", resolve));
+    const port = apiServer.address().port;
+
+    process.env.MP_MODEL_ENDPOINT = `http://localhost:${port}/api/generate`;
+    process.env.MP_MODEL_NAME = "";
+    const localhostDiscovery = await mpAdapter.discoverLocalModels();
+    const localhostCandidate = localhostDiscovery.candidates.find((item) => item.id === "configured-ollama");
+    expect(localhostCandidate.reachable).toBe(true);
+    expect(localhostDiscovery.availableModels.map((item) => item.name)).toEqual(["Phi-3 Mini Instruct"]);
+    expect(localhostCandidate.models.find((item) => item.name === "gemma4:cloud").cloudBacked).toBe(true);
+
+    const endpoint = `http://127.0.0.1:${port}/api/generate`;
+    process.env.MP_MODEL_ENDPOINT = endpoint;
+    const selected = await mpAdapter.selectLocalModel({ endpoint, model: "Phi-3 Mini Instruct" });
+    expect(selected.ok).toBe(true);
+    const cloud = await mpAdapter.selectLocalModel({ endpoint, model: "gemma4:cloud" });
+    expect(cloud.ok).toBe(false);
+    expect(cloud.errors.join(" ")).toMatch(/cloud-backed/);
+
+    process.env.MP_MODEL_ENDPOINT = "http://127.0.0.1:1/api/generate";
+    process.env.MP_MODEL_NAME = "old-model";
+    const persistedInterface = mpAdapter.adapterStatus().modelInterface;
+    expect(persistedInterface.endpoint).toBe(endpoint);
+    expect(persistedInterface.inferenceAvailable).toBe(true);
+
+    fs.rmSync(configPath, { force: true });
+    const ipv6Server = http.createServer((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.method === "GET" && req.url === "/api/tags") res.end(JSON.stringify({ models: [{ name: "local-ipv6-model" }] }));
+      else {
+        res.statusCode = 404;
+        res.end("{}");
+      }
+    });
+    servers.push(ipv6Server);
+    await new Promise((resolve) => ipv6Server.listen(0, "::1", resolve));
+    process.env.MP_MODEL_ENDPOINT = `http://[::1]:${ipv6Server.address().port}/api/generate`;
+    const ipv6Discovery = await mpAdapter.discoverLocalModels();
+    expect(ipv6Discovery.candidates.find((item) => item.id === "configured-ollama").reachable).toBe(true);
+
+    const incompleteServer = http.createServer((req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.write('{\"models\":');
+      res.socket.destroy();
+    });
+    servers.push(incompleteServer);
+    await new Promise((resolve) => incompleteServer.listen(0, "127.0.0.1", resolve));
+    process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${incompleteServer.address().port}/api/generate`;
+    const started = Date.now();
+    const incompleteDiscovery = await mpAdapter.discoverLocalModels();
+    const incompleteCandidate = incompleteDiscovery.candidates.find((item) => item.id === "configured-ollama");
+    expect(incompleteCandidate.reachable).toBe(false);
+    expect(Date.now() - started).toBeLessThan(4000);
+  } finally {
+    if (priorEndpoint == null) delete process.env.MP_MODEL_ENDPOINT;
+    else process.env.MP_MODEL_ENDPOINT = priorEndpoint;
+    if (priorName == null) delete process.env.MP_MODEL_NAME;
+    else process.env.MP_MODEL_NAME = priorName;
+    if (priorConfig == null) delete process.env.MP_MODEL_CONFIG_PATH;
+    else process.env.MP_MODEL_CONFIG_PATH = priorConfig;
+    await Promise.all(servers.map((server) => closeServer(server).catch(() => {})));
+  }
+});
+
 
 function makeLogoSlotPng(width = 1200, height = 319) {
   function crc32(buf) {
