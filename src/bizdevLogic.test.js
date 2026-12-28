@@ -232,7 +232,9 @@ test('inbound review request is intent only and setup assumptions stay unconfirm
   expect(score.components.find((c) => c.key === 'serviceFit').reason).toMatch(/demo or unconfirmed/i);
   expect(score.components.find((c) => c.key === 'observedOpportunity').points).toBe(0);
   expect(review.sections.join('\n')).toMatch(/Thank you for requesting/);
-  expect(review.sections.join('\n')).toMatch(/One useful evidence request/);
+  expect(review.sections.join('\n')).toMatch(/Please share one recent inquiry and your first reply/);
+  expect(review.sections.join('\n')).toMatch(/One example can guide a test, but it cannot establish a pattern/);
+  expect(estimateComplimentaryCapacity(review.clientDocument).exceedsCapacity).toBe(false);
   expect(review.sections.join('\n')).not.toMatch(/What already works: Unavailable/);
   expect(review.sections.join('\n')).not.toMatch(/checked/i);
   expect(review.sections.join('\n')).toMatch(/fictional sample URL recorded .*not visited or retrieved/i);
@@ -260,7 +262,7 @@ test('solid rock evidence separates explanation strength from buried estimate op
   expect(review.action.description).toMatch(/near the top/i);
   expect(review.action.measure).toMatch(/30 days/i);
   expect(review.action.hypotheses.join(' ')).toMatch(/project type, location and timeline/i);
-  expect(review.action.hypotheses.join(' ')).toMatch(/inquiry → appointment → estimate → job won/i);
+  expect(review.action.hypotheses.join(' ')).toMatch(/inquiry to appointment to estimate to job won/i);
   expect(review.questions.join(' ')).toMatch(/profitable/i);
   expect(review.questions.join(' ')).toMatch(/spare capacity/i);
   const score = scoreOrganization(state, org);
@@ -405,8 +407,8 @@ test('paid fallback keeps every 30/60/90 row measurable and frames missing evide
 
 
 test('generated document dedupe removes paraphrased repeats but preserves distinct evidence details', () => {
-  expect(clientTextRepeat('Track inquiry to appointment, estimate and job won before crediting the page change.', 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.')).toBe(true);
-  expect(clientTextRepeat('Record source, service and qualified status for each inquiry.', 'Track inquiry → appointment → estimate → job won before attributing any result to the page change.')).toBe(false);
+  expect(clientTextRepeat('Track inquiry to appointment, estimate and job won before crediting the page change.', 'Track inquiry to appointment to estimate to job won before attributing any result to the page change.')).toBe(true);
+  expect(clientTextRepeat('Record source, service and qualified status for each inquiry.', 'Track inquiry to appointment to estimate to job won before attributing any result to the page change.')).toBe(false);
   expect(clientTextRepeat('Days 1–30: place the estimate action first. Owner: owner. Measure: compare qualified inquiries. Stop rule: pause if quality drops.', 'Days 31–60: place the estimate action first. Owner: owner. Measure: compare qualified inquiries. Stop rule: expand only after outcomes are recorded.')).toBe(false);
   expect(clientTextRepeat('The mobile estimate button is below the service details, so phone visitors may miss it.', 'The desktop estimate button is below the service details, so desktop visitors may miss it.')).toBe(false);
   expect(clientTextRepeat('If the owner owner tracks inquiry source and qualified status weekly, verify completion quality.', 'If the owner tracks inquiry source and qualified status weekly, verify completion quality.')).toBe(true);

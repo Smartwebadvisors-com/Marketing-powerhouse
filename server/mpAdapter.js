@@ -497,9 +497,9 @@ function localContributionSchema(input) {
       return schemaObject({ intakeSupport }, ["intakeSupport"]);
     }
     const diagnosticStep = schemaObject({
-      step: { ...str, minLength: 35, maxLength: 240, description: "Draft one complete sentence starting before any placement or wording change and naming the evidence-backed customer route/action to test on a phone through confirmation without submitting. Drafting space is wider than the final report; the app condenses at sentence boundaries." },
-      decisionIfFails: { ...str, minLength: 20, maxLength: 240, description: "Draft the concrete consequences in order: missing route means improve visibility; blocked route means fix the first obstacle before judging placement. Drafting space is wider than the final report." },
-      decisionIfWorks: { ...str, minLength: 20, maxLength: 240, description: "Draft the concrete working-route consequence: compare route clicks with completed qualified requests before deciding where to investigate. Drafting space is wider than the final report." },
+      step: { ...str, minLength: 35, maxLength: 240, description: "Start the sentence with Before changing placement or wording, then name the evidence-backed customer route/action to test on a phone through confirmation without submitting. Drafting space is wider than the final report; the app condenses at sentence boundaries." },
+      decisionIfFails: { ...str, minLength: 20, maxLength: 240, description: "Do not start with If or When because the field already supplies the failure condition. Give consequences in order: missing/hard-to-find route means improve visibility; blocked route means fix the first obstacle before judging placement." },
+      decisionIfWorks: { ...str, minLength: 20, maxLength: 240, description: "Do not start with If or When because the field already supplies the working condition. Compare route clicks with completed qualified requests before deciding where to investigate." },
       learn: { ...str, minLength: 18, maxLength: 180, description: "Draft the decision this diagnostic clarifies, distinguishing visibility/access repair from qualification or conversion drop-off." },
     }, ["step", "decisionIfFails", "decisionIfWorks", "learn"]);
     return schemaObject({ diagnosticStep }, ["diagnosticStep"]);
@@ -537,7 +537,7 @@ Protected baseline data: ${JSON.stringify(protectedBaseline)}
 Business context: ${JSON.stringify(input.organization || {})}
 Grounded baseline section to refine: ${JSON.stringify(baselineContribution)}
 
-${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : baseline.intakeOnly ? `Narrow complimentary intake refinement: return only the intakeSupport object. Refine the supplied evidence-grounded section in clearer plain English without merely repeating it. Preserve the direct either/or decision, the one redacted inquiry plus first-reply evidence package, the concrete clues that distinguish offer/page clarity from first-reply quality, the first-then-second decision order, and the one-example caveat. The first path must concern the page/offer; the second must concern the first reply/next step. Do not predict benefits, invent a diagnosis, prior baseline, service contract, form, channel, metrics or customer behavior.` : `Narrow complimentary diagnostic refinement: return only the diagnosticStep object. Refine the supplied evidence-grounded diagnostic in clearer plain English without merely repeating it. Preserve this order: first test the existing evidence-backed customer route on a phone through confirmation and stop before submitting anything; if the route cannot be found, improve visibility; if it is found but cannot proceed, fix that obstacle before judging placement; if it works, compare route clicks with completed qualified requests before deciding where to investigate. Do not assume a phone number or form, claim the route is broken, repeat the existing tracking plan, or invent numbers.`}
+${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : baseline.intakeOnly ? `Narrow complimentary intake refinement: return only the intakeSupport object. Refine the supplied evidence-grounded section in clearer plain English without merely repeating it. Preserve the direct either/or decision, the one redacted inquiry plus first-reply evidence package, the concrete clues that distinguish offer/page clarity from first-reply quality, the first-then-second decision order, and the one-example caveat. The first path must concern the page/offer; the second must concern the first reply/next step. Do not predict benefits, invent a diagnosis, prior baseline, service contract, form, channel, metrics or customer behavior.` : `Narrow complimentary diagnostic refinement: return only the diagnosticStep object. Refine the supplied evidence-grounded diagnostic in clearer plain English without merely repeating it. Preserve this order and field shape: the step must explicitly start before changing placement or wording and test the existing evidence-backed customer route on a phone through confirmation without submitting anything. The failure field must not start with If/When; it must separately give a hard-to-find/missing-route visibility consequence first and a blocked-route first-obstacle repair consequence second. The working field must not start with If/When and must compare route clicks with completed qualified requests before deciding where to investigate. Do not assume a phone number or form, claim the route is broken, repeat the existing tracking plan, or invent numbers.`}
 
 Return JSON only matching the narrow schema. Do not return workflow coverage, rewritten recommendations, report prose, consultation links or protected baseline fields.
 ${retryFeedback ? `The previous narrow contribution failed these exact quality checks; correct only this contribution without changing the evidence: ${retryFeedback}` : ""}`;
@@ -896,20 +896,34 @@ function condenseAtSentenceBoundary(value, limit) {
   return { text, changed: false, complete: false };
 }
 
+function normalizeBranchConditionPrefix(field, value) {
+  let text = cleanContributionText(value);
+  if (field === "decisionIfFails") {
+    text = text.replace(/^if\s+(?:the\s+)?(?:existing\s+)?(?:customer\s+)?(?:route|path|it)?\s*(?:is\s+)?(?:fails|failing|failed|does not work|is unsuccessful)[,\s]+/i, "");
+  }
+  if (field === "decisionIfWorks") {
+    text = text.replace(/^if\s+(?:the\s+)?(?:existing\s+)?(?:customer\s+)?(?:route|path|it)?\s*(?:is\s+)?(?:works|working|can proceed|proceeds|is usable)[,\s]+/i, "");
+  }
+  return text !== cleanContributionText(value) ? text.replace(/^([a-z])/u, (match) => match.toUpperCase()) : text;
+}
+
 function condenseNarrowContribution(contribution, input = {}) {
   const kind = narrowContributionKind(input);
   const condensed = {};
   const condensedFields = [];
+  const normalizedFields = [];
   const incompleteFields = [];
   Object.entries(contribution || {}).forEach(([field, value]) => {
-    const text = cleanContributionText(value);
+    const original = cleanContributionText(value);
+    const text = normalizeBranchConditionPrefix(field, original);
+    if (text !== original) normalizedFields.push(field);
     const limit = CONTRIBUTION_BUDGETS.final[field] || 180;
     const result = condenseAtSentenceBoundary(text, limit);
     condensed[field] = result.text;
     if (result.changed) condensedFields.push(field);
     if (!result.complete) incompleteFields.push(field);
   });
-  return { kind, contribution: condensed, condensedFields, incompleteFields };
+  return { kind, contribution: condensed, condensedFields, normalizedFields, incompleteFields };
 }
 
 function validOneExampleCaveat(text) {
@@ -986,24 +1000,32 @@ function validateDiagnosticStep(output, input, errors) {
     errors.push("diagnosticStep.step must test the existing customer route or action before changing it");
   }
   if (!/\b(?:before|first)\b/i.test(step)) errors.push("diagnosticStep.step must happen before changing placement or wording");
+  if (!/\b(?:phone|mobile)\b/i.test(step)) errors.push("diagnosticStep.step must test the route on a phone or mobile device");
   if (!/\b(?:without submitting|stop before submitting|do not submit|don't submit|before submitting|through confirmation)\b/i.test(step)) errors.push("diagnosticStep.step must stop before submitting anything");
   const groundingText = `${(input.evidence || []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" ")} ${input.consultingBaseline?.action?.title || ""} ${input.consultingBaseline?.action?.description || ""}`;
   const genericDiagnosticTokens = new Set(["test", "check", "route", "path", "action", "step", "form", "button", "link", "page", "phone", "mobile", "existing", "customer", "before", "first", "changing", "placement", "wording"]);
   const groundingTokens = new Set(usefulnessTokens(groundingText));
   if (!usefulnessTokens(step).some((token) => !genericDiagnosticTokens.has(token) && groundingTokens.has(token))) errors.push("diagnosticStep.step must name the evidence-backed customer action or topic");
   if (step.length > CONTRIBUTION_BUDGETS.final.step || failure.length > CONTRIBUTION_BUDGETS.final.decisionIfFails || works.length > CONTRIBUTION_BUDGETS.final.decisionIfWorks || learn.length > CONTRIBUTION_BUDGETS.final.learn) errors.push("diagnosticStep fields must fit the final one-page report after sentence-boundary condensation");
-  if (/^if\b/i.test(failure) || /^if\b/i.test(works)) errors.push("diagnosticStep branches must not repeat the if condition already named by their fields");
+  if (/^if\s+(?:the\s+)?(?:existing\s+)?(?:customer\s+)?(?:route|path|it)?\s*(?:is\s+)?(?:fails|failing|failed|does not work|is unsuccessful)\b/i.test(failure) || /^if\b/i.test(works)) errors.push("diagnosticStep branches must not repeat the condition already named by their fields");
   const formObserved = /\bform\b/i.test((input.evidence || []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" "));
   if (/\bform\b/i.test(`${step} ${failure} ${works}`) && !formObserved) errors.push("diagnosticStep must not assume an unobserved form");
   const branchAction = /\b(?:fix|repair|improve|investigate|measure|track|compare|record|check|test|decide|separate|review|continue|pause|change)\b/i;
   const branchObject = /\b(?:point|route|path|request|click|clicks|qualified|completion|drop-off|obstacle|access|conversion|tracking|source|quality|placement)\b/i;
   if (!branchAction.test(failure) || !branchAction.test(works)) errors.push("diagnosticStep decision branches must say what happens if the route fails or works");
   else if (!branchObject.test(failure) || !branchObject.test(works)) errors.push("diagnosticStep decision branches must name the concrete obstacle, request, click, completion or consequence to examine");
-  const visibilityIndex = failure.search(/visib|missing|cannot be found|can't be found|not found/i);
-  const obstacleIndex = failure.search(/blocked|cannot proceed|can't proceed|obstacle|failure point|first point/i);
+  const visibilityIndex = failure.search(/visib|missing|cannot be found|can't be found|not found|hard[- ]to[- ]find|difficult[- ]to[- ]find|easy to miss|hidden/i);
+  const obstacleIndex = failure.search(/blocked|cannot proceed|can't proceed|does not proceed|obstacle|failure point|first point|broken/i);
   if (visibilityIndex < 0 || obstacleIndex < 0) errors.push("diagnosticStep decisionIfFails must separate missing-route visibility from a blocked-route obstacle");
   else if (visibilityIndex > obstacleIndex) errors.push("diagnosticStep decisionIfFails must keep visibility before obstacle repair");
-  if (!/\b(?:compare|separate|distinguish|contrast)\b/i.test(works) || !/\bclicks?\b/i.test(works) || !/\bcompleted qualified requests?\b/i.test(works)) {
+  else {
+    const visibilityConsequence = failure.slice(visibilityIndex, obstacleIndex);
+    const obstacleConsequence = failure.slice(obstacleIndex);
+    if (!/visib|easier to see|findable|prominent|discoverable/i.test(visibilityConsequence)) errors.push("diagnosticStep decisionIfFails must connect the missing route to a visibility consequence");
+    if (!/fix|repair|remove|resolve/i.test(obstacleConsequence)) errors.push("diagnosticStep decisionIfFails must connect the blocked route to repairing the first obstacle");
+  }
+  const completedQualified = /completed[^.]{0,24}qualified|qualified[^.]{0,24}completed/i.test(works) && /requests?\b/i.test(works);
+  if (!/\b(?:compare|separate|distinguish|contrast)\b/i.test(works) || !/\bclicks?\b/i.test(works) || !completedQualified) {
     errors.push("diagnosticStep decisionIfWorks must compare route clicks with completed qualified requests");
   }
   if (normalizedWords(failure).join(" ") === normalizedWords(works).join(" ")) errors.push("diagnosticStep decision branches must differ");
@@ -1362,6 +1384,7 @@ function validateNarrowContribution(contribution, input = {}) {
     semantic,
     contribution: condensed.contribution,
     condensedFields: condensed.condensedFields,
+    normalizedFields: condensed.normalizedFields,
   };
 }
 
@@ -1380,6 +1403,26 @@ function sentenceFragment(value) {
   return String(value || "").trim().replace(/[.!\s]+$/, "");
 }
 
+function lowerInitialAction(value) {
+  const text = sentenceFragment(value);
+  return text.replace(/^([A-Z])(?=[a-z])/u, (match) => match.toLowerCase());
+}
+
+function upperInitial(value) {
+  const text = sentenceFragment(value);
+  return text.replace(/^([a-z])/u, (match) => match.toUpperCase());
+}
+
+function completeSentence(value) {
+  const text = cleanContributionText(value);
+  if (!text) return "";
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+function actionWithoutRepeatedCondition(value) {
+  return lowerInitialAction(value).replace(/\s+(?:when|if|because)\s+.+$/i, "");
+}
+
 function structuredConsultingNormalization(output, input) {
   const clone = { ...(output || {}) };
   if (input.assessmentType !== "paid" && input.consultingBaseline?.intakeOnly === true && clone.intakeSupport) {
@@ -1395,7 +1438,7 @@ function structuredConsultingNormalization(output, input) {
     clone.ownerSummary = clone.intakeSupport.decisionQuestion || String(clone.ownerSummary || "").trim();
     clone.recommendations = (Array.isArray(clone.recommendations) ? clone.recommendations : []).map((item, index) => index === 0 ? {
       ...item,
-      description: `${clone.intakeSupport.evidenceRequest} Use it to clarify ${sentenceFragment(clone.intakeSupport.decisionEvidenceClarifies)} and decide whether to ${sentenceFragment(clone.intakeSupport.firstDecisionPath)} or ${sentenceFragment(clone.intakeSupport.secondDecisionPath)}. ${clone.intakeSupport.limitation}`,
+      description: `${completeSentence(clone.intakeSupport.evidenceRequest)} Use it to see ${lowerInitialAction(clone.intakeSupport.decisionEvidenceClarifies)}. If the evidence points to the page or offer, ${actionWithoutRepeatedCondition(clone.intakeSupport.firstDecisionPath)}. If it points to the first reply or next step, ${actionWithoutRepeatedCondition(clone.intakeSupport.secondDecisionPath)}. ${completeSentence(clone.intakeSupport.limitation)}`,
       measure: "No business result is claimed until the owner chooses the decision and supplies this evidence.",
     } : item);
   }
@@ -1550,6 +1593,16 @@ function postJson(endpoint, body, timeoutMs) {
   });
 }
 
+function actionableRetryFeedback(errors) {
+  return (Array.isArray(errors) ? errors : []).slice(0, 8).map((error) => {
+    if (/diagnosticStep\.step/.test(error)) return `Step correction: ${error}. Rewrite only the step so it explicitly happens before changing placement or wording, names the evidence-backed route/action, uses a phone/mobile test and stops before submitting.`;
+    if (/decisionIfFails/.test(error)) return `Failure-branch correction: ${error}. Rewrite only that field so it does not repeat a generic failure condition, gives the missing/hard-to-find visibility consequence before the blocked-route repair consequence, and connects each cause to its matching action.`;
+    if (/decisionIfWorks/.test(error)) return `Working-branch correction: ${error}. Rewrite only that field so it compares route clicks with completed qualified requests before deciding where to investigate.`;
+    if (/diagnosticStep\.learn/.test(error)) return `Learning correction: ${error}. Rewrite only that field so it states the distinct visibility/access versus qualification decision the test informs.`;
+    return error;
+  }).join(" ");
+}
+
 async function runLocalModelInference(input, status, timeoutMs = 180000) {
   const modelStatus = modelInterfaceStatus();
   if (!modelStatus.inferenceAvailable) {
@@ -1697,6 +1750,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         rejectionReasons: errors,
         rejectedProposal,
         condensedFields: contributionValidation?.condensedFields || [],
+        normalizedFields: contributionValidation?.normalizedFields || [],
         classification: errors.length === 0 ? "accepted" : errors.join(" ").match(/fragment|condensed|malformed|timeout|incomplete/i) ? "degraded" : "rejected",
       },
       protectedFields: {
@@ -1736,7 +1790,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
     }
     if (attempt === 1) {
       firstAttemptErrors = errors;
-      retryFeedback = errors.join("; ");
+      retryFeedback = actionableRetryFeedback(errors);
       continue;
     }
     return {
@@ -2078,4 +2132,4 @@ async function assess(input = {}) {
   };
 }
 
-module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, evaluateConsultingQuality, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION, condenseNarrowContribution, validateNarrowContribution, CONTRIBUTION_BUDGETS };
+module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, evaluateConsultingQuality, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION, condenseNarrowContribution, validateNarrowContribution, normalizedInferenceOutput, CONTRIBUTION_BUDGETS };

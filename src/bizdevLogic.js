@@ -674,7 +674,7 @@ function evidenceInsights(evidence) {
       measure: "For 30 days, compare qualified estimate inquiries with the prior 30 days. Treat an increase as positive only if quality holds. If volume rises while quality drops, check source, service fit and response handling before expanding; if flat or down, check placement and tracking.",
       hypotheses: [
         "If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.",
-        "Track inquiry → appointment → estimate → job won before attributing any result to the page change.",
+        "Track inquiry to appointment to estimate to job won before attributing any result to the page change.",
       ],
     };
   } else if (findingEligible && analysis.aspects.includes("opportunity") && isContactPath) {
@@ -807,6 +807,12 @@ export function recommendedNext(state, org) {
   return { step: "Create a concise email draft", reason: "The record is contactable and has a supported observation.", owner: "Larry", date: isoNow().slice(0, 10) };
 }
 
+function clientFacingEvidenceFact(value) {
+  return String(value || "")
+    .replace(/\bthrough the demo inbound form\b/gi, "through the review request form")
+    .replace(/\bdemo inbound form\b/gi, "review request form");
+}
+
 function customerRouteActionLabel(text) {
   const value = String(text || "").toLowerCase();
   if (/remodel/.test(value) && /estimate|quote|request/.test(value)) return "remodeling estimate";
@@ -828,7 +834,7 @@ function existingRouteDiagnosticBlocks(action, evidenceItems) {
 }
 
 export function complimentaryReview(state, org) {
-  const ev = evidenceFor(state, org.id).map((item) => ({ ...item, insight: evidenceInsights(item) }));
+  const ev = evidenceFor(state, org.id).map((item) => ({ ...item, fact: clientFacingEvidenceFact(item.fact), insight: evidenceInsights(item) }));
   const strengths = ev.filter((item) => item.insight.strength && item.insight.analysis.reportEligible)
     .map((item) => ({ text: item.insight.strength, evidenceId: item.id, status: item.insight.analysis.evidenceType }));
   const opportunities = ev.filter((item) => item.insight.opportunity && item.insight.analysis.reportEligible)
@@ -904,13 +910,19 @@ export function complimentaryReview(state, org) {
   const sourceBlocks = sources.length
     ? sources.map((item) => ({ kind: "bullet", text: sourceLine(item) }))
     : [{ kind: "paragraph", text: "No public evidence reviewed." }];
+  const routeDiagnostic = existingRouteDiagnosticBlocks(action, ev);
+  const primaryActionText = routeDiagnostic.length
+    ? `If the route is hard to find: ${action.description || action.title || "improve visibility of the existing customer action."}`
+    : (action.description || action.title || "Collect missing evidence first.");
   const blocks = intakeOnly ? [
     { kind: "heading", text: "Your review request" },
     { kind: "paragraph", text: "Thank you for requesting a complimentary review. We recorded the request as interest only, not as evidence of a business strength or problem. This review uses only the evidence shown below." },
     { kind: "heading", text: "What would make this useful", sectionKey: "primary-action" },
     { kind: "paragraph", text: "What decision should this review help you make? For example, are you deciding whether to clarify the page/offer or improve the first reply? Choosing one decision tells Larry what evidence would be useful." },
-    { kind: "bullet", text: "One useful evidence request: please send one redacted recent inquiry and your first reply. That can show whether the question is service fit or an unclear next step; one example is directional only, not proof." },
-    { kind: "bullet", text: "Fit, scope or price-framing questions point to clarifying the offer; a missing answer or next step points to testing a revised first reply." },
+    { kind: "paragraph", text: "Please share one recent inquiry and your first reply, with personal details removed." },
+    { kind: "bullet", text: "If the customer was unsure what you offer, clarify the service page." },
+    { kind: "bullet", text: "If they understood the offer but did not know what to do next, revise the reply." },
+    { kind: "emphasis", text: "One example can guide a test, but it cannot establish a pattern." },
     { kind: "heading", text: "When we talk" },
     { kind: "paragraph", text: "We can choose the first evidence item and agree what would make the review useful." },
     { kind: "heading", text: "Evidence limits" },
@@ -931,9 +943,9 @@ export function complimentaryReview(state, org) {
     ]) : [{ kind: "paragraph", text: "Opportunities: unavailable until supported evidence is collected." }]),
     ...(intent ? [{ kind: "paragraph", text: `Intent recorded: ${intent.fact} This is interest only, not evidence of a strength or problem.` }] : []),
     { kind: "heading", text: "One improvement to try this week", sectionKey: "primary-action" },
-    { kind: "paragraph", text: action.description || action.title || "Collect missing evidence first." },
+    ...routeDiagnostic,
+    { kind: "paragraph", text: primaryActionText },
     { kind: "emphasis", text: `Measure: ${action.measure}` },
-    ...existingRouteDiagnosticBlocks(action, ev),
     ...(action.hypotheses.filter((item) => !/\bform\b/i.test(item) || /\bform\b/i.test(ev.map((entry) => `${entry.fact || ""} ${entry.implication || ""}`).join(" "))).length ? [
       { kind: "heading", text: "Hypotheses to verify — not findings", sectionKey: "hypotheses" },
       ...action.hypotheses.filter((item) => !/\bform\b/i.test(item) || /\bform\b/i.test(ev.map((entry) => `${entry.fact || ""} ${entry.implication || ""}`).join(" "))).map((item) => ({ kind: "bullet", text: item })),

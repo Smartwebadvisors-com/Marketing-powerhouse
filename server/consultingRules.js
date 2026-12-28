@@ -37,18 +37,18 @@ function buildConsultingDecisionRule(input = {}) {
       observations,
       unknowns: [...new Set(["Whether offer/page clarity or first-reply quality is the useful decision target", ...(Array.isArray(baseline.unknowns) ? baseline.unknowns.map(String) : [])])].slice(0, 5),
       discriminatingQuestion: "Are you deciding whether to clarify the page/offer or improve the first reply?",
-      evidenceRequest: "Please send one redacted recent inquiry and your first reply.",
+      evidenceRequest: "Please share one recent inquiry and your first reply, with personal details removed.",
       evidenceClues: {
         offerClarity: "Questions about fit, service scope, price framing or what is included point to offer/page clarity.",
         replyQuality: "A missing next step, unanswered question or generic response points to first-reply quality.",
       },
       intakeSupport: {
         decisionQuestion: "Are you deciding whether to clarify the page/offer or improve the first reply?",
-        evidenceRequest: "Please send one redacted recent inquiry and your first reply.",
-        decisionEvidenceClarifies: "whether fit or scope questions point to the offer/page, or missing next steps point to the first reply",
-        firstDecisionPath: "clarify the page offer when the inquiry shows fit, scope or promise confusion",
-        secondDecisionPath: "test a revised first reply when the inquiry shows an unclear or missing next step",
-        limitation: "One example is directional only and does not prove a pattern.",
+        evidenceRequest: "Please share one recent inquiry and your first reply, with personal details removed.",
+        decisionEvidenceClarifies: "whether customer uncertainty about fit, scope or what is included points to the service page, or a missing next step points to the reply",
+        firstDecisionPath: "clarify the service page when the customer was unsure what you offer",
+        secondDecisionPath: "revise the first reply when the customer understood the offer but did not know what to do next",
+        limitation: "One example can guide a test, but it cannot establish a pattern.",
       },
     };
   }
