@@ -247,7 +247,7 @@ Explicit launch blockers after a passing pilot:
 - No external mail, booking, CRM, webhook or live outreach provider is authorized or connected.
 - Production migration, real client data, live sending, DNS/deployment and provider writes remain blocked pending separate review and approval.
 
-Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13, Milestone 3 simulated outreach sits on the pilot, and Milestone 2.6 sits on that preserved chain without merging or reordering it.
+Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13, Milestone 3 simulated outreach sits on the pilot, Milestone 2.6 sits on that preserved chain, and Milestone 2.7 sits on Milestone 2.6 without merging or reordering it.
 
 
 
