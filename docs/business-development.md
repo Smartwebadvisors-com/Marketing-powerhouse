@@ -249,13 +249,43 @@ Explicit launch blockers after a passing pilot:
 
 Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13 and does not merge or reorder the chain.
 
+
+## Milestone 3 simulated supervised outreach
+
+The Milestone 3 follow-up adds a finite-state, local-only supervised outreach workflow for fictional `.example` records. It is deliberately not a mail integration.
+
+What is implemented:
+
+- Editable day 1/day 5/day 12 in-app email tasks for reviewed fictional candidates.
+- Exact-copy approval bound to content, recipient, channel, sender, timing and scheduled send time. Approval creates only an immutable simulated approval record; it does not queue or send.
+- Editing copy or timing returns the message to draft, invalidates approval, changes the idempotency key and records a coalesced audit entry.
+- Separate draft, approved, queued, accepted, delivered, failed, unknown and suppressed states.
+- A local simulated outbox and simulated mail/booking/CRM/webhook adapters. Adapter receipts are local-only, non-transmitted and never contact external providers.
+- Dispatch-time rechecks for pause, suppression, stop events, organization status, prior confirmed simulated delivery, due date, attempt limits, exact approval hash and adapter health.
+- Idempotency keys and replay protection so repeat queue/send operations do not duplicate messages.
+- Bounded transient retries, timeout-to-unknown handling, explicit reconciliation and manual operator override limited to unknown outcomes.
+- Stop handling for simulated replies, opt-outs, bounces, complaints, bookings and conversions. Remaining follow-up is blocked and visibly labeled stopped; opt-outs/complaints create suppression records.
+- Local audit log, attribution records and demo-only funnel metrics. Results remain separated from production totals.
+
+What is not implemented: enabled external delivery, mailbox drafts, provider writes, real recipient use, recurring jobs, production migration or live outreach. Even `.example` mail is represented only as local state/receipts.
+
+Operator walkthrough:
+
+1. Open **Outreach** in the demo workspace.
+2. Choose a reviewed fictional business and create supervised tasks. Inspect the three editable day 1/5/12 drafts.
+3. Edit copy, approve exact copy, then queue it. Approval alone must leave the outbox empty; queue must create at most one entry.
+4. Run **Run simulated dispatch**. Confirm dispatch statuses, audit entries and local CRM/webhook receipts. No external request or send occurs.
+5. Confirm a follow-up cannot queue before the prior step is delivered. Adjust only the fictional scheduled date when testing later steps.
+6. Record a simulated reply/booking/opt-out event and confirm remaining follow-up is stopped, attribution appears, and Results labels all counts demo-only.
+7. Reload or restart and confirm messages, outbox, events, audit and metrics persist.
+
 ## Test evidence
 
 Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2.5/private-pilot follow-up: 12 passed, 12 total; 134 passed, 134 total; no Jest open-handle warning
+# Milestone 3 simulated-outreach follow-up: 13 passed, 13 total; 150 passed, 150 total; no Jest open-handle warning
 
 MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path> \
 BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path> \
@@ -266,7 +296,7 @@ npm run build
 # Compiled successfully
 ```
 
-The test suite covers demo seed shape, normalization, duplicate/shared-domain detection, suppression blocking, transparent missing-evidence scoring, CSV formula defense and persistence-size guarding, offline/server merge behavior, complimentary-review citations, authenticated persistence, migration, hidden/default-off feature flag, pause control, setup copy, approval invalidation and approval-without-send behavior.
+The test suite covers demo seed shape, normalization, duplicate/shared-domain detection, suppression blocking, transparent missing-evidence scoring, CSV formula defense and persistence-size guarding, offline/server merge behavior, complimentary-review citations, authenticated persistence, migration, hidden/default-off feature flag, pause control, setup copy, approval invalidation and approval-without-send behavior. Milestone 3 tests cover exact approval binding, edit invalidation, queue/send idempotency, prior-delivery gating, pause/suppression, stop events, bounded retries, timeout reconciliation, manual overrides, unhealthy adapters, `.example` fail-closed behavior, audit coalescing, local adapter receipts, attribution, demo-only funnel metrics and persistence of outreach collections.
 
 ## UI demo verification
 

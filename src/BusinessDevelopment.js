@@ -27,6 +27,18 @@ import {
   dedupeGeneratedClientDocument,
   estimateComplimentaryCapacity,
 } from "./bizdevLogic";
+import {
+  approveOutreachMessage,
+  createOutreachSequence,
+  createSimulatedOutreachAdapters,
+  dispatchOutreach,
+  editOutreachMessage,
+  outreachFunnelMetrics,
+  overrideOutreachMessage,
+  queueOutreachMessage,
+  reconcileOutreach,
+  recordOutreachEvent,
+} from "./bizdevOutreach";
 import "./BusinessDevelopment.css";
 
 const numberInputWheelProps = { onWheel: (event) => event.currentTarget.blur() };
@@ -127,6 +139,7 @@ const TABS = [
   ["today", "Today"],
   ["prospects", "Prospects"],
   ["drafts", "Drafts"],
+  ["outreach", "Outreach"],
   ["assessments", "Assessments"],
   ["results", "Results"],
   ["setup", "Setup"],
@@ -211,6 +224,8 @@ export default function BusinessDevelopment() {
   const [mpDiscovery, setMpDiscovery] = useState(null);
   const [mpSelectionKey, setMpSelectionKey] = useState("");
   const [paidForm, setPaidForm] = useState(EMPTY_PAID_FORM);
+  const [outreachOrgId, setOutreachOrgId] = useState("");
+  const [outreachEventTypes, setOutreachEventTypes] = useState({});
   const [manualEvidence, setManualEvidence] = useState({ organizationId: "", evidenceType: "owner-reported", fact: "", implication: "", ownerQuestion: "", confidence: "medium" });
   const [inboundForm, setInboundForm] = useState({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
   const [serverSynced, setServerSynced] = useState(false);
@@ -540,6 +555,29 @@ export default function BusinessDevelopment() {
     draft.tasks.unshift({ id: uid("task"), organizationId: org.id, kind: "requested-review", title: "Prepare requested complimentary review", owner: "Larry", dueDate: isoNow().slice(0, 10), status: "open", createdAt: isoNow() });
     addActivity(draft, org.id, "interested-reply", "Simulated interested reply received; remaining follow-up cancelled");
   }, "Interested reply simulated. It is now in the requested-review lane in Today.");
+
+  const applyOutreachState = (producer, message) => {
+    try {
+      const next = producer(clone(state));
+      next.updatedAt = isoNow();
+      setState(next);
+      if (message) setNotice(message);
+    } catch (error) {
+      setNotice(error.message);
+    }
+  };
+
+  const createSupervisedSequence = () => {
+    if (!outreachOrgId) {
+      setNotice("Choose a fictional business before creating supervised outreach tasks.");
+      return;
+    }
+    applyOutreachState((draft) => createOutreachSequence(draft, outreachOrgId, isoNow()), "Editable day 1/5/12 tasks created. Nothing was approved, queued or sent.");
+    setOutreachOrgId("");
+  };
+
+  const dispatchSimulatedOutreach = () => applyOutreachState((draft) => dispatchOutreach(draft, { now: isoNow(), adapters: createSimulatedOutreachAdapters() }).state, "Simulated outbox dispatch rechecked eligibility and recorded local outcomes only.");
+  const reconcileSimulatedOutreach = () => applyOutreachState((draft) => reconcileOutreach(draft, { now: isoNow(), adapters: createSimulatedOutreachAdapters() }).state, "Unknown simulated outcomes reconciled without guessing.");
 
   const integrateAssessmentContent = async (workspace, org, content) => {
     const handoff = buildBgaHandoff(workspace, org, content);
@@ -872,6 +910,13 @@ export default function BusinessDevelopment() {
     </article>;
   };
 
+  const outreachMetrics = outreachFunnelMetrics(state);
+  const outreachMessages = [...(state.outreachMessages || [])].sort((a, b) => String(a.organizationId).localeCompare(String(b.organizationId)) || a.step - b.step);
+  const outreachCandidates = state.organizations.filter((org) => {
+    const score = scoreOrganization(state, org);
+    const active = outreachMessages.some((item) => item.organizationId === org.id && !["failed", "suppressed"].includes(item.status));
+    return !score.blocked && !org.interested && !org.reviewRequested && !active && state.contacts.some((contact) => contact.organizationId === org.id && contact.email);
+  });
   const today = ranked.filter(({ org }) => org.status !== "rejected").slice(0, state.setup.researchCap || 5);
 
   return <main className="bd-shell">
@@ -899,6 +944,68 @@ export default function BusinessDevelopment() {
         <div className="bd-actions"><button type="button" onClick={() => approveDraft(item.id)} disabled={state.paused}>Approve draft</button><button type="button" className="secondary" onClick={() => patchDraft(item.id, { status: "rejected" }, "Draft skipped")}>Skip</button><button type="button" className="secondary" onClick={() => patchDraft(item.id, { status: "needs-evidence" }, "More evidence requested")}>Ask for more evidence</button></div>
       </article>;
     }) : <p className="bd-empty">No drafts yet. Create one from a prospect after reviewing the evidence.</p>}</section> : null}
+
+    {tab === "outreach" ? <section><h2>Supervised simulated outreach</h2>
+      <div className="bd-banner">Simulation only: mail, booking, CRM and webhook adapters record local fictional receipts. Approval or queue never sends; there is no enabled external delivery.</div>
+      <div className="bd-form">
+        <h3>Create editable day 1/5/12 tasks</h3>
+        <div className="bd-grid">
+          <Field label="Fictional business"><select value={outreachOrgId} onChange={(e) => setOutreachOrgId(e.target.value)}><option value="">Choose reviewed business</option>{outreachCandidates.map((org) => <option key={org.id} value={org.id}>{org.name} — {org.branch}</option>)}</select></Field>
+          <div className="bd-actions"><button type="button" onClick={createSupervisedSequence} disabled={state.paused || !outreachOrgId}>Create supervised tasks</button><button type="button" className="secondary" onClick={dispatchSimulatedOutreach} disabled={state.paused || !(state.outbox || []).some((entry) => entry.status === "queued")}>Run simulated dispatch</button><button type="button" className="secondary" onClick={reconcileSimulatedOutreach} disabled={!(state.outbox || []).some((entry) => entry.status === "unknown")}>Reconcile unknowns</button></div>
+        </div>
+        <p className="bd-muted">Follow-up cannot queue or dispatch until the prior step has confirmed simulated delivery. Dispatch rechecks pause, suppression, eligibility, adapter health and exact approval. Uncertainty fails closed.</p>
+      </div>
+      <div className="bd-metrics">
+        <div><strong>{outreachMetrics.byStatus.draft}</strong><span>draft</span></div>
+        <div><strong>{outreachMetrics.byStatus.approved}</strong><span>approved</span></div>
+        <div><strong>{outreachMetrics.byStatus.queued}</strong><span>queued</span></div>
+        <div><strong>{outreachMetrics.byStatus.accepted}</strong><span>accepted</span></div>
+        <div><strong>{outreachMetrics.byStatus.delivered}</strong><span>delivered</span></div>
+        <div><strong>{outreachMetrics.byStatus.failed}</strong><span>failed</span></div>
+        <div><strong>{outreachMetrics.byStatus.unknown}</strong><span>unknown</span></div>
+        <div><strong>{outreachMetrics.byStatus.suppressed}</strong><span>suppressed</span></div>
+      </div>
+      <p className="bd-muted">{outreachMetrics.note} Replies {outreachMetrics.replies}; opt-outs {outreachMetrics.optouts}; bounces {outreachMetrics.bounces}; complaints {outreachMetrics.complaints}; bookings {outreachMetrics.bookings}; conversions {outreachMetrics.conversions}.</p>
+      {outreachMessages.length ? outreachMessages.map((item) => {
+        const org = state.organizations.find((candidate) => candidate.id === item.organizationId);
+        const stopped = Boolean(item.stopReason);
+        const editable = ["draft", "approved"].includes(item.status) && !stopped;
+        const eventType = outreachEventTypes[item.organizationId] || "reply";
+        const orgMessages = outreachMessages.filter((candidate) => candidate.organizationId === item.organizationId);
+        const firstInGroup = orgMessages[0]?.id === item.id;
+        const deliveredMessage = orgMessages.find((candidate) => candidate.status === "delivered");
+        return <article className="bd-card" key={item.id}>
+          {firstInGroup ? <h3>{org?.name || "Unknown business"}</h3> : null}
+          <h4>Day {item.step} email task — status {item.status}{stopped ? ` — stopped after ${item.stopReason}` : ""}</h4>
+          <div className="bd-grid">
+            <Field label="Recipient"><input type="email" value={item.recipient} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { recipient: e.target.value }, isoNow()))} /></Field>
+            <Field label="Sender"><input value={item.sender} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { sender: e.target.value }, isoNow()))} /></Field>
+            <Field label="Timing"><input value={item.timing} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { timing: e.target.value }, isoNow()))} /></Field>
+            <Field label="Simulated send date"><input type="date" value={String(item.scheduledFor || "").slice(0, 10)} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { scheduledFor: `${e.target.value}T09:00:00.000Z` }, isoNow()))} /></Field>
+          </div>
+          <Field label="Subject"><input value={item.subject} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { subject: e.target.value }, isoNow()))} /></Field>
+          <Field label="Email copy"><textarea rows={7} value={item.body} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { body: e.target.value }, isoNow()))} /></Field>
+          <p className="bd-muted">Approval is valid only for this exact content, recipient, channel, sender and timing. Editing returns the message to draft and invalidates approval. {stopped ? `This remaining task is stopped after a simulated ${item.stopReason}; it is retained only as an audit record and cannot be approved or queued. ` : ""}Attempts {item.attempts || 0}/{item.maxAttempts || 2}; idempotency key <code>{item.idempotencyKey}</code>.</p>
+          <div className="bd-actions">
+            {item.status === "draft" && !stopped ? <button type="button" onClick={() => applyOutreachState((draft) => approveOutreachMessage(draft, item.id, isoNow()), "Exact copy approved locally. Approval sent nothing.")}>Approve exact copy</button> : null}
+            {item.status === "approved" && !stopped ? <button type="button" onClick={() => applyOutreachState((draft) => queueOutreachMessage(draft, item.id, isoNow()), "Exact approved copy queued in the simulated outbox. Nothing external was sent.")}>Queue approved copy</button> : null}
+            {item.status === "unknown" ? <><button type="button" className="secondary" onClick={() => applyOutreachState((draft) => overrideOutreachMessage(draft, item.id, "delivered", "operator reviewed simulated receipt", isoNow()), "Unknown outcome manually marked delivered after simulated receipt review.")}>Override delivered</button><button type="button" className="danger" onClick={() => applyOutreachState((draft) => overrideOutreachMessage(draft, item.id, "failed", "operator reviewed simulated receipt", isoNow()), "Unknown outcome manually marked failed after simulated receipt review.")}>Override failed</button></> : null}
+          </div>
+          {firstInGroup && deliveredMessage ? <div className="bd-actions">
+            <Field label="Simulated event"><select value={eventType} onChange={(e) => setOutreachEventTypes({ ...outreachEventTypes, [item.organizationId]: e.target.value })}>{["reply", "optout", "bounce", "complaint", "booking", "conversion"].map((type) => <option key={type} value={type}>{type}</option>)}</select></Field>
+            <button type="button" className="secondary" onClick={() => applyOutreachState((draft) => recordOutreachEvent(draft, { organizationId: item.organizationId, messageId: deliveredMessage.id, type: eventType, detail: `simulated ${eventType}` }, isoNow()), `Simulated ${eventType} recorded; remaining follow-up stopped.`)}>Record event and stop sequence</button>
+          </div> : null}
+        </article>;
+      }) : <p className="bd-empty">No supervised outreach tasks yet. Create them only after reviewing fit; the empty state is safe.</p>}
+      <details className="bd-card"><summary>Simulated outbox, attribution and audit log</summary>
+        <h3>Outbox</h3>
+        {(state.outbox || []).length ? <div className="bd-table-wrap"><table><thead><tr><th>Message</th><th>Status</th><th>Attempts</th><th>Idempotency key</th><th>Last error</th></tr></thead><tbody>{state.outbox.map((entry) => <tr key={entry.id}><td>{entry.messageId}</td><td>{entry.status}</td><td>{entry.attempts || 0}</td><td>{entry.idempotencyKey}</td><td>{entry.lastError || ""}</td></tr>)}</tbody></table></div> : <p className="bd-empty">No queued simulated mail.</p>}
+        <h3>Attribution</h3>
+        {outreachMetrics.attribution.length ? outreachMetrics.attribution.map((item) => <p key={`${item.messageId}-${item.organizationId}`}>{item.organizationId}: message {item.messageId || "unattributed"} — replies {item.replies}, bookings {item.bookings}, conversions {item.conversions}</p>) : <p className="bd-empty">No attributed simulated outcomes yet.</p>}
+        <h3>Audit log</h3>
+        {(state.outreachAudit || []).slice(0, 30).map((entry) => <p key={entry.id}><strong>{entry.type}</strong> — {entry.detail} · {new Date(entry.at).toLocaleString()}</p>)}
+      </details>
+    </section> : null}
 
     {tab === "assessments" ? <section><h2>Assessments</h2>
       <div className="bd-integration-panel">
@@ -1087,6 +1194,7 @@ export default function BusinessDevelopment() {
 
 function Results({ state }) {
   const outcomes = state.outcomes || [];
+  const outreach = outreachFunnelMetrics(state);
   const won = outcomes.filter((o) => o.result === "won").length;
   const lost = outcomes.filter((o) => o.result === "lost").length;
   const open = outcomes.filter((o) => o.result === "open").length;
@@ -1103,5 +1211,8 @@ function Results({ state }) {
     {Object.entries(counts).map(([k, v]) => <div key={k}><strong>{v}</strong><span>{k}</span></div>)}
     <div><strong>{winRate}</strong><span>decided estimates won</span></div>
     <div><strong>{open}</strong><span>open estimates</span></div>
-  </div><p className="bd-muted">Demo activity is labeled demo and is not a production total. Sent, replied, booked and won remain separate. No live sends exist in this milestone.</p></section>;
+    <div><strong>{outreach.byStatus.delivered}</strong><span>simulated delivered</span></div>
+    <div><strong>{outreach.replies}</strong><span>simulated replies</span></div>
+    <div><strong>{outreach.bookings}</strong><span>simulated bookings</span></div>
+  </div><p className="bd-muted">Demo activity is labeled demo and is not a production total. Sent, replied, booked and won remain separate. Simulated outreach funnel counts are demo-only: {outreach.messages} messages, {outreach.byStatus.queued} queued, {outreach.byStatus.failed} failed, {outreach.byStatus.unknown} unknown, {outreach.byStatus.suppressed} suppressed. No live sends exist.</p></section>;
 }
