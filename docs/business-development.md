@@ -297,6 +297,16 @@ node scripts\check-m27-qwen-benchmark.cjs --report=m27-qwen-report.json
 
 `check-m27-qwen-benchmark.cjs` runs both Main fictional cases twice, reports per-run total latency, per-attempt token/stop evidence when available, before/after advice, acceptance classification and rejection reasons. Exit `0` means validated refined advice was actually used in all four runs. Exit `2` means MP skills were not loaded. Exit `3` means at least one run honestly retained the baseline; fallback is not a pass. This benchmark verifies only this application configuration and these fictional cases; it is not a broad pilot-readiness claim.
 
+## Milestone 2.7 follow-up consulting prose and diagnostic normalization
+
+The Milestone 2.7 follow-up responds to Larry’s Windows `63b996d` run without weakening the quality gate. Intake contributions are synthesized into independent, correctly cased client sentences or short bullets instead of one run-on decision paragraph. The internal no-result measure remains private rather than being mislabeled as a client-facing measurement, and client-visible evidence no longer narrates the internal demo inbound form; the required fictional disclosure remains. Solid Rock-style diagnostics lead with testing the existing mobile route before any visibility recommendation. The visibility action is conditional on a hard-to-find route, blocked routes repair the first obstacle, and working routes compare route clicks with completed qualified requests.
+
+Prompt schema descriptions now state the required field shape plainly. Retry feedback is field-specific rather than a repeated raw error list. Validation accepts safe equivalent hard-to-find/mobile/no-submit phrasing, normalizes only redundant generic branch prefixes such as a repeated working-route label, and still rejects missing mobile/no-submit safeguards, mismatched visibility-versus-obstacle consequences, unsupported forms/channels/numbers, fragments and changed evidence. Private operator provenance records branch-condition normalization separately from sentence-boundary condensation.
+
+Report titles are split into report title and company name in the operator UI and exports. PDF company wrapping is balanced to avoid a single orphaned word where practical, metadata avoids repeating the prepared-for company when it is already the title company, markdown emphasis markers are removed, generated arrows become plain-language `to`, and highlight/spacing hierarchy is preserved. Long-name balancing, logo-present and wordmark-fallback variants remain regression-tested.
+
+Controlled browser validation used fictional `.example` records and loopback fixtures only — not live Qwen. It verified clean Inbound prose, non-duplicative Solid diagnostic labels, standard and safe alternate diagnostic wording, private normalization provenance, invalid-output fallback, one-page complimentary PDFs, PDF/Word canonical parity, edit/delete/reload/immediate export preservation, paid three-page pagination, approval without send, Milestone 3 simulated reply-stop behavior and zero external browser resources. Real Windows `qwen2.5:7b-instruct` retesting is still required with the same `check-m27-qwen-benchmark.cjs` command above.
+
 ## Milestone 3 simulated supervised outreach
 
 The Milestone 3 follow-up adds a finite-state, local-only supervised outreach workflow for fictional `.example` records. It is deliberately not a mail integration.
@@ -332,7 +342,7 @@ Commands run in this branch:
 
 ```sh
 CI=true npm test -- --watchAll=false --runInBand
-# Milestone 2.7 consulting-decision follow-up: 13 passed, 13 total; 161 passed, 161 total; no Jest open-handle warning
+# Milestone 2.7 decision/prose follow-up: 13 passed, 13 total; 163 passed, 163 total; no Jest open-handle warning
 
 MP_PLUGIN_PATH=<private Marketing Powerhouse 0.9.22 path> \
 BGA_RUNTIME_PATH=<private bga_runtime/workflow.py path> \
