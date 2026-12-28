@@ -601,7 +601,10 @@ const CONSULTING_SYNONYMS = {
   client: "customer", clients: "customer", customers: "customer",
   inquiries: "inquiry", leads: "inquiry", prospects: "inquiry",
   record: "track", recording: "track", monitor: "track", monitoring: "track", measure: "track", measuring: "track",
-  verify: "check", review: "check",
+  verify: "check", review: "check", test: "check", tests: "check", testing: "check",
+  repair: "fix", repairs: "fix", repaired: "fix",
+  explain: "clarify", explains: "clarify", explained: "clarify",
+  attach: "share", provide: "share", send: "share",
   qualified: "qualified", qualifying: "qualified",
 };
 const LOW_VALUE_ADDITION_TOKENS = new Set(["customer", "type", "types"]);
@@ -656,7 +659,7 @@ function consultingBaselineText(input = {}) {
 }
 
 function usefulConsultingClause(clause) {
-  const actionVerb = /\b(?:assign|record|track|measure|compare|check|verify|ask|decide|choose|link|place|add|use|send|collect|review|stop|pause|revise|expand|continue|focus|delay)\b/i;
+  const actionVerb = /\b(?:assign|record|track|measure|compare|check|test|verify|ask|decide|choose|link|place|add|use|send|share|attach|provide|collect|review|stop|pause|revise|expand|continue|focus|delay|fix|repair|clarify|explain)\b/i;
   const decisionObject = /\b(?:action|button|link|path|source|service|status|tracking|measure|baseline|evidence|example|resource|owner|inquiry|inquiries|customer|customers|quality|decision|form|page|screenshot)\b/i;
   const implementation = actionVerb.test(clause) && decisionObject.test(clause);
   const decisionRule = /\b(?:if|when)\b/i.test(clause) && actionVerb.test(clause);
@@ -688,16 +691,19 @@ function validateIntakeDecisionSupport(output, input, errors) {
   if (!/[?？]$/.test(question) || !/\b(?:whether|which|should|choose|choosing|decide|deciding)\b/i.test(question) || !/\bor\b/i.test(question)) {
     errors.push("intakeSupport.decisionQuestion must ask one direct either/or decision");
   }
-  const requestVerbs = request.match(/\b(?:send|share|provide)\b/gi) || [];
-  if (requestVerbs.length !== 1 || !/\b(?:page|screenshot|inquiry|reply|example)\b/i.test(request)) {
+  const requestVerbs = request.match(/\b(?:send|share|provide|attach)\b/gi) || [];
+  const excessiveEvidence = /\b(?:all|several|multiple|every|two|three|four|five|six|seven|eight|nine|ten|[2-9]\d*)\b/i.test(request);
+  if (requestVerbs.length !== 1 || excessiveEvidence || !/\b(?:page|screenshot|inquiry|reply|example)\b/i.test(request)) {
     errors.push("intakeSupport.evidenceRequest must make exactly one minimal evidence request");
   }
   const clarifyOverlap = significantTokens(`${question} ${request}`, 0).filter((word) => new Set(significantTokens(clarifies, 0)).has(word));
   if (!clarifyOverlap.length && !/\b(?:decision|choice|page|follow-up|offer|inquiry|message)\b/i.test(clarifies)) {
     errors.push("intakeSupport.decisionEvidenceClarifies must connect the evidence to the decision");
   }
-  const branchAction = /\b(?:clarify|test|change|improve|focus|keep|adjust|use|write|compare|ask|review|measure|track|follow)\b/i;
+  const branchAction = /\b(?:clarify|explain|test|check|change|improve|focus|keep|adjust|use|write|compare|ask|review|measure|track|follow)\b/i;
+  const branchObject = /\b(?:page|offer|reply|response|inquiry|message|service|fit|evidence|example|follow-up|next step)\b/i;
   if (!branchAction.test(first) || !branchAction.test(second)) errors.push("intake decision paths must say what Larry would do differently");
+  else if (!branchObject.test(first) || !branchObject.test(second)) errors.push("intake decision paths must name a concrete page, reply, offer, inquiry or evidence object");
   if (normalizedWords(first).join(" ") === normalizedWords(second).join(" ") || (tokenOverlapRatio(first, second) > 0.9 && tokenOverlapRatio(second, first) > 0.9)) {
     errors.push("intake decision paths must be meaningfully different");
   }
@@ -722,8 +728,10 @@ function validateDiagnosticStep(output, input, errors) {
   if (!usefulnessTokens(step).some((token) => !genericDiagnosticTokens.has(token) && groundingTokens.has(token))) errors.push("diagnosticStep.step must name the evidence-backed customer action or topic");
   if (step.length > 110 || failure.length > 110 || works.length > 110 || learn.length > 90) errors.push("diagnosticStep fields must stay concise enough for the one-page complimentary report");
   if (/^if\b/i.test(failure) || /^if\b/i.test(works)) errors.push("diagnosticStep branches must not repeat the if condition already named by their fields");
-  const branchAction = /\b(?:fix|investigate|measure|track|compare|record|check|decide|separate|review|continue|pause|change)\b/i;
+  const branchAction = /\b(?:fix|repair|investigate|measure|track|compare|record|check|test|decide|separate|review|continue|pause|change)\b/i;
+  const branchObject = /\b(?:point|route|path|request|click|clicks|qualified|completion|drop-off|obstacle|access|conversion|tracking|source|quality|placement)\b/i;
   if (!branchAction.test(failure) || !branchAction.test(works)) errors.push("diagnosticStep decision branches must say what happens if the route fails or works");
+  else if (!branchObject.test(failure) || !branchObject.test(works)) errors.push("diagnosticStep decision branches must name the concrete obstacle, request, click, completion or consequence to examine");
   if (normalizedWords(failure).join(" ") === normalizedWords(works).join(" ")) errors.push("diagnosticStep decision branches must differ");
   if (!/\b(?:whether|where|which|distinguish(?:es)?|tell whether|show(?:s|ing)? whether|decide(?:s)? where|clarif(?:y|ies)|separate(?:s)?)\b/i.test(learn)) errors.push("diagnosticStep.learn must say what decision the diagnostic clarifies");
   if (/\b(?:is broken|will fail|customers are losing|already failed|proven outcome)\b/i.test(`${step} ${failure} ${works} ${learn}`)) errors.push("diagnosticStep claims an unobserved outcome");
