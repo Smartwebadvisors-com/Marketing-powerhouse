@@ -21,8 +21,8 @@ import {
   isoNow,
   normalizeClientDocument,
   flattenClientDocument,
-  clientDocumentReplaceSection,
-  clientDocumentAppendToSection,
+  clientDocumentReplaceSectionByKey,
+  clientDocumentAppendToSectionByKey,
 } from "./bizdevLogic";
 import "./BusinessDevelopment.css";
 
@@ -46,9 +46,10 @@ export function mergeAdapterOutputs(content, data) {
       operatingResult: results.operating_result == null ? null : String(results.operating_result),
       limits: results.limits || calculation.limitations || "Arithmetic is not business validation.",
     };
-    clientDocument = clientDocumentAppendToSection(clientDocument, "Evidence limits and unknowns", [{ kind: "paragraph", text: `Unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.` }]);
+    clientDocument = clientDocumentAppendToSectionByKey(clientDocument, "evidence-limits", "Evidence limits and unknowns", [{ kind: "paragraph", text: `Unit-economics scenario: at the operator-entered inputs, contribution per unit is ${contributionScenario.contributionPerUnit}${contributionScenario.contributionMargin ? ` and contribution margin is ${contributionScenario.contributionMargin}` : ""}. This is scenario arithmetic only, not verified actuals, demand, ROI or a profit claim.` }]);
   }
-  const mpInferenceUsed = data.integration?.marketingPowerhouse?.executedInference === true && data.mpOutput?.workflowBasis?.startsWith("real loopback model inference");
+  const mpReview = data.mpModelReview || data.integration?.marketingPowerhouse?.qualityReview || data.mpOutput?.qualityReview || null;
+  const mpInferenceUsed = data.integration?.marketingPowerhouse?.executedInference === true && mpReview?.actuallyUsed === true;
   if (mpInferenceUsed) {
     const insertion = [];
     if (data.mpOutput.ownerSummary) insertion.push({ kind: "paragraph", text: data.mpOutput.ownerSummary });
@@ -58,8 +59,28 @@ export function mergeAdapterOutputs(content, data) {
       insertion.push({ kind: "emphasis", text: `Measure: ${item.measure}` });
       (item.hypotheses || []).forEach((hypothesis) => insertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
     });
-    if (content.type === "paid") clientDocument = clientDocumentAppendToSection(clientDocument, "Decision and recommendation", insertion);
-    else clientDocument = clientDocumentReplaceSection(clientDocument, "One improvement to try this week", insertion);
+    if (content.type === "paid") {
+      (data.mpOutput.tradeoffs || []).forEach((item) => insertion.push({ kind: "bullet", text: `Trade-off: ${item}` }));
+      const ownerGoal = String(content.intake?.goal || "").trim();
+      const normalizedGoal = ownerGoal.toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "");
+      const goalIncluded = ownerGoal && insertion.some((block) => String(block.text || "").toLowerCase().replace(/\s+/g, " ").includes(normalizedGoal));
+      if (ownerGoal && !goalIncluded) insertion.unshift({ kind: "paragraph", text: `The decision facing you: ${ownerGoal}` });
+      clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "decision-recommendation", "Decision and recommendation", insertion);
+      if ((data.mpOutput.planActions || []).length === 3) {
+        clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "plan", "30/60/90-day action plan", [
+          { kind: "paragraph", text: "Each phase has owner, resources, measurement and an explicit decision rule." },
+          ...data.mpOutput.planActions.map((item) => ({ kind: "bullet", text: `${item.phase}: ${item.action} Owner: ${item.owner}. Resources/cost: ${item.resources}. Measure: ${item.measure}. Decision rule: ${item.decisionRule}` })),
+        ]);
+      }
+      if ((data.mpOutput.missingDecisionEvidence || []).length) {
+        clientDocument = clientDocumentAppendToSectionByKey(clientDocument, "evidence-limits", "Evidence limits and unknowns", data.mpOutput.missingDecisionEvidence.map((item) => ({ kind: "bullet", text: `Decision-relevant missing evidence: ${item}` })));
+      }
+      if ((data.mpOutput.agenda || []).length >= 3) {
+        clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "agenda", "45-minute walkthrough agenda", data.mpOutput.agenda.map((item) => ({ kind: "bullet", text: item })));
+      }
+    } else {
+      clientDocument = clientDocumentReplaceSectionByKey(clientDocument, "primary-action", "One improvement to try this week", insertion);
+    }
   }
   const sections = flattenClientDocument(clientDocument);
   return {
@@ -72,6 +93,7 @@ export function mergeAdapterOutputs(content, data) {
     integration: data.integration,
     adapterSynthesis: {
       marketingPowerhouse: data.mpOutput || null,
+      marketingPowerhouseModelReview: mpReview,
       businessGrowthAdvisorIntake: data.bgaIntake || null,
       businessGrowthAdvisorCalculation: data.bgaCalculation || null,
       businessGrowthAdvisorReport: data.bgaReport || null,
@@ -893,6 +915,13 @@ export default function BusinessDevelopment() {
             <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {content.integration.marketingPowerhouse?.executedInference ? "validated loopback model inference executed" : "no MP inference executed"}</p>
             <p><strong>Loaded MP skills:</strong> {(content.integration.marketingPowerhouse?.loadedSkills || []).join(", ") || "none"}</p>
             {content.adapterSynthesis?.marketingPowerhouse?.localModel ? <p><strong>Local MP model:</strong> interface {content.adapterSynthesis.marketingPowerhouse.localModel.interface} · identifier hash {content.adapterSynthesis.marketingPowerhouse.localModel.modelIdentifierSha256} · version {content.adapterSynthesis.marketingPowerhouse.localModel.modelVersion} · endpoint {content.adapterSynthesis.marketingPowerhouse.localModel.endpoint} · skills used {(content.adapterSynthesis.marketingPowerhouse.localModel.skillsUsed || []).join(", ")}</p> : null}
+            {content.adapterSynthesis?.marketingPowerhouseModelReview ? <div>
+              <p><strong>MP model quality review:</strong> attempted {content.adapterSynthesis.marketingPowerhouseModelReview.modelAttempted ? "yes" : "no"} · executed {content.adapterSynthesis.marketingPowerhouseModelReview.modelExecuted ? "yes" : "no"} · validated {content.adapterSynthesis.marketingPowerhouseModelReview.outputValidated ? "yes" : "no"} · actually used {content.adapterSynthesis.marketingPowerhouseModelReview.actuallyUsed ? "yes" : "no"} · attempts {content.adapterSynthesis.marketingPowerhouseModelReview.attempts || 0}</p>
+              <p><strong>Reason:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.reason || "No reason recorded."}</p>
+              {content.adapterSynthesis.marketingPowerhouseModelReview.before ? <p><strong>Baseline before AI editing:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.before.title} — {content.adapterSynthesis.marketingPowerhouseModelReview.before.description} Measure: {content.adapterSynthesis.marketingPowerhouseModelReview.before.measure}</p> : null}
+              {content.adapterSynthesis.marketingPowerhouseModelReview.after ? <p><strong>Model output after:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.after.title} — {content.adapterSynthesis.marketingPowerhouseModelReview.after.description} Measure: {content.adapterSynthesis.marketingPowerhouseModelReview.after.measure}</p> : null}
+              {(content.adapterSynthesis.marketingPowerhouseModelReview.semanticErrors || []).length ? <p><strong>Rejected because:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.semanticErrors.join("; ")}</p> : null}
+            </div> : null}
             <p><strong>MP workflow loader:</strong> {content.integration.marketingPowerhouse?.provenance?.contractVersion || content.integration.marketingPowerhouse?.capabilities?.workflowLoaderVersion || "mp-evidence-recommendation-v1"} · inference {content.integration.marketingPowerhouse?.provenance?.modelInference || content.integration.marketingPowerhouse?.capabilities?.modelInterface?.missingDependency || "not verified"}</p>
             <p><strong>BGA:</strong> {content.integration.businessGrowthAdvisor?.status || "unavailable"} · package {content.integration.businessGrowthAdvisor?.packageVersion || "unknown"} / runtime {content.integration.businessGrowthAdvisor?.runtimeVersion || "unreported"} / expected {content.integration.businessGrowthAdvisor?.expectedVersion || "0.9.0"} · validation {content.integration.businessGrowthAdvisor?.validationStatus || "not run"}</p>
             <p>{content.integration.businessGrowthAdvisor?.plainEnglish || content.integration.marketingPowerhouse?.plainEnglish || "Integration fallback is labeled."}</p>

@@ -113,6 +113,7 @@ describe("fleet integrations backend", () => {
     }
     Object.assign(process.env, savedEnv);
     if (server) {
+      server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
       server = null;
     }

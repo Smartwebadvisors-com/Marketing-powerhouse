@@ -1587,10 +1587,13 @@ function mountImageFleet(app) {
       const waitMs = Math.min(Math.max(Number.isFinite(requestedWait) ? requestedWait : 12000, 0), 90000);
 
       if (waitMs > 0) {
-        await Promise.race([
-          workerPromise,
-          new Promise((resolve) => setTimeout(resolve, waitMs)),
-        ]);
+        let waitTimer = null;
+        const waitTimeout = new Promise((resolve) => { waitTimer = setTimeout(resolve, waitMs); });
+        try {
+          await Promise.race([workerPromise, waitTimeout]);
+        } finally {
+          clearTimeout(waitTimer);
+        }
       }
 
       if (job.status === "completed" && job.image) {

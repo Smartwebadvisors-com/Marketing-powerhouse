@@ -45,6 +45,7 @@ function sanitizeClientBlock(block, index) {
     // eslint-disable-next-line no-control-regex
     text: String(block?.text == null ? "" : block.text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim(),
     locked: block?.locked === true,
+    sectionKey: typeof block?.sectionKey === "string" && /^[a-z0-9-]{2,60}$/.test(block.sectionKey) ? block.sectionKey : "",
   };
 }
 
@@ -116,6 +117,33 @@ export function clientDocumentAppendToSection(document, headingText, additionalB
   const end = base.blocks.findIndex((item, itemIndex) => itemIndex > index && item.kind === "heading");
   const existing = base.blocks.slice(index + 1, end < 0 ? base.blocks.length : end);
   return clientDocumentReplaceSection(base, headingText, [...existing, ...(Array.isArray(additionalBlocks) ? additionalBlocks : [])]);
+}
+
+function clientDocumentSectionIndex(document, sectionKey, fallbackHeading = "") {
+  const blocks = Array.isArray(document?.blocks) ? document.blocks : [];
+  const keyed = blocks.findIndex((item) => item.kind === "heading" && item.sectionKey === sectionKey);
+  if (keyed >= 0) return keyed;
+  return blocks.findIndex((item) => item.kind === "heading" && item.text === fallbackHeading);
+}
+
+export function clientDocumentReplaceSectionByKey(document, sectionKey, fallbackHeading, replacementBlocks) {
+  const base = normalizeClientDocument(document);
+  const index = clientDocumentSectionIndex(base, sectionKey, fallbackHeading);
+  if (index < 0) return base;
+  const end = base.blocks.findIndex((item, itemIndex) => itemIndex > index && item.kind === "heading");
+  const replacement = (Array.isArray(replacementBlocks) ? replacementBlocks : []).map((block) => ({ kind: block.kind || "paragraph", text: String(block.text || "").trim(), sectionKey: block.sectionKey || "" })).filter((block) => block.text);
+  const blocks = [...base.blocks];
+  blocks.splice(index + 1, (end < 0 ? blocks.length : end) - index - 1, ...replacement);
+  return createClientDocument(base, blocks);
+}
+
+export function clientDocumentAppendToSectionByKey(document, sectionKey, fallbackHeading, additionalBlocks) {
+  const base = normalizeClientDocument(document);
+  const index = clientDocumentSectionIndex(base, sectionKey, fallbackHeading);
+  if (index < 0) return createClientDocument(base, [...base.blocks, ...(Array.isArray(additionalBlocks) ? additionalBlocks : [])]);
+  const end = base.blocks.findIndex((item, itemIndex) => itemIndex > index && item.kind === "heading");
+  const existing = base.blocks.slice(index + 1, end < 0 ? base.blocks.length : end);
+  return clientDocumentReplaceSectionByKey(base, sectionKey, fallbackHeading, [...existing, ...(Array.isArray(additionalBlocks) ? additionalBlocks : [])]);
 }
 
 export function normalizeDomain(value) {
@@ -522,10 +550,10 @@ function evidenceInsights(evidence) {
     const serviceLabel = /remodel/.test(lower) ? "Remodeling Estimate" : "Estimate";
     action = {
       title: `Make the ${serviceLabel.toLowerCase()} action prominent`,
-      description: `Add a prominent “Request a ${serviceLabel}” button near the top of the relevant page and keep the existing detailed service explanation below it.`,
-      measure: "For 30 days, compare qualified inquiries with the prior 30-day baseline before treating the change as successful.",
+      description: `Add a prominent “Request a ${serviceLabel}” button near the top, keep the service detail below it, and link it to the existing contact path. Record source, service and qualified status for each inquiry.`,
+      measure: "For 30 days, compare qualified estimate inquiries with the prior 30 days. Treat an increase as positive only if quality holds; if flat or down, check placement and tracking before more changes.",
       hypotheses: [
-        "Simplify form inputs to project type, location and timeline, then verify whether qualified completion improves.",
+        "If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.",
         "Track inquiry → appointment → estimate → job won before attributing any result to the page change.",
       ],
     };
@@ -739,16 +767,16 @@ export function complimentaryReview(state, org) {
   const blocks = intakeOnly ? [
     { kind: "heading", text: "Your review request" },
     { kind: "paragraph", text: "Thank you for requesting a complimentary review. We recorded the request as interest only, not as evidence of a business strength or problem. This review uses only the evidence shown below." },
-    { kind: "heading", text: "What would make this useful" },
-    { kind: "paragraph", text: "What decision should this review help you make?" },
-    { kind: "bullet", text: "One useful evidence request: please send the public page text, a screenshot, or one recent inquiry outcome that shows what is happening." },
+    { kind: "heading", text: "What would make this useful", sectionKey: "primary-action" },
+    { kind: "paragraph", text: "What decision should this review help you make? For example, whether to change a page, improve follow-up or focus on a service. Choosing one decision tells Larry what evidence would be useful." },
+    { kind: "bullet", text: "One useful evidence request: please send one public page, screenshot or recent inquiry example that shows what is happening. That can unlock a specific observation and testable next step; without it, this review can only confirm your request." },
     { kind: "heading", text: "When we talk" },
-    { kind: "paragraph", text: "We can confirm the decision, choose the first evidence item, and agree what would make the review useful." },
+    { kind: "paragraph", text: "We can choose the first evidence item and agree what would make the review useful." },
     { kind: "heading", text: "Evidence limits" },
     ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
     { kind: "paragraph", text: evidenceLimitText },
-    { kind: "heading", text: "What we reviewed" },
+    { kind: "heading", text: "What we reviewed", sectionKey: "reviewed" },
     ...sourceBlocks,
     ...consultationBlocks("complimentary"),
   ] : [
@@ -761,7 +789,7 @@ export function complimentaryReview(state, org) {
       { kind: "bullet", text: `Owner question: ${item.ownerQuestion}` },
     ]) : [{ kind: "paragraph", text: "Opportunities: unavailable until supported evidence is collected." }]),
     ...(intent ? [{ kind: "paragraph", text: `Intent recorded: ${intent.fact} This is interest only, not evidence of a strength or problem.` }] : []),
-    { kind: "heading", text: "One improvement to try this week" },
+    { kind: "heading", text: "One improvement to try this week", sectionKey: "primary-action" },
     { kind: "paragraph", text: action.description || action.title || "Collect missing evidence first." },
     { kind: "emphasis", text: `Measure: ${action.measure}` },
     ...(action.hypotheses.length ? [
@@ -813,6 +841,7 @@ export function complimentaryReview(state, org) {
     },
     clientDocument,
     sections,
+    intakeOnly,
   };
 }
 
@@ -1015,12 +1044,12 @@ export function comprehensiveAssessment(state, org, intake = {}) {
   const contribution = contributionSummary(intake.jobs);
   const conflicts = evidenceConflicts(state.evidence.filter((item) => item.organizationId === org.id));
   const unknowns = uniqueStrings([
-    intake.goal ? "" : "Owner decision/goal unknown",
-    intake.currency ? "" : "Currency unknown",
-    intake.period ? "" : "Source period unknown",
-    contribution.status === "unavailable" ? contribution.reason : "",
-    intake.capacity ? "" : "Available capacity unknown",
-    intake.cashTiming ? "" : "Cash timing unknown",
+    intake.goal ? "" : "Owner decision/goal unknown — this prevents choosing which evidence and action matter most",
+    intake.currency ? "" : "Currency unknown — this prevents financial scenario arithmetic",
+    intake.period ? "" : "Source period unknown — this prevents a prior-period baseline comparison",
+    contribution.status === "unavailable" ? `${contribution.reason} This prevents deciding whether lead investment is financially supported.` : "",
+    intake.capacity ? "" : "Available capacity unknown — this prevents deciding whether more inquiries can be handled",
+    intake.cashTiming ? "" : "Cash timing unknown — this prevents deciding whether expansion spending is affordable",
   ]);
   const firstPriority = complimentary.action?.description || "Collect the missing decision and evidence before operational changes.";
   const priorities = uniqueStrings([
@@ -1029,8 +1058,8 @@ export function comprehensiveAssessment(state, org, intake = {}) {
     contribution.status === "calculated" ? "Use contribution and available capacity to decide whether more lead generation is worthwhile." : "Complete missing job-cost records before making a profitability or lead-investment claim.",
   ]).slice(0, 3);
   const plan = [
-    { when: "Days 1–30", action: firstPriority, owner: intake.owner || "Owner to confirm", resources: "Hours/cost unknown until scoped", measure: complimentary.action?.measure || "Baseline unavailable", stopRule: "Pause if quality, margin or capacity worsens; extend if too few cases exist." },
-    { when: "Days 31–60", action: priorities[1] || "Review evidence before adding a second priority.", owner: intake.owner || "Owner to confirm", resources: "Spending limit unknown", measure: funnel.winRateLabel, stopRule: "Revise if the leading explanation is contradicted." },
+    { when: "Days 1–30", action: firstPriority, owner: intake.owner || "Owner to confirm", resources: "Hours/cost unknown until scoped", measure: complimentary.action?.measure || "Collect a simple baseline before changing anything: record inquiries, source, service and outcome weekly.", stopRule: "Pause if quality, margin or capacity worsens; extend if too few cases exist." },
+    { when: "Days 31–60", action: priorities[1] || "Review evidence before adding a second priority.", owner: intake.owner || "Owner to confirm", resources: "Spending limit unknown", measure: /unavailable/i.test(funnel.winRateLabel) ? "Record estimate outcomes and won/lost decisions weekly; use the count only as a collection baseline until enough cases exist." : funnel.winRateLabel, stopRule: "Revise if the leading explanation is contradicted." },
     { when: "Days 61–90", action: priorities[2] || "Document, expand or stop based on evidence.", owner: intake.owner || "Owner to confirm", resources: "Ongoing hours unknown", measure: "Compare with baseline; no target invented.", stopRule: "Stop if contribution, quality or cash timing cannot support expansion." },
   ];
   const planSentence = (item) => {
@@ -1054,24 +1083,24 @@ export function comprehensiveAssessment(state, org, intake = {}) {
     "Public information alone cannot show lost sales, profitability, demand or how quickly staff respond.",
   ]);
   const clientDocument = createClientDocument(meta, [
-    { kind: "heading", text: "Decision and recommendation" },
+    { kind: "heading", text: "Decision and recommendation", sectionKey: "decision-recommendation" },
     { kind: "paragraph", text: `The decision facing you: ${intake.goal || "Unavailable — the owner has not confirmed the decision."}` },
-    { kind: "paragraph", text: `We recommend implementing the first action in the 90-day plan below. Main uncertainty: ${String(unknowns[0] || "owner confirmation and baseline quality").replace(/[.!?]+$/, "")}.` },
-    { kind: "paragraph", text: "90-day focus: complete the first conversion action, close the biggest evidence gap, then document, expand or stop based on evidence." },
-    { kind: "heading", text: "Priorities" },
+    { kind: "paragraph", text: `We recommend implementing the first action in the 90-day plan below because it addresses the first supported customer-journey issue or evidence gap before broader lead or sales work. Main uncertainty: ${String(unknowns[0] || "owner confirmation and baseline quality").replace(/[.!?]+$/, "")}.` },
+    { kind: "paragraph", text: "Trade-off: focus owner time on this narrow action first and delay additional spending until the baseline or collection plan shows whether it is helping. 90-day focus: complete the first conversion action, close the biggest evidence gap, then document, expand or stop based on evidence." },
+    { kind: "heading", text: "Priorities", sectionKey: "priorities" },
     ...priorities.map((item) => ({ kind: "bullet", text: item })),
-    { kind: "heading", text: "Current numbers and limits" },
+    { kind: "heading", text: "Current numbers and limits", sectionKey: "current-numbers" },
     { kind: "paragraph", text: `Inquiry funnel: ${funnel.total} total; ${funnel.qualified} qualified; ${funnel.estimates} estimates; ${funnel.open} open; ${funnel.winRateLabel}.` },
     { kind: "paragraph", text: `Profitability and delivery: ${contribution.status === "calculated" ? `Revenue per job ${contribution.revenuePerJob}, variable cost ${contribution.variableCostPerJob}, contribution ${contribution.contributionPerJob}.` : contribution.reason}` },
-    { kind: "heading", text: "30/60/90-day action plan" },
+    { kind: "heading", text: "30/60/90-day action plan", sectionKey: "plan" },
     { kind: "paragraph", text: "Each phase is listed once with owner, resources/cost, measure and stop rule." },
     ...plan.map((item) => ({ kind: "bullet", text: planSentence(item) })),
-    { kind: "heading", text: "Evidence limits and unknowns" },
+    { kind: "heading", text: "Evidence limits and unknowns", sectionKey: "evidence-limits" },
     ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...evidenceLimitItems.map((item) => ({ kind: "bullet", text: item })),
     { kind: "heading", text: "What we reviewed" },
     ...sourceLines.map((item) => ({ kind: "bullet", text: item })),
-    { kind: "heading", text: "45-minute walkthrough agenda" },
+    { kind: "heading", text: "45-minute walkthrough agenda", sectionKey: "agenda" },
     ...["Confirm the goal — 10 minutes", "Review findings — 15 minutes", "Choose actions — 15 minutes", "Agree review date — 5 minutes"].map((item) => ({ kind: "bullet", text: item })),
     ...consultationBlocks("paid"),
   ]);

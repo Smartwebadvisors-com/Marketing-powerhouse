@@ -388,10 +388,39 @@ function mountBizdev(app) {
 
     const mpCapabilities = mpAdapter.capabilities();
     const bgaCapabilities = capabilities();
+    const shortText = (value, limit) => String(value || "").slice(0, limit);
+    const consultingBaseline = {
+      intakeOnly: assessment.intakeOnly === true,
+      action: assessment.action ? {
+        title: shortText(assessment.action.title, 200),
+        description: shortText(assessment.action.description, 700),
+        measure: shortText(assessment.action.measure, 450),
+        hypotheses: (Array.isArray(assessment.action.hypotheses) ? assessment.action.hypotheses : []).map((item) => shortText(item, 260)).slice(0, 4),
+      } : null,
+      questions: (Array.isArray(assessment.questions) ? assessment.questions : []).map((item) => shortText(item, 260)).slice(0, 5),
+      priorities: (Array.isArray(assessment.priorities) ? assessment.priorities : []).map((item) => ({
+        title: shortText(item?.title, 160),
+        rationale: shortText(item?.rationale, 420),
+        evidenceRefs: (Array.isArray(item?.evidenceRefs) ? item.evidenceRefs : []).map(String).filter((id) => orgEvidenceIds.has(id)).slice(0, 4),
+      })).slice(0, 3),
+      plan: (Array.isArray(assessment.plan) ? assessment.plan : []).map((item) => ({
+        phase: shortText(item?.phase, 20),
+        action: shortText(item?.action, 420),
+        owner: shortText(item?.owner, 120),
+        resources: shortText(item?.resources, 260),
+        measure: shortText(item?.measure, 360),
+        stopRule: shortText(item?.stopRule, 320),
+        evidenceRefs: (Array.isArray(item?.evidenceRefs) ? item.evidenceRefs : []).map(String).filter((id) => orgEvidenceIds.has(id)).slice(0, 4),
+      })).slice(0, 3),
+      unknowns: (Array.isArray(assessment.unknowns) ? assessment.unknowns : []).map((item) => shortText(item, 320)).slice(0, 6),
+      goal: shortText(assessment.intake?.goal, 260),
+    };
     const mpResult = await mpAdapter.assess({
       organization: { id: org.id, name: org.name, industry: org.industry, branch: org.branch, serviceArea: org.serviceArea },
       assessmentType: assessment.type,
       evidence: [...evidencePool.values()],
+      actionDraft: consultingBaseline.action,
+      consultingBaseline,
       brand: workspace.setup?.brand || "Smart Web Advisors",
     });
     const bgaValidation = validateRecord(record);
@@ -425,7 +454,7 @@ function mountBizdev(app) {
       integration: {
         marketingPowerhouse: {
           mode: mpResult.mode,
-          status: mpResult.executedInference ? "real-runtime-executed" : mpResult.adapter.status,
+          status: mpResult.executedInference ? (mpResult.mode === "real-local-model-inference" ? "real-loopback-model-inference-executed" : "real-runtime-executed") : mpResult.adapter.status,
           packageVersion: mpResult.adapter.packageVersion,
           runtimeVersion: mpCapabilities.adapter.runtimeVersion || "not reported by runtime",
           expectedVersion: mpResult.adapter.expectedVersion,
@@ -437,6 +466,7 @@ function mountBizdev(app) {
           dependencyNeeded: mpResult.adapter.dependencyNeeded,
           synthesisMode: mpResult.output?.workflowBasis || "unavailable",
           qualityGate: mpResult.output?.qualityGate || null,
+          qualityReview: mpResult.modelReview || mpResult.output?.qualityReview || null,
           capabilitiesStatus: mpCapabilities.error ? `capabilities failed: ${mpCapabilities.error}` : mpCapabilities.adapter.status,
           capabilities: mpCapabilities.capabilities || null,
           provenance: mpResult.provenance,
@@ -465,6 +495,7 @@ function mountBizdev(app) {
           : "deterministic local synthesis; exact runtimes unavailable or unproven",
       },
       mpOutput: mpResult.output,
+      mpModelReview: mpResult.modelReview || mpResult.output?.qualityReview || null,
       bgaValidation,
       bgaReport: report?.ok ? { readiness: report.report.readiness || null, reportExcerpt: String(report.report.report_markdown || "").slice(0, 1200) } : null,
       bgaIntake: intake?.ok ? { nextQuestions: intake.result.next_questions || [], readiness: intake.result.readiness || null } : null,

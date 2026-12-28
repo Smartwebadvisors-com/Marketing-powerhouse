@@ -385,3 +385,17 @@ test('BGA handoff isolates evidence and client identifiers across organizations'
   expect(JSON.stringify(solidRecord)).not.toContain(inbound.id);
   expect(JSON.stringify(inboundRecord)).not.toContain(solid.id);
 });
+
+
+test('paid fallback keeps every 30/60/90 row measurable and frames missing evidence as prevented decisions', () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  const paid = comprehensiveAssessment(state, org, { scopeConfirmed: true, engagementConfirmed: true, goal: 'Decide whether to increase qualified remodeling estimate inquiries', owner: 'Owner' });
+  const text = paid.sections.join('\n');
+  expect(text).toMatch(/Days 31–60:.*Measure: Record estimate outcomes and won\/lost decisions weekly/s);
+  expect(text).not.toMatch(/Measure: unavailable — no decided estimates/);
+  expect(text).toMatch(/Available capacity unknown — this prevents deciding whether more inquiries can be handled/);
+  expect(text).toMatch(/Cash timing unknown — this prevents deciding whether expansion spending is affordable/);
+  expect(text).toMatch(/prevents deciding whether lead investment is financially supported/);
+  expect(text).toMatch(/Trade-off: focus owner time/);
+});
