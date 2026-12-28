@@ -665,6 +665,16 @@ function clausePolarityMatches(evidenceText, claimText) {
   return best.overlap === 0 || best.negated === hasNegation(claimText);
 }
 
+
+function ownerSummaryClaimPieces(summary) {
+  return String(summary || "")
+    .split(/[.!?\n]+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length >= 24)
+    .filter((item) => !/\b(?:what|which|who|how|why)\b/i.test(item))
+    .filter((item) => /\b(?:is|are|was|were|has|have|shows?|means?|because|causing|losing|lost|problem|issue|weak|poor|slow|missing|broken|buried|clear|easy|hard)\b/i.test(item));
+}
+
 function supportedByEvidenceOrBaseline(text, input = {}, evidenceIds = []) {
   const evidence = Array.isArray(input.evidence) ? input.evidence : [];
   const cited = evidenceIds.length ? evidence.filter((item) => evidenceIds.includes(item.id)) : evidence;
@@ -770,6 +780,9 @@ function evaluateConsultingQuality(output, input = {}) {
   const combinedOutput = JSON.stringify(output || {});
   if (repeatedSentenceOrQuestion(`${output?.ownerSummary || ""}\n${recommendation.description || ""}`)) errors.push("repeated filler or repeated question detected");
   if (!hasUsefulEvidenceGroundedAddition(output, input)) errors.push("no useful implementation detail, trade-off, decision rule or targeted question beyond rewording");
+  ownerSummaryClaimPieces(output?.ownerSummary).forEach((claim) => {
+    if (!supportedByEvidenceOrBaseline(claim, input)) errors.push("unsupported claim detected in owner summary");
+  });
   if (/\b(?:we|i)\s+(?:visited|audited|diagnosed)\b|\baudit shows\b|\bdiagnosis shows\b|\bcrawl shows\b|\bprevious reviews\b|\bresponse time\b|\bguaranteed\b|\bproven roi\b/i.test(combinedOutput)) errors.push("unsupported audit, visit, diagnosis, history or certainty claim detected");
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   (output?.evidenceFindings || []).forEach((item) => {

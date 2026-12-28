@@ -849,6 +849,18 @@ test("baseline-repeat MP rewording is rejected while an evidence-grounded implem
   expect(unfamiliarGate.valid).toBe(true);
 });
 
+test("unsupported owner-summary diagnoses are rejected even when the proposed fix is useful", () => {
+  const output = validIntakeModelOutput();
+  output.ownerSummary = "The owner is losing customers because follow-up is slow.";
+  const gate = mpAdapter.evaluateConsultingQuality(output, {
+    assessmentType: "complimentary",
+    consultingBaseline: { intakeOnly: true, action: null, questions: ["What decision should this review help you make?"], unknowns: [] },
+    evidence: [{ id: "ev-model", fact: "The owner requested a review." }],
+  });
+  expect(gate.valid).toBe(false);
+  expect(gate.errors.join(" ")).toMatch(/owner summary/);
+});
+
 test("intake targeted questions in the owner summary can satisfy the useful-addition gate", () => {
   const output = validIntakeModelOutput();
   output.ownerSummary = "Which one decision should this review help you make first: adjust page messaging or improve owner follow-up?";
@@ -1015,7 +1027,7 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     const rewordedWeeklyGate = mpAdapter.evaluateConsultingQuality(recurringStaffOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried. Two staff hours are available a week." }] });
     expect(rewordedWeeklyGate.errors.join(" ")).not.toMatch(/invents unsupported owner time/i);
 
-    const mixedPolarityOutput = { ...validPaidModelOutput(), evidenceFindings: [{ text: "Weekend estimates are available.", evidenceIds: ["ev-model"] }] };
+    const mixedPolarityOutput = { ...validPaidModelOutput(), ownerSummary: "Weekend estimates are available.", evidenceFindings: [{ text: "Weekend estimates are available.", evidenceIds: ["ev-model"] }] };
     const mixedPolarityGate = mpAdapter.evaluateConsultingQuality(mixedPolarityOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "Weekend estimates are available and emergency appointments are not available." }] });
     expect(mixedPolarityGate.errors.join(" ")).not.toMatch(/unsupported claim/i);
 
