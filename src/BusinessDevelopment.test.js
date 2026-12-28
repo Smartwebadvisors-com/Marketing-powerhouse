@@ -253,8 +253,8 @@ test('accepted MP output is routed once across observations action measurement a
     integration: { marketingPowerhouse: { executedInference: true } },
     mpModelReview: { modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 1, reason: 'validated useful addition used' },
     mpOutput: {
-      ownerSummary: 'The contact step is below several long sections, so a ready customer may miss the estimate action.',
-      evidenceFindings: [{ text: 'The contact step is below several long sections.', evidenceIds: [review.opportunities[0].evidenceId] }],
+      ownerSummary: 'The remodeling services are clear, while the estimate next step is easy to miss.',
+      evidenceFindings: [{ text: 'The page explains remodeling services but the estimate action is buried.', evidenceIds: [review.opportunities[0].evidenceId] }],
       recommendations: [{
         title: 'Make the remodeling estimate action prominent',
         description: 'Place one prominent “Request a Remodeling Estimate” button above the first service paragraph near the top, link it to the existing contact path, and record source, service and qualified status for each inquiry.',

@@ -146,7 +146,7 @@ export function clientDocumentAppendToSectionByKey(document, sectionKey, fallbac
   return clientDocumentReplaceSectionByKey(base, sectionKey, fallbackHeading, [...existing, ...(Array.isArray(additionalBlocks) ? additionalBlocks : [])]);
 }
 
-const COMPARE_STOP_WORDS = new Set("about after also and are because been before being below both can could each for from have into more only other over should than that the their them then there these they this through what when where which while with without would your".split(" "));
+const COMPARE_STOP_WORDS = new Set("about after also and are because been before being both but can could each for from have into more only other over should than that the their them then there these they this through what when where which while with without would your".split(" "));
 
 function compareText(value) {
   return String(value || "")
