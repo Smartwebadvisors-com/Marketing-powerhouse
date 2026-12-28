@@ -581,7 +581,8 @@ function supportedByEvidenceOrBaseline(text, input = {}) {
 const QUANTITY_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
 const QUANTITY_WORD_PATTERN = Object.keys(QUANTITY_WORDS).join("|");
 const RESOURCE_UNIT_PATTERN = "minutes?|hours?|days?|weeks?|months?|sessions?|meetings?";
-const RESOURCE_CLAIM_PATTERN = `\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*[- ](?:(owner|staff)\\s+)?(?:(?:working|review|planning|setup|implementation)\\s+){0,2}(${RESOURCE_UNIT_PATTERN})\\b`;
+const NUMERIC_QUANTITY_PATTERN = "\\d+(?:\\.\\d+)?(?![\\d.])";
+const RESOURCE_CLAIM_PATTERN = `\\b(${NUMERIC_QUANTITY_PATTERN}|${QUANTITY_WORD_PATTERN})\\s*[- ](?:(owner|staff)\\s+)?(?:(?:working|review|planning|setup|implementation)\\s+){0,2}(${RESOURCE_UNIT_PATTERN})\\b`;
 const MONEY_CLAIM_PATTERN = /\$\s*(\d[\d,]*(?:\.\d+)?)/gi;
 
 function canonicalQuantity(token) {
@@ -594,8 +595,8 @@ function canonicalQuantity(token) {
 function financialClaimPatterns() {
   return [
     { regex: new RegExp(MONEY_CLAIM_PATTERN.source, "gi"), unit: () => "dollar", number: (match) => match[1] },
-    { regex: new RegExp(`\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*(%|percent|dollars?|usd)(?=[^a-z0-9]|$)`, "gi"), unit: (match) => match[2], number: (match) => match[1] },
-    { regex: new RegExp(`\\b(?:budget|cost|spend|investment|price)\\s+(?:of|at|is|under|less\\s+than|about|around)?\\s*(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\b(?![^.;\\n]{0,24}\\b(?:${RESOURCE_UNIT_PATTERN})\\b)`, "gi"), unit: () => "cost", number: (match) => match[1] },
+    { regex: new RegExp(`\\b(${NUMERIC_QUANTITY_PATTERN}|${QUANTITY_WORD_PATTERN})\\s*(%|percent|dollars?|usd)(?=[^a-z0-9]|$)`, "gi"), unit: (match) => match[2], number: (match) => match[1] },
+    { regex: new RegExp(`\\b(?:budget|cost|spend|investment|price)\\s+(?:of|at|is|under|less\\s+than|about|around)?\\s*(${NUMERIC_QUANTITY_PATTERN}|${QUANTITY_WORD_PATTERN})\\b(?!\\s*[- ](?:(?:owner|staff)\\s+)?(?:(?:working|review|planning|setup|implementation)\\s+){0,2}(?:${RESOURCE_UNIT_PATTERN})\\b)`, "gi"), unit: () => "cost", number: (match) => match[1] },
   ];
 }
 
@@ -634,10 +635,18 @@ function unsupportedFinancialQuantity(text, input = {}) {
   return financialClaimPatterns().some(({ regex, unit, number }) => [...source.matchAll(regex)].some((match) => !quantitySupported(supportText, number(match), unit(match))));
 }
 
-function unsupportedResourceQuantity(text, input = {}) {
+function resourceActorHint(ownerText = "") {
+  const owner = String(ownerText || "").toLowerCase();
+  if (/\b(?:staff|team|employee|technician|crew)\b/.test(owner)) return "staff";
+  if (/\bowner\b/.test(owner)) return "owner";
+  return "";
+}
+
+function unsupportedResourceQuantity(text, input = {}, ownerText = "") {
   const supportText = consultingSupportText(input);
   const regex = new RegExp(RESOURCE_CLAIM_PATTERN, "gi");
-  return [...String(text || "").matchAll(regex)].some((match) => !quantitySupported(supportText, match[1], match[3], match[2]));
+  const actorHint = resourceActorHint(ownerText);
+  return [...String(text || "").matchAll(regex)].some((match) => !quantitySupported(supportText, match[1], match[3], match[2] || actorHint));
 }
 
 function evaluateConsultingQuality(output, input = {}) {
@@ -657,7 +666,7 @@ function evaluateConsultingQuality(output, input = {}) {
     (output.planActions || []).forEach((item, index) => {
       if (!/compare|track|measure|record|collect|baseline/.test(String(item.measure || "").toLowerCase())) errors.push(`planActions[${index}] lacks a baseline or collection measure`);
       if (!/if|stop|pause|revise|expand|continue|review/.test(String(item.decisionRule || "").toLowerCase())) errors.push(`planActions[${index}] lacks an explicit decision rule`);
-      if (unsupportedResourceQuantity(item.resources, input)) errors.push(`planActions[${index}] invents unsupported owner time, budget or capacity`);
+      if (unsupportedResourceQuantity(item.resources, input, item.owner)) errors.push(`planActions[${index}] invents unsupported owner time, budget or capacity`);
     });
     if ((baseline.unknowns || []).length) {
       if (!(output.missingDecisionEvidence || []).length) errors.push("missing evidence must identify the decision it prevents");

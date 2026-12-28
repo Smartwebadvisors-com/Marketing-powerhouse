@@ -890,6 +890,22 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
 
     const ownerTimeGate = mpAdapter.evaluateConsultingQuality(staffTimeOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported two owner hours." }] });
     expect(ownerTimeGate.errors.join(" ")).not.toMatch(/invents unsupported owner time/i);
+
+    const durationCashOutput = { ...validPaidModelOutput(), ownerSummary: "Keep spend under 500 for two weeks." };
+    const durationCashGate = mpAdapter.evaluateConsultingQuality(durationCashOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner said to keep spend under 500 for two weeks." }] });
+    expect(durationCashGate.errors.join(" ")).not.toMatch(/financial quantity/i);
+    const unsupportedDurationCashGate = mpAdapter.evaluateConsultingQuality(durationCashOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "No cash budget was supplied." }] });
+    expect(unsupportedDurationCashGate.errors.join(" ")).toMatch(/financial quantity/i);
+
+    const decimalTimeCashOutput = { ...validPaidModelOutput(), ownerSummary: "Keep the test within a $25 budget." };
+    const decimalTimeCashGate = mpAdapter.evaluateConsultingQuality(decimalTimeCashOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The time budget is 25.5 hours." }] });
+    expect(decimalTimeCashGate.errors.join(" ")).toMatch(/financial quantity/i);
+
+    const separateStaffOutput = validPaidModelOutput();
+    separateStaffOutput.planActions[0].owner = "Staff member";
+    separateStaffOutput.planActions[0].resources = "two hours weekly";
+    const separateStaffGate = mpAdapter.evaluateConsultingQuality(separateStaffOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "Two staff hours are available." }] });
+    expect(separateStaffGate.errors.join(" ")).not.toMatch(/invents unsupported owner time/i);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);
