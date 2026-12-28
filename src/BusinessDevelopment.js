@@ -63,6 +63,11 @@ function cleanSentence(value) {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
+function cleanDiagnosticWorkingText(value) {
+  const text = String(value || "").replace(/^(?:a\s+)?working(?:[- ]route)?(?:\s+consequence)?\s*[:,]\s*/i, "");
+  return cleanSentence(text.replace(/^([a-z])/u, (match) => match.toUpperCase()));
+}
+
 function stripEndingPunctuation(value) {
   return String(value || "").replace(/\s+/g, " ").trim().replace(/[.!\s]+$/, "");
 }
@@ -133,7 +138,7 @@ export function mergeAdapterOutputs(content, data) {
     });
     if (hasDiagnostic) {
       const diagnostic = data.mpOutput.diagnosticStep;
-      insertion.unshift({ kind: "emphasis", text: `Diagnostic: ${cleanSentence(diagnostic.step)} Failure: ${cleanSentence(diagnostic.decisionIfFails)} Working: ${cleanSentence(diagnostic.decisionIfWorks)}${insightBlocks.length ? "" : ` This shows ${lowerInitial(diagnostic.learn)}.`}` });
+      insertion.unshift({ kind: "emphasis", text: `Diagnostic: ${cleanSentence(diagnostic.step)} ${cleanSentence(diagnostic.decisionIfFails)} ${cleanDiagnosticWorkingText(diagnostic.decisionIfWorks)}${insightBlocks.length ? "" : ` This shows ${lowerInitial(diagnostic.learn)}.`}` });
     }
     if (content.type === "paid") {
       const decisionInsertion = [...observationInsertion, ...insertion, ...hypothesisInsertion];

@@ -265,7 +265,7 @@ test('accepted MP output is routed once across observations action measurement a
       diagnosticStep: {
         step: "Before changing placement, test the existing estimate route on a phone.",
         decisionIfFails: "Fix the existing route before judging placement.",
-        decisionIfWorks: "Separate route clicks from completed qualified requests to locate the drop-off.",
+        decisionIfWorks: "Working route: compare route clicks with completed qualified requests to locate the drop-off.",
         learn: "Whether to fix the route or investigate qualification drop-off.",
       },
       decisionInsight: {
@@ -291,6 +291,8 @@ test('accepted MP output is routed once across observations action measurement a
   expect(text).toContain('Alternatively, customers might continue by phone or another channel.');
   expect(text).toContain('If they abandoned, investigate completion friction; if they switched channels, measure channel switching before changing placement.');
   expect(text).not.toContain('This shows whether to fix the route');
+  expect(text).not.toMatch(/Working:\s*Working route:/i);
+  expect(text).toContain('Compare route clicks with completed qualified requests to locate the drop-off.');
   expect(occurrences('smartwebadvisors.com/contact/')).toBe(1);
   expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
   const hypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text === 'Hypotheses to verify — not findings');
@@ -361,6 +363,7 @@ test('profitability and response-speed questions stay in operator notes outside 
   expect(merged.operatorNotes.join(' ')).toMatch(/How quickly does the team usually reply/);
   expect(merged.operatorNotes.join(' ')).toMatch(/Which project types are most profitable/);
   expect(merged.sections.join(' ')).not.toMatch(/Which project types are most profitable/);
+  expect(merged.sections.join(' ')).toContain('If a form exists, which fields do homeowners complete?');
 });
 
 test('unvalidated or weak MP output does not replace the stronger baseline document', () => {
