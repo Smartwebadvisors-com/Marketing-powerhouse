@@ -874,6 +874,22 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
       const unsupportedTimeGate = mpAdapter.evaluateConsultingQuality(unsupportedTimeOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] });
       expect(unsupportedTimeGate.errors.join(" ")).toMatch(/invents unsupported owner time/i);
     }
+
+    const timeAsCashOutput = { ...validPaidModelOutput(), ownerSummary: "Keep the test within a $10 budget." };
+    const timeAsCashGate = mpAdapter.evaluateConsultingQuality(timeAsCashOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner budgets 10 hours for this work." }] });
+    expect(timeAsCashGate.errors.join(" ")).toMatch(/financial quantity/i);
+
+    const punctuationMoneyOutput = { ...validPaidModelOutput(), ownerSummary: "Keep the test within the owner-reported $500 budget." };
+    const punctuationMoneyGate = mpAdapter.evaluateConsultingQuality(punctuationMoneyOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported a budget of $500.00." }] });
+    expect(punctuationMoneyGate.errors.join(" ")).not.toMatch(/financial quantity/i);
+
+    const staffTimeOutput = validPaidModelOutput();
+    staffTimeOutput.planActions[0].resources = "two owner hours weekly";
+    const staffTimeGate = mpAdapter.evaluateConsultingQuality(staffTimeOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported two staff hours." }] });
+    expect(staffTimeGate.errors.join(" ")).toMatch(/invents unsupported owner time/i);
+
+    const ownerTimeGate = mpAdapter.evaluateConsultingQuality(staffTimeOutput, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model", fact: "The owner reported two owner hours." }] });
+    expect(ownerTimeGate.errors.join(" ")).not.toMatch(/invents unsupported owner time/i);
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
     await closeTestServer(server);

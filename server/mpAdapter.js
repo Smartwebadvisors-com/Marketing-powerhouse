@@ -580,12 +580,23 @@ function supportedByEvidenceOrBaseline(text, input = {}) {
 
 const QUANTITY_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
 const QUANTITY_WORD_PATTERN = Object.keys(QUANTITY_WORDS).join("|");
+const RESOURCE_UNIT_PATTERN = "minutes?|hours?|days?|weeks?|months?|sessions?|meetings?";
+const RESOURCE_CLAIM_PATTERN = `\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*[- ](?:(owner|staff)\\s+)?(?:(?:working|review|planning|setup|implementation)\\s+){0,2}(${RESOURCE_UNIT_PATTERN})\\b`;
+const MONEY_CLAIM_PATTERN = /\$\s*(\d[\d,]*(?:\.\d+)?)/gi;
 
 function canonicalQuantity(token) {
-  const cleaned = String(token || "").toLowerCase().replace(/,/g, "");
+  const cleaned = String(token || "").toLowerCase().replace(/[.,]+$/, "").replace(/,/g, "");
   if (Object.prototype.hasOwnProperty.call(QUANTITY_WORDS, cleaned)) return String(QUANTITY_WORDS[cleaned]);
   const numeric = Number(cleaned);
   return Number.isFinite(numeric) ? String(numeric).replace(/\.0$/, "") : cleaned;
+}
+
+function financialClaimPatterns() {
+  return [
+    { regex: new RegExp(MONEY_CLAIM_PATTERN.source, "gi"), unit: () => "dollar", number: (match) => match[1] },
+    { regex: new RegExp(`\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*(%|percent|dollars?|usd)(?=[^a-z0-9]|$)`, "gi"), unit: (match) => match[2], number: (match) => match[1] },
+    { regex: new RegExp(`\\b(?:budget|cost|spend|investment|price)\\s+(?:of|at|is|under|less\\s+than|about|around)?\\s*(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\b(?![^.;\\n]{0,24}\\b(?:${RESOURCE_UNIT_PATTERN})\\b)`, "gi"), unit: () => "cost", number: (match) => match[1] },
+  ];
 }
 
 function quantityIndex(text) {
@@ -593,42 +604,40 @@ function quantityIndex(text) {
   const financial = new Set();
   const resource = new Set();
   const addFinancial = (type, token) => financial.add(`${type}:${canonicalQuantity(token)}`);
-  const addResource = (numberToken, unitToken) => resource.add(`${canonicalQuantity(numberToken)}:${String(unitToken || "").toLowerCase().replace(/s$/, "")}`);
-  const moneyPattern = /\$\s*(\d[\d,.]*)/gi;
-  const financialWordPattern = new RegExp(`\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*(%|percent|dollars?|usd)(?=[^a-z0-9]|$)`, "gi");
-  const costPattern = new RegExp(`\\b(?:budget|cost|spend|investment|price)\\s+(?:of|at|is|under|less\\s+than|about|around)?\\s*(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\b`, "gi");
-  const resourcePattern = new RegExp(`\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*[- ](?:(?:owner|staff|working|review|planning|setup|implementation)\\s+){0,2}(minutes?|hours?|days?|weeks?|months?|sessions?|meetings?)\\b`, "gi");
-  [...source.matchAll(moneyPattern)].forEach((match) => addFinancial("money", match[1]));
-  [...source.matchAll(financialWordPattern)].forEach((match) => addFinancial(/%|percent/i.test(match[2]) ? "percent" : "money", match[1]));
-  [...source.matchAll(costPattern)].forEach((match) => addFinancial("cost", match[1]));
-  [...source.matchAll(resourcePattern)].forEach((match) => addResource(match[1], match[2]));
+  const addResource = (actorToken, numberToken, unitToken) => resource.add(`${String(actorToken || "unqualified").toLowerCase()}:${canonicalQuantity(numberToken)}:${String(unitToken || "").toLowerCase().replace(/s$/, "")}`);
+  financialClaimPatterns().forEach(({ regex, unit, number }) => {
+    [...source.matchAll(regex)].forEach((match) => {
+      const unitText = String(unit(match) || "").toLowerCase().replace(/s$/, "");
+      const type = unitText === "%" || unitText === "percent" ? "percent" : unitText === "cost" ? "cost" : "money";
+      addFinancial(type, number(match));
+    });
+  });
+  const resourcePattern = new RegExp(RESOURCE_CLAIM_PATTERN, "gi");
+  [...source.matchAll(resourcePattern)].forEach((match) => addResource(match[2], match[1], match[3]));
   return { financial, resource };
 }
 
-function quantitySupported(supportText, numberToken, unit) {
+function quantitySupported(supportText, numberToken, unit, actorToken = "") {
   const unitText = String(unit || "").toLowerCase().replace(/s$/, "");
   const index = quantityIndex(supportText);
-  if (unitText === "%" || unitText === "percent") return index.financial.has(`percent:${canonicalQuantity(numberToken)}`);
-  if (unitText === "dollar" || unitText === "usd") return index.financial.has(`money:${canonicalQuantity(numberToken)}`) || index.financial.has(`cost:${canonicalQuantity(numberToken)}`);
-  if (unitText === "cost") return index.financial.has(`cost:${canonicalQuantity(numberToken)}`) || index.financial.has(`money:${canonicalQuantity(numberToken)}`);
-  return index.resource.has(`${canonicalQuantity(numberToken)}:${unitText}`);
+  const canonical = canonicalQuantity(numberToken);
+  if (unitText === "%" || unitText === "percent") return index.financial.has(`percent:${canonical}`);
+  if (unitText === "dollar" || unitText === "usd") return index.financial.has(`money:${canonical}`) || index.financial.has(`cost:${canonical}`);
+  if (unitText === "cost") return index.financial.has(`cost:${canonical}`) || index.financial.has(`money:${canonical}`);
+  const actor = String(actorToken || "unqualified").toLowerCase();
+  return index.resource.has(`${actor}:${canonical}:${unitText}`) || (actor !== "unqualified" && index.resource.has(`unqualified:${canonical}:${unitText}`));
 }
 
 function unsupportedFinancialQuantity(text, input = {}) {
   const supportText = consultingSupportText(input);
   const source = String(text || "");
-  const patterns = [
-    { regex: /\$\s*(\d[\d,.]*)/gi, unit: () => "dollar", number: (match) => match[1] },
-    { regex: new RegExp(`\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*(%|percent|dollars?|usd)(?=[^a-z0-9]|$)`, "gi"), unit: (match) => match[2], number: (match) => match[1] },
-    { regex: new RegExp(`\\b(?:budget|cost|spend|investment|price)\\s+(?:of|at|is|under|less\\s+than|about|around)?\\s*(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\b`, "gi"), unit: () => "cost", number: (match) => match[1] },
-  ];
-  return patterns.some(({ regex, unit, number }) => [...source.matchAll(regex)].some((match) => !quantitySupported(supportText, number(match), unit(match))));
+  return financialClaimPatterns().some(({ regex, unit, number }) => [...source.matchAll(regex)].some((match) => !quantitySupported(supportText, number(match), unit(match))));
 }
 
 function unsupportedResourceQuantity(text, input = {}) {
   const supportText = consultingSupportText(input);
-  const regex = new RegExp(`\\b(\\d+(?:\\.\\d+)?|${QUANTITY_WORD_PATTERN})\\s*[- ](?:(?:owner|staff|working|review|planning|setup|implementation)\\s+){0,2}(minutes?|hours?|days?|weeks?|months?|sessions?|meetings?)\\b`, "gi");
-  return [...String(text || "").matchAll(regex)].some((match) => !quantitySupported(supportText, match[1], match[2]));
+  const regex = new RegExp(RESOURCE_CLAIM_PATTERN, "gi");
+  return [...String(text || "").matchAll(regex)].some((match) => !quantitySupported(supportText, match[1], match[3], match[2]));
 }
 
 function evaluateConsultingQuality(output, input = {}) {
