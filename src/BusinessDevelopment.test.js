@@ -262,6 +262,12 @@ test('accepted MP output is routed once across observations action measurement a
         evidenceIds: [review.opportunities[0].evidenceId],
         hypotheses: [repeatedFormHypothesis, repeatedTrackingHypothesis],
       }],
+      diagnosticStep: {
+        step: "Before changing placement, test the existing estimate route on a phone.",
+        decisionIfFails: "Fix the existing route before judging placement.",
+        decisionIfWorks: "Separate route clicks from completed qualified requests to locate the drop-off.",
+        learn: "Whether to fix the route or investigate qualification drop-off.",
+      },
     },
   });
   const text = merged.sections.join('\n');
@@ -271,6 +277,7 @@ test('accepted MP output is routed once across observations action measurement a
   expect(occurrences('contact step is below several long sections')).toBe(1);
   expect(occurrences('Request a Remodeling Estimate')).toBe(1);
   expect(occurrences('compare qualified estimate inquiries with the prior 30-day baseline')).toBe(1);
+  expect(occurrences('test the existing estimate route on a phone')).toBe(1);
   expect(occurrences('smartwebadvisors.com/contact/')).toBe(1);
   expect(estimateComplimentaryCapacity(merged.clientDocument).exceedsCapacity).toBe(false);
   const hypothesisIndex = merged.clientDocument.blocks.findIndex((block) => block.text === 'Hypotheses to verify — not findings');

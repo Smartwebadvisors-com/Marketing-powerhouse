@@ -399,8 +399,26 @@ function localAssessmentSchema(input) {
     ...recommendationCount,
     items: schemaObject({ title: str, description: str, measure: str, evidenceIds, hypotheses: { type: "array", items: str, maxItems: 3 } }, ["title", "description", "measure", "evidenceIds", "hypotheses"]),
   };
+  const intakeOnly = input.consultingBaseline?.intakeOnly === true;
+  const intakeSupport = schemaObject({
+    decisionQuestion: str,
+    evidenceRequest: str,
+    decisionEvidenceClarifies: str,
+    firstDecisionPath: str,
+    secondDecisionPath: str,
+    limitation: str,
+  }, ["decisionQuestion", "evidenceRequest", "decisionEvidenceClarifies", "firstDecisionPath", "secondDecisionPath", "limitation"]);
+  const diagnosticStep = schemaObject({
+    step: str,
+    decisionIfFails: str,
+    decisionIfWorks: str,
+    learn: str,
+  }, ["step", "decisionIfFails", "decisionIfWorks", "learn"]);
   const base = { workflowCoverage: coverage, ownerSummary: str, evidenceFindings: findings, recommendations };
-  if (input.assessmentType !== "paid") return schemaObject(base, ["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations"]);
+  if (input.assessmentType !== "paid") {
+    const properties = intakeOnly ? { ...base, intakeSupport } : { ...base, diagnosticStep };
+    return schemaObject(properties, ["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations", intakeOnly ? "intakeSupport" : "diagnosticStep"]);
+  }
   return schemaObject({
     ...base,
     tradeoffs: { type: "array", items: str, minItems: 1, maxItems: 3 },
@@ -446,7 +464,18 @@ Business context: ${JSON.stringify(input.organization || {})}
 Evidence data: ${JSON.stringify(evidenceForPrompt(input.evidence))}
 Evidence-backed baseline draft data: ${JSON.stringify(baseline)}
 
-${paid ? `Paid consulting assignment: return the paid schema only. Prioritize the main bottleneck or evidence gap, practical trade-offs, owner, resources, timing and measurable 30/60/90 actions. Each action needs a baseline or collection plan plus a decision rule for continuing, revising or stopping. Use BGA-style arithmetic only as scenario arithmetic; never turn it into validation or profit claims. Include a useful walkthrough agenda.` : baseline.intakeOnly ? `Complimentary interest-only assignment: ask which one decision the review should help the owner make, then request exactly one useful public page, screenshot or concrete inquiry example tied to that decision. Explain what that answer/evidence will clarify and what it unlocks. Do not invent a diagnosis or suggest writing a review, comparing unknown previous reviews, auditing, or using an invented baseline.` : `Complimentary action-editing assignment: the baseline draft is the floor, not a fact. Preserve its specific proposed action, metric and time window. Add at least one evidence-grounded implementation detail, trade-off, decision rule or targeted question that changes what the owner does; simple rewording is not useful enough. Keep the measurement tied to qualified inquiries over 30 days versus the prior 30 days and explain what to check if volume rises while quality drops. Do not weaken the action, drift the measurement, assume a form exists or invent numbers/projections. Separate hypotheses from facts.`}
+${paid ? `Paid consulting assignment: return the paid schema only. Prioritize the main bottleneck or evidence gap, practical trade-offs, owner, resources, timing and measurable 30/60/90 actions. Each action needs a baseline or collection plan plus a decision rule for continuing, revising or stopping. Use BGA-style arithmetic only as scenario arithmetic; never turn it into validation or profit claims. Include a useful walkthrough agenda.` : baseline.intakeOnly ? `Complimentary interest-only structured assignment. First fill intakeSupport precisely:
+- decisionQuestion: one direct either/or question about the specific decision the owner is making, ending in a question mark.
+- evidenceRequest: exactly one minimal request for a useful public page, screenshot or concrete redacted inquiry/reply example.
+- decisionEvidenceClarifies: what that evidence would clarify about the decision.
+- firstDecisionPath and secondDecisionPath: two different short verb phrases saying what Larry would do differently for each answer.
+- limitation: explain that one example is directional or limited, not proof.
+Copy decisionQuestion into ownerSummary. The validator will synthesize the client recommendation from these structured fields, so do not bury the choice in prose. Do not invent a diagnosis or suggest writing a review, comparing unknown previous reviews, auditing, or using an invented baseline.` : `Complimentary action-editing structured assignment. First fill diagnosticStep precisely with a new feasible diagnostic that is not already in the baseline:
+- step: test or check the existing customer route/action before changing placement or wording, naming the evidence-backed customer action or topic (100 characters maximum).
+- decisionIfFails: what to fix or investigate first if the route fails, written as the outcome only without repeating "if" (100 characters maximum).
+- decisionIfWorks: how to distinguish route visits or clicks from completed qualified requests, then where to investigate next, written as the outcome only without repeating "if" (100 characters maximum).
+- learn: what decision this diagnostic clarifies (80 characters maximum).
+Do not claim the route failed or any unobserved outcome. Preserve the baseline proposed action, metric and time window in the recommendation. Keep measurement tied to qualified inquiries over 30 days versus the prior 30 days and explain what to check if volume rises while quality drops. Do not weaken the action, drift the measurement, assume a form exists or invent numbers/projections. Separate hypotheses from facts.`}
 
 Return JSON only matching the requested schema. Evidence IDs must exactly match supplied IDs. Keep complimentary output concise (ownerSummary under 35 words, action description under 55 words, measure under 45 words). Keep paid output concise but complete.
 ${retryFeedback ? `The previous answer failed these quality checks; correct them without changing the evidence: ${retryFeedback}` : ""}`;
@@ -513,6 +542,21 @@ function validateInferenceOutput(output, evidence, input = {}) {
     }
     if (!Array.isArray(output?.missingDecisionEvidence)) errors.push("missingDecisionEvidence must be an array");
     if (!Array.isArray(output?.agenda) || output.agenda.length < 3) errors.push("paid output must include a useful agenda");
+  }
+  if (!paid) {
+    if (input.consultingBaseline?.intakeOnly === true) {
+      const support = output?.intakeSupport;
+      if (!support || typeof support !== "object" || Array.isArray(support)) errors.push("intakeSupport structured object is required");
+      else ["decisionQuestion", "evidenceRequest", "decisionEvidenceClarifies", "firstDecisionPath", "secondDecisionPath", "limitation"].forEach((field) => {
+        if (!String(support[field] || "").trim()) errors.push(`intakeSupport.${field} is required`);
+      });
+    } else {
+      const diagnostic = output?.diagnosticStep;
+      if (!diagnostic || typeof diagnostic !== "object" || Array.isArray(diagnostic)) errors.push("diagnosticStep structured object is required");
+      else ["step", "decisionIfFails", "decisionIfWorks", "learn"].forEach((field) => {
+        if (!String(diagnostic[field] || "").trim()) errors.push(`diagnosticStep.${field} is required`);
+      });
+    }
   }
   const text = JSON.stringify(output);
   if (/guaranteed|guarantee|proven ROI|invented revenue|lost sales are certain/i.test(text)) errors.push("model output contains an unsupported certainty or ROI claim");
@@ -591,6 +635,8 @@ function consultingOutputText(output, input = {}) {
     ...safeObjects(output?.planActions).flatMap((item) => [item.action, item.owner, item.resources, item.measure, item.decisionRule]),
     ...safeStrings(output?.missingDecisionEvidence),
     ...safeStrings(output?.agenda),
+    ...Object.values(safeObjects([output?.intakeSupport])[0] || {}).filter((item) => typeof item === "string"),
+    ...Object.values(safeObjects([output?.diagnosticStep])[0] || {}).filter((item) => typeof item === "string"),
   ].filter((item) => typeof item === "string" && item.trim()).join("\n");
 }
 
@@ -615,8 +661,74 @@ function usefulConsultingClause(clause) {
   const implementation = actionVerb.test(clause) && decisionObject.test(clause);
   const decisionRule = /\b(?:if|when)\b/i.test(clause) && actionVerb.test(clause);
   const tradeoff = /\b(?:trade-?off|instead|rather than|until|without)\b/i.test(clause) && actionVerb.test(clause);
-  const targetedQuestion = /\b(?:what|which|who|how)\b/i.test(clause) && /\b(?:ask|decide|choose|clarify|example|evidence|decision)\b/i.test(clause);
+  const targetedQuestion = (/\b(?:what|which|who|how)\b/i.test(clause) && /\b(?:ask|decide|choose|clarify|example|evidence|decision)\b/i.test(clause)) || (/\b(?:should|whether|choose|deciding|decide)\b/i.test(clause) && /\bor\b/i.test(clause) && /[?？]$/.test(clause));
   return implementation || decisionRule || tradeoff || targetedQuestion;
+}
+
+function hasNovelUsefulLanguage(clause, baselineText) {
+  const baseline = new Set(usefulnessTokens(baselineText));
+  if (clauseNoveltyRatio(clause, baselineText) < 0.45) return true;
+  let streak = 0;
+  return usefulnessTokens(clause).some((word) => {
+    const novel = !baseline.has(word);
+    if (novel && word.length >= 8) return true;
+    streak = novel ? streak + 1 : 0;
+    return streak >= 2;
+  });
+}
+
+function validateIntakeDecisionSupport(output, input, errors) {
+  const support = output?.intakeSupport || {};
+  const question = String(support.decisionQuestion || "").trim();
+  const request = String(support.evidenceRequest || "").trim();
+  const clarifies = String(support.decisionEvidenceClarifies || "").trim();
+  const first = String(support.firstDecisionPath || "").trim();
+  const second = String(support.secondDecisionPath || "").trim();
+  const limitation = String(support.limitation || "").trim();
+  if (!/[?？]$/.test(question) || !/\b(?:whether|which|should|choose|choosing|decide|deciding)\b/i.test(question) || !/\bor\b/i.test(question)) {
+    errors.push("intakeSupport.decisionQuestion must ask one direct either/or decision");
+  }
+  const requestVerbs = request.match(/\b(?:send|share|provide)\b/gi) || [];
+  if (requestVerbs.length !== 1 || !/\b(?:page|screenshot|inquiry|reply|example)\b/i.test(request)) {
+    errors.push("intakeSupport.evidenceRequest must make exactly one minimal evidence request");
+  }
+  const clarifyOverlap = significantTokens(`${question} ${request}`, 0).filter((word) => new Set(significantTokens(clarifies, 0)).has(word));
+  if (!clarifyOverlap.length && !/\b(?:decision|choice|page|follow-up|offer|inquiry|message)\b/i.test(clarifies)) {
+    errors.push("intakeSupport.decisionEvidenceClarifies must connect the evidence to the decision");
+  }
+  const branchAction = /\b(?:clarify|test|change|improve|focus|keep|adjust|use|write|compare|ask|review|measure|track|follow)\b/i;
+  if (!branchAction.test(first) || !branchAction.test(second)) errors.push("intake decision paths must say what Larry would do differently");
+  if (normalizedWords(first).join(" ") === normalizedWords(second).join(" ") || (tokenOverlapRatio(first, second) > 0.9 && tokenOverlapRatio(second, first) > 0.9)) {
+    errors.push("intake decision paths must be meaningfully different");
+  }
+  if (!/\b(?:one|single)\b/i.test(limitation) || !/\b(?:not proof|does not prove|directional|limited|only a signal|not representative)\b/i.test(limitation)) {
+    errors.push("intakeSupport.limitation must explain that one example is directional, not proof");
+  }
+}
+
+function validateDiagnosticStep(output, input, errors) {
+  const diagnostic = output?.diagnosticStep || {};
+  const step = String(diagnostic.step || "").trim();
+  const failure = String(diagnostic.decisionIfFails || "").trim();
+  const works = String(diagnostic.decisionIfWorks || "").trim();
+  const learn = String(diagnostic.learn || "").trim();
+  if (!/\b(?:test|check|try|open|complete|walk\s+through|exercise)\b/i.test(step) || !/\b(?:route|path|action|step|form|button|link|page)\b/i.test(step)) {
+    errors.push("diagnosticStep.step must test the existing customer route or action before changing it");
+  }
+  if (!/\b(?:before|first)\b/i.test(step)) errors.push("diagnosticStep.step must happen before changing placement or wording");
+  const groundingText = `${(input.evidence || []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" ")} ${input.consultingBaseline?.action?.title || ""} ${input.consultingBaseline?.action?.description || ""}`;
+  const genericDiagnosticTokens = new Set(["test", "check", "route", "path", "action", "step", "form", "button", "link", "page", "phone", "mobile", "existing", "customer", "before", "first", "changing", "placement", "wording"]);
+  const groundingTokens = new Set(usefulnessTokens(groundingText));
+  if (!usefulnessTokens(step).some((token) => !genericDiagnosticTokens.has(token) && groundingTokens.has(token))) errors.push("diagnosticStep.step must name the evidence-backed customer action or topic");
+  if (step.length > 110 || failure.length > 110 || works.length > 110 || learn.length > 90) errors.push("diagnosticStep fields must stay concise enough for the one-page complimentary report");
+  if (/^if\b/i.test(failure) || /^if\b/i.test(works)) errors.push("diagnosticStep branches must not repeat the if condition already named by their fields");
+  const branchAction = /\b(?:fix|investigate|measure|track|compare|record|check|decide|separate|review|continue|pause|change)\b/i;
+  if (!branchAction.test(failure) || !branchAction.test(works)) errors.push("diagnosticStep decision branches must say what happens if the route fails or works");
+  if (normalizedWords(failure).join(" ") === normalizedWords(works).join(" ")) errors.push("diagnosticStep decision branches must differ");
+  if (!/\b(?:whether|where|which|distinguish(?:es)?|tell whether|show(?:s|ing)? whether|decide(?:s)? where|clarif(?:y|ies)|separate(?:s)?)\b/i.test(learn)) errors.push("diagnosticStep.learn must say what decision the diagnostic clarifies");
+  if (/\b(?:is broken|will fail|customers are losing|already failed|proven outcome)\b/i.test(`${step} ${failure} ${works} ${learn}`)) errors.push("diagnosticStep claims an unobserved outcome");
+  const baselineText = `${consultingBaselineText(input)}\n${(input.evidence || []).map((item) => item.implication || "").join("\n")}`;
+  if (!hasNovelUsefulLanguage(step, baselineText)) errors.push("diagnosticStep repeats existing advice without a new diagnostic");
 }
 
 function hasUsefulEvidenceGroundedAddition(output, input = {}) {
@@ -624,14 +736,7 @@ function hasUsefulEvidenceGroundedAddition(output, input = {}) {
   const baseline = new Set(usefulnessTokens(baselineText));
   return outputClausePieces(consultingOutputText(output, input)).some((clause) => {
     if (!usefulConsultingClause(clause)) return false;
-    if (clauseNoveltyRatio(clause, baselineText) < 0.45) return true;
-    let streak = 0;
-    return usefulnessTokens(clause).some((word) => {
-      const novel = !baseline.has(word);
-      if (novel && word.length >= 8) return true;
-      streak = novel ? streak + 1 : 0;
-      return streak >= 2;
-    });
+    return hasNovelUsefulLanguage(clause, baselineText);
   });
 }
 
@@ -802,6 +907,8 @@ function evaluateConsultingQuality(output, input = {}) {
   });
   if (/\b(?:we|i)\s+(?:visited|audited|diagnosed)\b|\baudit shows\b|\bdiagnosis shows\b|\bcrawl shows\b|\bprevious reviews\b|\bresponse time\b|\bguaranteed\b|\bproven roi\b/i.test(combinedOutput)) errors.push("unsupported audit, visit, diagnosis, history or certainty claim detected");
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
+  if (input.assessmentType !== "paid" && baseline.intakeOnly) validateIntakeDecisionSupport(output, input, errors);
+  if (input.assessmentType !== "paid" && !baseline.intakeOnly) validateDiagnosticStep(output, input, errors);
   (output?.evidenceFindings || []).forEach((item) => {
     if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input, Array.isArray(item.evidenceIds) ? item.evidenceIds.map(String) : [])) errors.push("unsupported claim detected in evidence finding");
   });
@@ -817,12 +924,7 @@ function evaluateConsultingQuality(output, input = {}) {
     }
     if (action?.description && tokenOverlapRatio(`${action.title || ""} ${action.description}`, `${combinedRecommendation} ${(output.planActions || []).map((item) => item.action).join(" ")}`) < 0.22) errors.push("paid plan drifts away from the evidence-backed first priority");
   } else if (baseline.intakeOnly) {
-    const text = `${output?.ownerSummary || ""} ${combinedRecommendation}`.toLowerCase();
-    if (!/what decision|which decision|decision should|decision the review/.test(text)) errors.push("interest-only output must ask what decision the review should support");
-    if (!/page|screenshot|inquiry example|inquiry outcome/.test(text)) errors.push("interest-only output must request one useful page, screenshot or inquiry example");
-    if (!/unlock|so we can|so larry can|because|that shows|tells larry/.test(text)) errors.push("interest-only output must explain what the evidence or decision unlocks");
-    const evidenceRequests = text.match(/(?:please\s+)?(?:send|share|provide)\s+(?:one|a|the)?[^.?!\n]*(?:page|screenshot|inquiry example|inquiry outcome)/g) || [];
-    if (evidenceRequests.length !== 1) errors.push("interest-only output must make exactly one evidence request");
+    const text = `${output?.ownerSummary || ""} ${combinedRecommendation} ${JSON.stringify(output?.intakeSupport || {})}`.toLowerCase();
     if (/compare|baseline|history|previous/.test(text)) errors.push("interest-only output invents a comparison, history or baseline");
   } else if (action?.description) {
     const candidateAction = `${recommendation.title || ""} ${recommendation.description || ""}`;
@@ -846,7 +948,43 @@ function evaluateConsultingQuality(output, input = {}) {
   };
 }
 
-function normalizedInferenceOutput(output, input, modelResult, status, qualityReview = null) {
+
+function sentenceFragment(value) {
+  return String(value || "").trim().replace(/[.!\s]+$/, "");
+}
+
+function structuredConsultingNormalization(output, input) {
+  const clone = { ...(output || {}) };
+  if (input.assessmentType !== "paid" && input.consultingBaseline?.intakeOnly === true && clone.intakeSupport) {
+    const support = clone.intakeSupport;
+    clone.intakeSupport = {
+      decisionQuestion: String(support.decisionQuestion || "").trim(),
+      evidenceRequest: String(support.evidenceRequest || "").trim(),
+      decisionEvidenceClarifies: String(support.decisionEvidenceClarifies || "").trim(),
+      firstDecisionPath: String(support.firstDecisionPath || "").trim(),
+      secondDecisionPath: String(support.secondDecisionPath || "").trim(),
+      limitation: String(support.limitation || "").trim(),
+    };
+    clone.ownerSummary = clone.intakeSupport.decisionQuestion || String(clone.ownerSummary || "").trim();
+    clone.recommendations = (Array.isArray(clone.recommendations) ? clone.recommendations : []).map((item, index) => index === 0 ? {
+      ...item,
+      description: `${clone.intakeSupport.evidenceRequest} Use it to clarify ${sentenceFragment(clone.intakeSupport.decisionEvidenceClarifies)} and decide whether to ${sentenceFragment(clone.intakeSupport.firstDecisionPath)} or ${sentenceFragment(clone.intakeSupport.secondDecisionPath)}. ${clone.intakeSupport.limitation}`,
+      measure: "No business result is claimed until the owner chooses the decision and supplies this evidence.",
+    } : item);
+  }
+  if (input.assessmentType !== "paid" && input.consultingBaseline?.intakeOnly !== true && clone.diagnosticStep) {
+    clone.diagnosticStep = {
+      step: sentenceFragment(clone.diagnosticStep.step),
+      decisionIfFails: sentenceFragment(clone.diagnosticStep.decisionIfFails),
+      decisionIfWorks: sentenceFragment(clone.diagnosticStep.decisionIfWorks),
+      learn: sentenceFragment(clone.diagnosticStep.learn),
+    };
+  }
+  return clone;
+}
+
+function normalizedInferenceOutput(originalOutput, input, modelResult, status, qualityReview = null) {
+  const output = structuredConsultingNormalization(originalOutput, input);
   const loaded = new Set((status.loadedSkills || []).map((skill) => skill.id));
   return {
     contractVersion: WORKFLOW_CONTRACT_VERSION,
@@ -880,6 +1018,8 @@ function normalizedInferenceOutput(output, input, modelResult, status, qualityRe
     })),
     missingDecisionEvidence: (output.missingDecisionEvidence || []).map(String).slice(0, 5),
     agenda: (output.agenda || []).map(String).slice(0, 5),
+    intakeSupport: output.intakeSupport || null,
+    diagnosticStep: output.diagnosticStep || null,
     localModel: {
       interface: modelResult.interface || "local-model",
       modelName: modelResult.model || configuredModel().model,

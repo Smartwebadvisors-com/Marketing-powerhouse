@@ -64,6 +64,11 @@ export function mergeAdapterOutputs(content, data) {
       insertion.push({ kind: "emphasis", text: `Measure: ${item.measure}` });
       (item.hypotheses || []).forEach((hypothesis) => hypothesisInsertion.push({ kind: "bullet", text: `Hypothesis, not finding: ${hypothesis}` }));
     });
+    if (content.type !== "paid" && data.mpOutput.diagnosticStep) {
+      const fragment = (value) => String(value || "").trim().replace(/[.!\s]+$/, "");
+      const diagnostic = data.mpOutput.diagnosticStep;
+      insertion.push({ kind: "emphasis", text: `Diagnostic: ${fragment(diagnostic.step)}. If it fails: ${fragment(diagnostic.decisionIfFails)}. If it works: ${fragment(diagnostic.decisionIfWorks)}. Clarifies: ${fragment(diagnostic.learn)}.` });
+    }
     if (content.type === "paid") {
       const decisionInsertion = [...observationInsertion, ...insertion, ...hypothesisInsertion];
       (data.mpOutput.tradeoffs || []).forEach((item) => decisionInsertion.push({ kind: "bullet", text: `Trade-off: ${item}` }));

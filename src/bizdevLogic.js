@@ -231,7 +231,7 @@ export function dedupeGeneratedClientDocument(document) {
 export function estimateComplimentaryCapacity(document) {
   const base = normalizeClientDocument(document);
   if (base.type !== "complimentary") return { applies: false, exceedsCapacity: false, warning: "" };
-  const units = base.blocks.reduce((sum, block) => sum + (block.kind === "heading" ? Math.ceil(String(block.text || "").length / 60) * 16 + 14 : Math.ceil(String(block.text || "").length / (block.kind === "bullet" ? 82 : 78)) * 13 + (block.kind === "emphasis" ? 4 : 6)), 118);
+  const units = base.blocks.reduce((sum, block) => sum + (block.kind === "heading" ? Math.ceil(String(block.text || "").length / 60) * 16 + 11 : Math.ceil(String(block.text || "").length / (block.kind === "bullet" ? 82 : 78)) * 13 + (block.kind === "emphasis" ? 3 : 4)), 112);
   const capacity = 800;
   const exceedsCapacity = units > capacity;
   return {
@@ -810,9 +810,9 @@ export function complimentaryReview(state, org) {
   };
   const contractorQuestions = /remodel|estimate|contract/i.test(ev.map((item) => `${item.fact} ${item.implication}`).join(" "))
     ? [
-      "Which project types are most profitable?",
       "How many estimate requests arrive in a typical month?",
       "How quickly does the team usually reply?",
+      "Which project types are most profitable?",
       "What share of decided estimates are won?",
       "How much spare capacity does the team have?",
     ]
@@ -894,7 +894,7 @@ export function complimentaryReview(state, org) {
       ...action.hypotheses.map((item) => ({ kind: "bullet", text: item })),
     ] : []),
     { kind: "heading", text: "When we talk" },
-    ...questions.slice(0, 3).map((item) => ({ kind: "bullet", text: item })),
+    ...questions.slice(0, 2).map((item) => ({ kind: "bullet", text: item })),
     { kind: "heading", text: "Evidence limits" },
     ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
