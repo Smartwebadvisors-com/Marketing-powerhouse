@@ -552,10 +552,25 @@ function outputClausePieces(text) {
     .filter((item) => normalizedWords(item).length >= 5);
 }
 
+
+const CONSULTING_SYNONYMS = {
+  client: "customer", clients: "customer", customers: "customer",
+  inquiries: "inquiry", leads: "inquiry", prospects: "inquiry",
+  record: "track", recording: "track", monitor: "track", monitoring: "track", measure: "track", measuring: "track",
+  verify: "check", review: "check",
+  qualified: "qualified", qualifying: "qualified",
+};
+const LOW_VALUE_ADDITION_TOKENS = new Set(["customer", "type", "types"]);
+
+function usefulnessTokens(text) {
+  const canonical = normalizedWords(text).map((word) => CONSULTING_SYNONYMS[word] || word).join(" ");
+  return significantTokens(canonical, 0).filter((word) => !LOW_VALUE_ADDITION_TOKENS.has(word));
+}
+
 function clauseNoveltyRatio(clause, baselineText) {
-  const tokens = [...new Set(significantTokens(clause, 0))];
+  const tokens = [...new Set(usefulnessTokens(clause))];
   if (!tokens.length) return 1;
-  const baseline = new Set(significantTokens(baselineText, 0));
+  const baseline = new Set(usefulnessTokens(baselineText));
   return tokens.filter((token) => baseline.has(token)).length / tokens.length;
 }
 
@@ -606,13 +621,15 @@ function usefulConsultingClause(clause) {
 
 function hasUsefulEvidenceGroundedAddition(output, input = {}) {
   const baselineText = consultingBaselineText(input);
-  const baseline = new Set(significantTokens(baselineText, 0));
+  const baseline = new Set(usefulnessTokens(baselineText));
   return outputClausePieces(consultingOutputText(output, input)).some((clause) => {
     if (!usefulConsultingClause(clause)) return false;
     if (clauseNoveltyRatio(clause, baselineText) < 0.45) return true;
     let streak = 0;
-    return significantTokens(clause, 0).some((word) => {
-      streak = !baseline.has(word) ? streak + 1 : 0;
+    return usefulnessTokens(clause).some((word) => {
+      const novel = !baseline.has(word);
+      if (novel && word.length >= 8) return true;
+      streak = novel ? streak + 1 : 0;
       return streak >= 2;
     });
   });
