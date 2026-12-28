@@ -821,6 +821,13 @@ test("baseline-repeat MP rewording is rejected while an evidence-grounded implem
   const usefulGate = mpAdapter.evaluateConsultingQuality(validEstimateModelOutput(), input);
   expect(usefulGate.valid).toBe(true);
 
+  const referralSplit = validEstimateModelOutput();
+  referralSplit.recommendations[0].description = `${baseline.action.description} Track qualified inquiries by referral source and repeat customer before expanding.`;
+  referralSplit.recommendations[0].measure = baseline.action.measure;
+  referralSplit.recommendations[0].hypotheses = [...baseline.action.hypotheses];
+  const referralGate = mpAdapter.evaluateConsultingQuality(referralSplit, input);
+  expect(referralGate.errors.join(" ")).not.toMatch(/beyond rewording/);
+
   const unfamiliarBaseline = {
     intakeOnly: false,
     action: {
