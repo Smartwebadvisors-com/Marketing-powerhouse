@@ -598,3 +598,17 @@ test('workspace merge preserves the latest recurring fleet checkpoint when setti
   expect(merged.fleetDiscoveryAutomation.lastRunAt).toBe('2026-02-03T11:00:00.000Z');
   expect(merged.fleetDiscoveryAutomation.runHistory.map((item) => item.runId)).toEqual(expect.arrayContaining(['server-run', 'local-run']));
 });
+
+test('workspace merge dedupes recurring fleet slots by runKey while preserving later slots', () => {
+  const a = seedDemoState();
+  const b = seedDemoState();
+  const shared = { runKey: 'recurring:2026-02-03:491702', mode: 'recurring', status: 'success', dayKey: '2026-02-03', candidatesSeen: 0 };
+  a.fleetDiscoveryRuns = [{ ...shared, id: 'a-run', startedAt: '2026-02-03T14:00:00.000Z' }, { id: 'a-next', runKey: 'recurring:2026-02-03:491703', mode: 'recurring', status: 'success', dayKey: '2026-02-03', candidatesSeen: 1, startedAt: '2026-02-03T15:00:00.000Z' }];
+  b.fleetDiscoveryRuns = [{ ...shared, id: 'b-run', startedAt: '2026-02-03T14:02:30.000Z' }];
+  a.fleetDiscoveryAutomation.runHistory = [{ runId: 'a-run', runKey: shared.runKey, at: '2026-02-03T14:00:00.000Z' }];
+  b.fleetDiscoveryAutomation.runHistory = [{ runId: 'b-run', runKey: shared.runKey, at: '2026-02-03T14:02:30.000Z' }];
+  const merged = mergeWorkspaceStates(a, b);
+  expect(merged.fleetDiscoveryRuns.filter((run) => run.runKey === shared.runKey)).toHaveLength(1);
+  expect(merged.fleetDiscoveryRuns.some((run) => run.runKey === 'recurring:2026-02-03:491703')).toBe(true);
+  expect(merged.fleetDiscoveryAutomation.runHistory.filter((run) => run.runKey === shared.runKey)).toHaveLength(1);
+});

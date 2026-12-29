@@ -1,8 +1,10 @@
+import { recurringRunKey } from "./fleetIntelligence";
+
 export function shouldRunFleetAutoCheck(automation, now = new Date().toISOString()) {
   if (!automation?.enabled || !automation?.autoCheck || automation?.paused) return false;
-  const intervalMs = Math.max(60, Number(automation.intervalMinutes) || 1440) * 60000;
   const last = Date.parse(automation.lastRunAt || "");
-  return !Number.isFinite(last) || Date.parse(now) - last >= intervalMs;
+  if (!Number.isFinite(last)) return true;
+  return recurringRunKey(automation, new Date(last).toISOString()) !== recurringRunKey(automation, now);
 }
 
 export function claimFleetAutoCheckLock(storage, { key = "mp.bizdev.fleetAutoCheckLock", owner, now = Date.now(), ttlMs = 120000 } = {}) {

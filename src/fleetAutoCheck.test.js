@@ -37,3 +37,50 @@ test('cross-tab auto-check lock rejects a second tab until expiry and survives r
   const reloaded = JSON.parse(storage.getItem('mp.bizdev.fleetAutoCheckLock'));
   expect(reloaded.owner).toBe('tab-b');
 });
+
+import { seedDemoState, mergeWorkspaceStates } from './bizdevLogic';
+import { runDueRecurringFleetDiscovery, updateFleetDiscoveryAutomation } from './fleetIntelligence';
+
+test('stale tabs cannot duplicate a completed recurring slot after the cross-tab lease expires', () => {
+  const base = seedDemoState();
+  updateFleetDiscoveryAutomation(base, { industry: 'Home Services', geography: 'Demo County', timeZone: 'America/New_York', enabled: true, autoCheck: true, dailyCap: 3, intervalMinutes: 60 });
+  const a = JSON.parse(JSON.stringify(base));
+  const b = JSON.parse(JSON.stringify(base));
+  const data = new Map();
+  const storage = {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, String(value)),
+  };
+  const aTime = Date.parse('2026-02-03T14:00:00.000Z');
+  const bTime = Date.parse('2026-02-03T14:02:30.000Z');
+  expect(shouldRunFleetAutoCheck(a.fleetDiscoveryAutomation, new Date(aTime).toISOString())).toBe(true);
+  expect(claimFleetAutoCheckLock(storage, { owner: 'tab-a', now: aTime, ttlMs: 120000 })).toBe(true);
+  const aRun = runDueRecurringFleetDiscovery(a, { now: new Date(aTime).toISOString(), scenario: 'healthy' });
+  expect(aRun.run.status).not.toBe('restart-duplicate');
+  expect(shouldRunFleetAutoCheck(b.fleetDiscoveryAutomation, new Date(bTime).toISOString())).toBe(true);
+  expect(claimFleetAutoCheckLock(storage, { owner: 'tab-b', now: bTime, ttlMs: 120000 })).toBe(true);
+  const bRun = runDueRecurringFleetDiscovery(b, { now: new Date(bTime).toISOString(), scenario: 'healthy' });
+  expect(bRun.run.runKey).toBe(aRun.run.runKey);
+  const merged = mergeWorkspaceStates(a, b);
+  expect(merged.fleetDiscoveryRuns.filter((run) => run.runKey === aRun.run.runKey)).toHaveLength(1);
+  expect(merged.fleetDiscoveryAutomation.runHistory.filter((run) => run.runKey === aRun.run.runKey)).toHaveLength(1);
+
+  const nextSlotState = JSON.parse(JSON.stringify(merged));
+  const cappedNext = runDueRecurringFleetDiscovery(nextSlotState, { now: '2026-02-03T15:00:00.000Z', scenario: 'healthy' });
+  expect(cappedNext.skipped).toBe(true);
+  expect(cappedNext.reason).toBe('daily-cap');
+  const reloaded = mergeWorkspaceStates(JSON.parse(JSON.stringify(merged)), JSON.parse(JSON.stringify(merged)));
+  expect(reloaded.fleetDiscoveryRuns.filter((run) => run.runKey === aRun.run.runKey)).toHaveLength(1);
+});
+
+
+test('a real later recurring slot is not blocked by a stale run timestamp inside the prior hour', () => {
+  const state = seedDemoState();
+  updateFleetDiscoveryAutomation(state, { industry: 'Home Services', geography: 'Demo County', timeZone: 'America/New_York', enabled: true, autoCheck: true, dailyCap: 10, intervalMinutes: 60 });
+  state.fleetDiscoveryAutomation.lastRunAt = '2026-02-03T14:02:30.000Z';
+  expect(shouldRunFleetAutoCheck(state.fleetDiscoveryAutomation, '2026-02-03T14:59:00.000Z')).toBe(false);
+  expect(shouldRunFleetAutoCheck(state.fleetDiscoveryAutomation, '2026-02-03T15:00:00.000Z')).toBe(true);
+  const next = runDueRecurringFleetDiscovery(state, { now: '2026-02-03T15:00:00.000Z', scenario: 'healthy' });
+  expect(next.skipped).toBe(false);
+  expect(next.run.runKey).not.toBe('recurring:2026-02-03:491702');
+});

@@ -334,8 +334,9 @@ function recordTime(item) {
   return Math.max(...["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"].map((key) => timeValue(item[key])));
 }
 
-function stableRecordKey(item, index) {
+function stableRecordKey(item, index, collection = "") {
   if (!item || typeof item !== "object") return `row:${index}`;
+  if (collection === "fleetDiscoveryRuns" && item.runKey) return `fleet-run-key:${item.runKey}`;
   if (item.id) return `id:${item.id}`;
   return `key:${[item.organizationId, item.draftId, item.email, item.domain, item.phone, item.type, item.title].filter(Boolean).join("|") || index}`;
 }
@@ -386,7 +387,7 @@ function mergeRecordLists(collection, serverList, localList) {
   const merged = [];
   const positions = new Map();
   const add = (item, index, preferLocal) => {
-    const key = stableRecordKey(item, index);
+    const key = stableRecordKey(item, index, collection);
     if (!positions.has(key)) {
       positions.set(key, merged.length);
       merged.push(item);
@@ -448,7 +449,7 @@ function chooseFleetAutomation(server, local, newer) {
   const runHistory = [];
   const seenRuns = new Set();
   [...(localAutomation.runHistory || []), ...(serverAutomation.runHistory || [])].forEach((item) => {
-    const key = item?.runId || item?.runKey;
+    const key = item?.runKey || item?.runId;
     if (!key || seenRuns.has(key)) return;
     seenRuns.add(key);
     runHistory.push(item);

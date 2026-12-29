@@ -630,7 +630,7 @@ export function runFleetDiscovery(state, options = {}) {
   return { skipped: false, run, rows, routing };
 }
 
-function recurringRunKey(automation, now) {
+export function recurringRunKey(automation, now) {
   const intervalMs = Math.max(60, Number(automation.intervalMinutes) || 1440) * 60000;
   const slot = Math.floor(Date.parse(now) / intervalMs);
   return `recurring:${dayKeyInTimeZone(now, automation.timeZone)}:${slot}`;
@@ -642,9 +642,11 @@ export function runDueRecurringFleetDiscovery(state, options = {}) {
   const now = options.now || isoNow();
   if (!automation.enabled) return { skipped: true, reason: "disabled", run: null, rows: [] };
   if (automation.paused) return { skipped: true, reason: "paused", run: null, rows: [] };
+  const currentRunKey = options.runKey || recurringRunKey(automation, now);
   const last = Date.parse(automation.lastRunAt || "");
-  if (Number.isFinite(last) && Date.parse(now) - last < automation.intervalMinutes * 60000) return { skipped: true, reason: "not-due", run: null, rows: [] };
-  return runFleetDiscovery(state, { ...options, mode: "recurring", now, runKey: options.runKey || recurringRunKey(automation, now) });
+  const lastRunKey = Number.isFinite(last) ? recurringRunKey(automation, new Date(last).toISOString()) : "";
+  if (lastRunKey && lastRunKey === currentRunKey) return { skipped: true, reason: "not-due", run: null, rows: [] };
+  return runFleetDiscovery(state, { ...options, mode: "recurring", now, runKey: currentRunKey });
 }
 
 export function approveFleetCandidate(state, key, now = isoNow()) {

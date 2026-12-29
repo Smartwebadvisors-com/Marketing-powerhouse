@@ -396,6 +396,7 @@ export default function BusinessDevelopment() {
   const syncRef = useRef(false);
   const serverRevisionRef = useRef(0);
   const fleetAutoOwnerRef = useRef(`fleet-auto-${Math.random().toString(36).slice(2)}-${Date.now()}`);
+  const fleetAutoInFlightRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -525,25 +526,66 @@ export default function BusinessDevelopment() {
 
   const fleetAutoWanted = Boolean(state?.fleetDiscoveryAutomation?.enabled && state?.fleetDiscoveryAutomation?.autoCheck && !state?.fleetDiscoveryAutomation?.paused && !state?.paused);
 
+  const synchronizeWorkspaceForAutoCheck = async () => {
+    const current = stateRef.current;
+    if (!current) return null;
+    let latest = null;
+    if (syncRef.current) {
+      try {
+        const res = await fetch("/api/bizdev");
+        if (res.ok) latest = await res.json();
+      } catch {
+        latest = null;
+      }
+    } else {
+      try {
+        const rawLocal = localStorage.getItem("mp.bizdev.demo");
+        latest = rawLocal ? JSON.parse(rawLocal) : null;
+      } catch {
+        latest = null;
+      }
+    }
+    if (!latest || !Array.isArray(latest.organizations)) return current;
+    if (syncRef.current) serverRevisionRef.current = Math.max(serverRevisionRef.current, Number(latest.revision) || serverRevisionRef.current);
+    const merged = mergeWorkspaceStates(latest, current);
+    merged.revision = Math.max(1, Number(latest.revision) || serverRevisionRef.current || 1);
+    const materialMerged = { ...merged, updatedAt: "", revision: 0 };
+    const materialCurrent = { ...current, updatedAt: "", revision: 0 };
+    if (JSON.stringify(materialMerged) === JSON.stringify(materialCurrent)) return current;
+    setState(merged);
+    stateRef.current = merged;
+    return merged;
+  };
+
   useEffect(() => {
     if (!fleetAutoWanted) return undefined;
-    const attempt = () => {
-      const current = stateRef.current;
-      if (!current) return;
-      const automation = { ...fleetAutomationDefaults(), ...(current.fleetDiscoveryAutomation || {}) };
-      const now = isoNow();
-      if (!shouldRunFleetAutoCheck(automation, now)) return;
-      if (!claimFleetAutoCheckLock(window.localStorage, { owner: fleetAutoOwnerRef.current, now: Date.now() })) return;
+    const attempt = async () => {
+      if (fleetAutoInFlightRef.current) return;
+      fleetAutoInFlightRef.current = true;
       try {
+        let current = await synchronizeWorkspaceForAutoCheck();
+        if (!current) return;
+        let automation = { ...fleetAutomationDefaults(), ...(current.fleetDiscoveryAutomation || {}) };
+        let now = isoNow();
+        if (!shouldRunFleetAutoCheck(automation, now)) return;
+        if (!claimFleetAutoCheckLock(window.localStorage, { owner: fleetAutoOwnerRef.current, now: Date.now() })) return;
+        current = await synchronizeWorkspaceForAutoCheck();
+        if (!current) return;
+        automation = { ...fleetAutomationDefaults(), ...(current.fleetDiscoveryAutomation || {}) };
+        now = isoNow();
+        if (!shouldRunFleetAutoCheck(automation, now)) return;
         const next = clone(current);
         const result = runDueRecurringFleetDiscovery(next, { now, scenario: fleetScenario });
         if (result && !result.skipped) {
           next.updatedAt = isoNow();
           setState(next);
+          stateRef.current = next;
           setNotice(`Automatic open-app fictional discovery analyzed ${result.run.candidatesSeen} capped candidates (${result.run.candidatesEvaluated} evaluated). No external routing or live discovery occurred.`);
         }
       } catch (error) {
         setNotice(`Automatic open-app fictional discovery did not run. ${error.message}`);
+      } finally {
+        fleetAutoInFlightRef.current = false;
       }
     };
     const startup = setTimeout(attempt, 1000);
