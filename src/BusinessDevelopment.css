@@ -13,7 +13,7 @@
 .bd-tabs button.active { background: #00d4b0; color: #04141a; }
 button.secondary { background: #22304d; color: #eef4ff; }
 button.danger { background: #ff5c7a; color: #20030a; }
-button:disabled { opacity: .45; cursor: not-allowed; }
+button:disabled { opacity: .38; filter: grayscale(.55); cursor: not-allowed; box-shadow: none; }
 .bd-card { background: #0d1525; border: 1px solid #1b2942; border-radius: 14px; padding: 18px; margin: 14px 0; box-shadow: 0 12px 28px rgba(0,0,0,.18); }
 .bd-card-head { display: flex; justify-content: space-between; gap: 14px; }
 .bd-card h3 { margin: 0 0 5px; line-height: 1.25; }

@@ -331,16 +331,18 @@ function timeValue(value) {
 
 function recordTime(item) {
   if (!item || typeof item !== "object") return 0;
-  return Math.max(...["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"].map((key) => timeValue(item[key])));
+  return Math.max(...["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt", "reviewedAt", "importedAt", "lastSeenAt"].map((key) => timeValue(item[key])));
 }
 
-function stableRecordKey(item, index) {
+function stableRecordKey(item, index, collection = "") {
   if (!item || typeof item !== "object") return `row:${index}`;
+  if (collection === "fleetDiscoveryRuns" && item.runKey) return `fleet-run-key:${item.runKey}`;
+  if (collection === "fleetCandidates" && (item.key || item.domain || item.email || item.phone)) return `fleet-candidate:${item.key || normalizeDomain(item.domain || item.website) || normalizeEmail(item.email) || normalizePhone(item.phone)}`;
   if (item.id) return `id:${item.id}`;
   return `key:${[item.organizationId, item.draftId, item.email, item.domain, item.phone, item.type, item.title].filter(Boolean).join("|") || index}`;
 }
 
-const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches", "outreachMessages", "outbox", "outreachEvents", "outreachAudit", "simulatedCrmRecords", "simulatedWebhookEvents", "simulatedBookingEvents", "discoveryRuns", "consultations", "checkoutOrders", "paymentEvents"];
+const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches", "outreachMessages", "outbox", "outreachEvents", "outreachAudit", "simulatedCrmRecords", "simulatedWebhookEvents", "simulatedBookingEvents", "discoveryRuns", "consultations", "checkoutOrders", "paymentEvents", "fleetCandidates", "fleetDiscoveryRuns", "fleetRoutingSnapshots"];
 const TIMESTAMP_KEYS = new Set(["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"]);
 const ADDITIVE_DISPLAY_KEYS = new Set(["requestedService"]);
 let canonicalSeedCache = null;
@@ -386,7 +388,7 @@ function mergeRecordLists(collection, serverList, localList) {
   const merged = [];
   const positions = new Map();
   const add = (item, index, preferLocal) => {
-    const key = stableRecordKey(item, index);
+    const key = stableRecordKey(item, index, collection);
     if (!positions.has(key)) {
       positions.set(key, merged.length);
       merged.push(item);
@@ -400,6 +402,15 @@ function mergeRecordLists(collection, serverList, localList) {
     if (!nextCanonical && existingCanonical) {
       merged[position] = item;
       return;
+    }
+    if (collection === "fleetCandidates") {
+      const protectedStatus = (status) => status === "imported" || status === "suppressed";
+      const existingProtected = protectedStatus(existing.reviewStatus || "new");
+      const nextProtected = protectedStatus(item.reviewStatus || "new");
+      if (nextProtected !== existingProtected) {
+        if (nextProtected) merged[position] = item;
+        return;
+      }
     }
     const existingTime = recordTime(existing);
     const nextTime = recordTime(item);
@@ -431,6 +442,36 @@ function choosePaused(server, local) {
   return { paused: Boolean(server.paused) || Boolean(local.paused), pausedAt: "" };
 }
 
+function chooseFleetAutomation(server, local, newer) {
+  const serverAutomation = server.fleetDiscoveryAutomation;
+  const localAutomation = local.fleetDiscoveryAutomation;
+  if (!serverAutomation) return localAutomation;
+  if (!localAutomation) return serverAutomation;
+  const serverTime = timeValue(serverAutomation.updatedAt);
+  const localTime = timeValue(localAutomation.updatedAt);
+  const settingsSource = serverTime || localTime
+    ? (localTime > serverTime ? localAutomation : serverAutomation)
+    : ((newer === local ? localAutomation : serverAutomation) || newer.fleetDiscoveryAutomation);
+  const other = settingsSource === localAutomation ? serverAutomation : localAutomation;
+  const serverRunTime = timeValue(serverAutomation.lastRunAt);
+  const localRunTime = timeValue(localAutomation.lastRunAt);
+  const runSource = localRunTime > serverRunTime ? localAutomation : serverAutomation;
+  const runHistory = [];
+  const seenRuns = new Set();
+  [...(localAutomation.runHistory || []), ...(serverAutomation.runHistory || [])].forEach((item) => {
+    const key = item?.runKey || item?.runId;
+    if (!key || seenRuns.has(key)) return;
+    seenRuns.add(key);
+    runHistory.push(item);
+  });
+  return {
+    ...settingsSource,
+    lastRunAt: runSource.lastRunAt || settingsSource.lastRunAt || other.lastRunAt || "",
+    activeRunId: runSource.activeRunId || settingsSource.activeRunId || "",
+    runHistory: runHistory.slice(0, 50),
+  };
+}
+
 export function mergeWorkspaceStates(serverState, localState) {
   const server = serverState && typeof serverState === "object" ? serverState : {};
   const local = localState && typeof localState === "object" ? localState : {};
@@ -445,6 +486,7 @@ export function mergeWorkspaceStates(serverState, localState) {
     ...newer,
     setup: { ...(settingsSource.setup || {}) },
     availability: settingsSource.availability || newer.availability || older.availability,
+    fleetDiscoveryAutomation: chooseFleetAutomation(server, local, newer) || newer.fleetDiscoveryAutomation || older.fleetDiscoveryAutomation,
     setupComplete: Boolean(settingsSource.setupComplete),
     mode: settingsSource.mode || newer.mode,
     setupUpdatedAt: settingsSource.setupUpdatedAt || "",
@@ -509,6 +551,30 @@ export function emptyBizdevState() {
     simulatedWebhookEvents: [],
     simulatedBookingEvents: [],
     discoveryRuns: [],
+    fleetCandidates: [],
+    fleetDiscoveryRuns: [],
+    fleetRoutingSnapshots: [],
+    fleetDiscoveryAutomation: {
+      enabled: false,
+      autoCheck: false,
+      paused: false,
+      status: "disabled",
+      industry: "Home Services",
+      geography: "Demo County",
+      timeZone: "America/New_York",
+      dailyCap: 5,
+      intervalMinutes: 1440,
+      parallelism: 2,
+      retryLimit: 1,
+      timeoutMs: 1200,
+      lastRunAt: "",
+      activeRunId: "",
+      runHistory: [],
+      overlapProtection: true,
+      simulatedOnly: true,
+      externalRouting: false,
+      updatedAt: "",
+    },
     consultations: [],
     checkoutOrders: [],
     paymentEvents: [],

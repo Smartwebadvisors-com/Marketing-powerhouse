@@ -504,3 +504,40 @@ npm start
 ```
 
 Open the local app, sign in, then choose **Business Development**. Run fictional Discovery, review a prospect, generate the complimentary report, practice simulated outreach and reply stop, book/complete a simulated consultation, prepare the paid assessment, and exercise mock checkout success/failure/cancel/refund. Browser/export validation remains separate from the pure offline smoke test. Live Qwen evidence must always be reported separately from controlled fixtures and deterministic fallback.
+
+## Milestone 4.1 fleet-assisted prospecting and lead intelligence
+
+Milestone 4.1 adds a clearly labeled fictional simulation layer for fleet-assisted prospecting. It does not enable live fleet routing, discovery, retrieval, inference or outreach.
+
+### Fleet health and routing view
+
+The **Fleet intelligence** tab shows simulated search, research, mesh, image, video and local-model lanes with timestamp, source, healthy/degraded/offline/unknown/stale state, usable capacity and fallback reason. Logical worker reports are never represented as proof of physical computer availability. Routing is deterministic local simulation only: bounded parallelism, retry limits, timeout accounting, partial failures and offline fallback are modeled without any network or external routing, including free services. The preferred local Qwen 7B interface remains only an interface label; no model call is executed.
+
+A server-only read-only status adapter exists at `/api/bizdev/fleet-status` for future operator-approved health checks. It is disabled by default and returns no hosts or endpoint URLs. Enabling it requires both `SWA_FLEET_STATUS_ENABLED` and `SWA_FLEET_STATUS_URLS`; every hostname must also be present in `SWA_FLEET_STATUS_ALLOWLIST`. HTTPS is required except loopback/private HTTP development addresses. Responses are JSON-only, GET-only, size-capped and timeout-capped. Mocked tests assert that the disabled adapter and rejected endpoints make zero external calls. Even when enabled, it is only a health/status reader: it cannot route work, infer, crawl, send, book, purchase or write provider data.
+
+### Fictional discovery and review workflow
+
+Manual and recurring fictional discovery use industry, geography, time zone, daily candidate caps, pause/resume, persisted run history, restart-key protection and active-run overlap protection. Manual due-run control is always available. Automatic due checks are opt-in, default off and run only while the app is open; they use a short-lived cross-tab lock plus persisted interval-slot restart keys, but there is still no background scheduler or live retrieval. Before claiming or running a slot, the open app reads the latest server or shared local workspace state and proceeds only when it materially matches the tab; a divergent or unavailable shared workspace makes the optional automatic check skip rather than overwriting operator edits, undoing removals or duplicating a completed slot after the short lock expires. Manual due-run control remains available. Workspace merges also dedupe recurring runs and run history by `runKey`, and dedupe fleet candidates by fixture/domain identity while preserving the more advanced review state such as `imported`. Caps still apply to real later slots and later days. Fixture rows are private fictional `.example` businesses with website and competitor evidence, source URLs, observation dates, implications, owner questions and deliberate gaps/conflicts/unsupported claims. Out-of-scope rows may be evaluated for transparency but do not consume the capped in-scope daily allowance.
+
+Each candidate shows explainable research-priority scoring, ranking reasons, conflicts, evidence gaps and a next action. Research priority is not verified interest, sales qualification or permission to contact. Unsupported causal or superiority claims are excluded from imported reportable evidence. The daily dashboard counts new review, actionable research-qualified, skipped, suppressed and imported rows separately. Actionable research qualification matches high-priority importable rows; conflicting, blocked, excluded, suppressed, skipped and duplicate rows are excluded with separate reasons.
+
+Nothing imports automatically. The operator must explicitly approve an importable candidate, then import approved candidates. Deduplication across fleet runs and the existing pipeline is enforced, and suppressed/out-of-scope rows remain unimported. Imported candidates connect to the existing complimentary assessment and editable draft workflow, including approval invalidation, suppression, stop rules and the no-send boundary.
+
+### Operator walkthrough
+
+1. Open **Business Development → Fleet intelligence**.
+2. Inspect the health/routing table and choose healthy, degraded or offline simulation. Optionally read the server adapter status; unless explicitly configured it must report disabled without probing.
+3. Save fictional discovery filters/caps or use defaults. Pause/resume recurrence as desired.
+4. Run manual discovery, then try the same browser/action again and confirm overlap/restart protection or persisted history rather than duplicate import.
+5. Review candidate evidence, conflicts, gaps, score reasons and next actions. Approve only strong fictional candidates; skip weak rows.
+6. Import approved candidates explicitly, generate the complimentary assessment and create/edit a draft. Confirm approval alone never sends and stop/suppression rules remain active.
+7. Reload or restart and confirm candidates, run history, routing snapshots, automation settings and imported pipeline records persist.
+
+### Limitations and unverified items
+
+- All fleet search/research outcomes are fixtures or deterministic offline fallback, not evidence about real machine availability.
+- The status adapter was tested only with mocked fetch responses in this milestone.
+- No hosted Larry Powerhouse endpoint, SearXNG node, mesh lane, image worker, video worker, OpenRouter, Jina, local Ollama or physical computer was contacted.
+- Recurring discovery is not autonomous/background work.
+- Research-qualified rows are not sales-qualified leads and must not be treated as permission to contact.
+- Live discovery/outreach/email/booking/payment/provider writes, external inference, model downloads, deployment and production use remain unresolved and prohibited in this private pilot.

@@ -6,6 +6,7 @@ const { validateRecord, capabilities, generateReport, intakeRecord, calculate } 
 const mpAdapter = require("./mpAdapter");
 const { buildDocxBuffer, buildPdfBuffer } = require("./assessmentExport");
 const { analyzeRetrievedText, fetchLimited, researchQuotaOk } = require("./research");
+const { fetchFleetStatus } = require("./fleetStatus");
 
 const VERSION = 1;
 
@@ -63,6 +64,30 @@ function emptyState() {
     simulatedWebhookEvents: [],
     simulatedBookingEvents: [],
     discoveryRuns: [],
+    fleetCandidates: [],
+    fleetDiscoveryRuns: [],
+    fleetRoutingSnapshots: [],
+    fleetDiscoveryAutomation: {
+      enabled: false,
+      autoCheck: false,
+      paused: false,
+      status: "disabled",
+      industry: "Home Services",
+      geography: "Demo County",
+      timeZone: "America/New_York",
+      dailyCap: 5,
+      intervalMinutes: 1440,
+      parallelism: 2,
+      retryLimit: 1,
+      timeoutMs: 1200,
+      lastRunAt: "",
+      activeRunId: "",
+      runHistory: [],
+      overlapProtection: true,
+      simulatedOnly: true,
+      externalRouting: false,
+      updatedAt: "",
+    },
     consultations: [],
     checkoutOrders: [],
     paymentEvents: [],
@@ -146,9 +171,33 @@ function sanitizeState(input) {
     simulatedWebhookEvents: arr(src.simulatedWebhookEvents),
     simulatedBookingEvents: arr(src.simulatedBookingEvents),
     discoveryRuns: arr(src.discoveryRuns),
+    fleetCandidates: arr(src.fleetCandidates),
+    fleetDiscoveryRuns: arr(src.fleetDiscoveryRuns),
+    fleetRoutingSnapshots: arr(src.fleetRoutingSnapshots).slice(0, 20),
     consultations: arr(src.consultations),
     checkoutOrders: arr(src.checkoutOrders),
     paymentEvents: arr(src.paymentEvents),
+    fleetDiscoveryAutomation: src.fleetDiscoveryAutomation && typeof src.fleetDiscoveryAutomation === "object" ? {
+      enabled: bool(src.fleetDiscoveryAutomation.enabled),
+      autoCheck: bool(src.fleetDiscoveryAutomation.autoCheck),
+      paused: bool(src.fleetDiscoveryAutomation.paused),
+      status: str(src.fleetDiscoveryAutomation.status, "disabled"),
+      industry: str(src.fleetDiscoveryAutomation.industry, base.fleetDiscoveryAutomation.industry),
+      geography: str(src.fleetDiscoveryAutomation.geography, base.fleetDiscoveryAutomation.geography),
+      timeZone: str(src.fleetDiscoveryAutomation.timeZone, "America/New_York"),
+      dailyCap: Math.max(1, Math.min(10, Number(src.fleetDiscoveryAutomation.dailyCap) || 5)),
+      intervalMinutes: Math.max(60, Math.min(10080, Number(src.fleetDiscoveryAutomation.intervalMinutes) || 1440)),
+      parallelism: Math.max(1, Math.min(4, Number(src.fleetDiscoveryAutomation.parallelism) || 2)),
+      retryLimit: Math.max(0, Math.min(3, Number(src.fleetDiscoveryAutomation.retryLimit ?? 1))),
+      timeoutMs: Math.max(100, Math.min(10000, Number(src.fleetDiscoveryAutomation.timeoutMs) || 1200)),
+      lastRunAt: str(src.fleetDiscoveryAutomation.lastRunAt),
+      activeRunId: str(src.fleetDiscoveryAutomation.activeRunId),
+      runHistory: arr(src.fleetDiscoveryAutomation.runHistory).slice(0, 50),
+      overlapProtection: true,
+      simulatedOnly: true,
+      externalRouting: false,
+      updatedAt: str(src.fleetDiscoveryAutomation.updatedAt),
+    } : base.fleetDiscoveryAutomation,
     availability: src.availability && typeof src.availability === "object" ? {
       timeZone: str(src.availability.timeZone, "America/New_York"),
       slotMinutes: Math.max(15, Math.min(120, Number(src.availability.slotMinutes) || 30)),
@@ -355,6 +404,12 @@ function mountBizdev(app) {
         status: "disabled",
         overlapProtection: "configured but not active while disabled",
       },
+      fleetStatus: {
+        mode: "server-only allowlisted read-only status adapter",
+        disabledByDefault: true,
+        externalRouting: false,
+        probePolicy: "no endpoint is read unless SWA_FLEET_STATUS_ENABLED is explicit and each host is allowlisted",
+      },
       retrieval: {
         mode: "operator-initiated public retrieval",
         maxPagesPerRun: 1,
@@ -363,6 +418,14 @@ function mountBizdev(app) {
         dailyCap: 10,
       },
     });
+  });
+
+  app.get("/api/bizdev/fleet-status", async (req, res) => {
+    try {
+      res.json(await fetchFleetStatus());
+    } catch (error) {
+      res.status(500).json({ enabled: false, status: "adapter-error", error: "Fleet status adapter failed safely", source: { type: "server-adapter", label: "Fleet status adapter error", adapter: "error", readOnly: true, simulation: false, externalRouting: false }, capabilities: {} });
+    }
   });
 
   app.get("/api/bizdev/mp-model-discovery", async (req, res) => {

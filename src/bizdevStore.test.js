@@ -7,7 +7,7 @@ const os = require("os");
 const path = require("path");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
-const { mountBizdev, emptyState, migrateStore } = require("../server/bizdevStore");
+const { mountBizdev, emptyState, migrateStore, sanitizeState } = require("../server/bizdevStore");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -91,6 +91,10 @@ describe("business development persistence", () => {
     next.checkoutOrders.push({ id: "order1", organizationId: "org1", status: "refunded", paidAt: "2026-02-02T12:05:00.000Z", refundedAt: "2026-02-02T12:10:00.000Z", fulfillmentTaskId: "fulfill1", livePayment: false, simulated: true });
     next.paymentEvents.push({ id: "pay1", orderId: "order1", type: "success", idempotencyKey: "pay-key", effect: "paid", simulated: true });
     next.tasks.push({ id: "fulfill1", organizationId: "org1", kind: "paid-delivery", status: "cancelled", cancellationReason: "mock-refund", orderId: "order1", relatedId: "assess1" });
+    next.fleetCandidates.push({ id: "fleetcand1", key: "cedar", reviewStatus: "approved", simulated: true, liveDiscovery: false });
+    next.fleetDiscoveryRuns.push({ id: "fleetrun1", runKey: "run-key", status: "success", simulated: true, externalCalls: 0 });
+    next.fleetRoutingSnapshots.push({ id: "fleetsnap1", scenario: "degraded", simulated: true, externalRouting: false });
+    next.fleetDiscoveryAutomation = { ...next.fleetDiscoveryAutomation, enabled: true, autoCheck: true, paused: true, industry: "Home Services", geography: "Demo County", dailyCap: 2, runHistory: [{ runId: "fleetrun1" }] };
     next.availability.windows = [{ day: 2, start: "10:00", end: "12:00" }];
     const saved = await request(port, "PUT", "/api/bizdev", next, headers);
     expect(saved.status).toBe(200);
@@ -115,6 +119,13 @@ describe("business development persistence", () => {
     expect(persisted.checkoutOrders[0].fulfillmentTaskId).toBe("fulfill1");
     expect(persisted.tasks[0].orderId).toBe("order1");
     expect(persisted.tasks[0].cancellationReason).toBe("mock-refund");
+    expect(persisted.fleetCandidates[0].key).toBe("cedar");
+    expect(persisted.fleetDiscoveryRuns[0].runKey).toBe("run-key");
+    expect(persisted.fleetRoutingSnapshots[0].scenario).toBe("degraded");
+    expect(persisted.fleetDiscoveryAutomation.enabled).toBe(true);
+    expect(persisted.fleetDiscoveryAutomation.autoCheck).toBe(true);
+    expect(persisted.fleetDiscoveryAutomation.paused).toBe(true);
+    expect(persisted.fleetDiscoveryAutomation.externalRouting).toBe(false);
     expect(persisted.availability.windows[0].start).toBe("10:00");
   });
 
@@ -123,4 +134,10 @@ describe("business development persistence", () => {
     expect(migrated.version).toBe(1);
     expect(migrated.workspaces.operator.organizations[0].id).toBe("old");
   });
+});
+
+test('server sanitization preserves zero fleet retry limit for auto-check equality', () => {
+  const state = emptyState();
+  state.fleetDiscoveryAutomation.retryLimit = 0;
+  expect(sanitizeState(state).fleetDiscoveryAutomation.retryLimit).toBe(0);
 });

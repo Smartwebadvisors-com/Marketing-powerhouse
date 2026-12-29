@@ -572,3 +572,82 @@ test('M3 correction synthesizes exact worded or numeric Solid owner facts withou
     expect(text).not.toMatch(/no customer-facing change is justified yet/i);
   }
 });
+
+test('workspace merge chooses fleet automation by its own timestamp rather than general setup recency', () => {
+  const server = seedDemoState();
+  server.setupUpdatedAt = '2026-02-03T00:00:00.000Z';
+  server.updatedAt = '2026-02-03T00:00:00.000Z';
+  server.fleetDiscoveryAutomation = { ...server.fleetDiscoveryAutomation, industry: 'Server Industry', updatedAt: '2026-02-01T00:00:00.000Z' };
+  const local = seedDemoState();
+  local.setupUpdatedAt = '2026-02-01T00:00:00.000Z';
+  local.updatedAt = '2026-02-01T00:00:00.000Z';
+  local.fleetDiscoveryAutomation = { ...local.fleetDiscoveryAutomation, industry: 'Offline Industry', updatedAt: '2026-02-02T00:00:00.000Z' };
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.setupUpdatedAt).toBe('2026-02-03T00:00:00.000Z');
+  expect(merged.fleetDiscoveryAutomation.industry).toBe('Offline Industry');
+});
+
+test('workspace merge preserves the latest recurring fleet checkpoint when settings timestamps tie', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  server.updatedAt = '2026-02-03T00:00:00.000Z';
+  local.updatedAt = '2026-02-02T00:00:00.000Z';
+  server.fleetDiscoveryAutomation = { ...server.fleetDiscoveryAutomation, updatedAt: '2026-02-03T00:00:00.000Z', lastRunAt: '2026-02-03T10:00:00.000Z', runHistory: [{ runId: 'server-run', at: '2026-02-03T10:00:00.000Z' }] };
+  local.fleetDiscoveryAutomation = { ...local.fleetDiscoveryAutomation, updatedAt: '2026-02-03T00:00:00.000Z', lastRunAt: '2026-02-03T11:00:00.000Z', runHistory: [{ runId: 'local-run', at: '2026-02-03T11:00:00.000Z' }] };
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.fleetDiscoveryAutomation.lastRunAt).toBe('2026-02-03T11:00:00.000Z');
+  expect(merged.fleetDiscoveryAutomation.runHistory.map((item) => item.runId)).toEqual(expect.arrayContaining(['server-run', 'local-run']));
+});
+
+test('workspace merge dedupes recurring fleet slots by runKey while preserving later slots', () => {
+  const a = seedDemoState();
+  const b = seedDemoState();
+  const shared = { runKey: 'recurring:2026-02-03:491702', mode: 'recurring', status: 'success', dayKey: '2026-02-03', candidatesSeen: 0 };
+  a.fleetDiscoveryRuns = [{ ...shared, id: 'a-run', startedAt: '2026-02-03T14:00:00.000Z' }, { id: 'a-next', runKey: 'recurring:2026-02-03:491703', mode: 'recurring', status: 'success', dayKey: '2026-02-03', candidatesSeen: 1, startedAt: '2026-02-03T15:00:00.000Z' }];
+  b.fleetDiscoveryRuns = [{ ...shared, id: 'b-run', startedAt: '2026-02-03T14:02:30.000Z' }];
+  a.fleetDiscoveryAutomation.runHistory = [{ runId: 'a-run', runKey: shared.runKey, at: '2026-02-03T14:00:00.000Z' }];
+  b.fleetDiscoveryAutomation.runHistory = [{ runId: 'b-run', runKey: shared.runKey, at: '2026-02-03T14:02:30.000Z' }];
+  const merged = mergeWorkspaceStates(a, b);
+  expect(merged.fleetDiscoveryRuns.filter((run) => run.runKey === shared.runKey)).toHaveLength(1);
+  expect(merged.fleetDiscoveryRuns.some((run) => run.runKey === 'recurring:2026-02-03:491703')).toBe(true);
+  expect(merged.fleetDiscoveryAutomation.runHistory.filter((run) => run.runKey === shared.runKey)).toHaveLength(1);
+});
+
+test('workspace merge dedupes fleet candidates by fixture key and preserves imported review state', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  const shared = {
+    key: 'cedarmountainplumbing', name: 'Cedar Mountain Plumbing', industry: 'Home Services', serviceArea: 'Demo County',
+    website: 'https://cedarmountainplumbing.example', domain: 'cedarmountainplumbing.example', email: 'owner@cedarmountainplumbing.example', phone: '5550148',
+    discoveredAt: '2026-12-29T14:00:00.000Z', lastSeenAt: '2026-12-29T14:00:00.000Z', reviewStatus: 'new', simulated: true, fixture: true,
+  };
+  server.fleetCandidates = [{ ...shared, reviewStatus: 'imported', organizationId: 'org-imported', reviewedAt: '2026-12-29T17:05:00.000Z', importedAt: '2026-12-29T17:05:20.000Z' }];
+  local.fleetCandidates = [{ ...shared }];
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.fleetCandidates.filter((candidate) => candidate.key === shared.key)).toHaveLength(1);
+  expect(merged.fleetCandidates[0].reviewStatus).toBe('imported');
+  expect(merged.fleetCandidates[0].organizationId).toBe('org-imported');
+  const laterStaleLocal = { ...local, fleetCandidates: [{ ...shared, lastSeenAt: '2026-12-29T18:00:00.000Z' }] };
+  const importedStillWins = mergeWorkspaceStates(server, laterStaleLocal);
+  expect(importedStillWins.fleetCandidates[0].reviewStatus).toBe('imported');
+
+  const corruptedServer = { ...server, fleetCandidates: [...server.fleetCandidates, { ...shared }] };
+  const repaired = mergeWorkspaceStates(corruptedServer, corruptedServer);
+  expect(repaired.fleetCandidates.filter((candidate) => candidate.key === shared.key)).toHaveLength(1);
+});
+
+
+test('newer fleet candidate skips and suppressions beat stale approvals in workspace merge', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  const shared = { key: 'cedarmountainplumbing', name: 'Cedar Mountain Plumbing', domain: 'cedarmountainplumbing.example', email: 'owner@cedarmountainplumbing.example' };
+  server.fleetCandidates = [{ ...shared, reviewStatus: 'approved', reviewedAt: '2026-02-03T14:00:00.000Z' }];
+  local.fleetCandidates = [{ ...shared, reviewStatus: 'skipped', reviewedAt: '2026-02-03T14:05:00.000Z' }];
+  const skipped = mergeWorkspaceStates(server, local);
+  expect(skipped.fleetCandidates).toHaveLength(1);
+  expect(skipped.fleetCandidates[0].reviewStatus).toBe('skipped');
+
+  local.fleetCandidates = [{ ...shared, reviewStatus: 'suppressed', reviewedAt: '2026-02-03T14:01:00.000Z' }];
+  const suppressed = mergeWorkspaceStates(server, local);
+  expect(suppressed.fleetCandidates[0].reviewStatus).toBe('suppressed');
+});
