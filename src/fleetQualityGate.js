@@ -11,7 +11,7 @@ function unsupportedClaims(text) {
   const findings = [];
   const rules = [
     [/guaranteed\s+(?:increase|results|growth|revenue)/i, "guaranteed outcome"],
-    [/\bwill\s+(?:[a-z-]+\s+){0,3}(?:double|triple)\s+(?:revenue|sales|leads)\b/i, "ungrounded multiplier"],
+    [/\bwill\s+(?!(?:[a-z-]+\s+){0,3}(?:not|never)\s+)(?:[a-z-]+\s+){0,3}(?:double|triple)\s+(?:revenue|sales|leads)\b/i, "ungrounded multiplier"],
     [/proven\s+to\s+(?:increase|grow|boost)/i, "unsupported proof claim"],
     [/according to chatgpt/i, "invented model comparison"],
     [/studies show|research proves/i, "unattributed external evidence"],

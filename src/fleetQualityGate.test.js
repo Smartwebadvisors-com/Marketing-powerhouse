@@ -9,6 +9,8 @@ describe('fleet content and consulting quality gate', () => {
     const result = evaluateContentOutput('content-brief', bad, context);
     expect(result.valid).toBe(false);
     expect(result.errors.join(' ')).toMatch(/unsupported claim/);
+    expect(evaluateContentOutput('content-brief', `${good}\nThis will definitely double revenue for every business.`, context).valid).toBe(false);
+    expect(evaluateContentOutput('content-brief', `${good}\nThis will not double revenue; measure the baseline first.`, context).valid).toBe(true);
   });
 
   test('checks long-form depth, social coverage and structured output shape separately', () => {
