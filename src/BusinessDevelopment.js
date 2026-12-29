@@ -687,13 +687,20 @@ export default function BusinessDevelopment() {
     draft.activities.unshift({ id: uid("act"), organizationId: "", type: "csv-undo", note: `Import ${batch.fileName} undone; earlier history and suppressions preserved`, at: isoNow() });
   }, "Import undone. Earlier history and suppressions were preserved.");
 
-  const createDraft = (org) => update((draft) => {
+  const createDraft = (org) => {
+    const current = stateRef.current || state;
+    if (current && scoreOrganization(current, org).blocked) {
+      setNotice("Draft creation is blocked because this business is suppressed or excluded.");
+      return;
+    }
+    update((draft) => {
     const ev = draft.evidence.find((e) => e.organizationId === org.id);
     const item = makeDraft(org, ev);
     item.id = uid("draft");
     draft.drafts.unshift(item);
     addActivity(draft, org.id, "draft-created", "Local draft created; it has not been sent");
-  }, "Local draft created. Nothing was sent.");
+    }, "Local draft created. Nothing was sent.");
+  };
 
   const patchDraft = (draftId, patch, activityNote = "Draft edited") => update((stateDraft) => {
     const item = stateDraft.drafts.find((d) => d.id === draftId);
