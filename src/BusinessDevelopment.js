@@ -58,7 +58,7 @@ import {
   skipFleetCandidate,
   updateFleetDiscoveryAutomation,
 } from "./fleetIntelligence";
-import { claimFleetAutoCheckLock, shouldRunFleetAutoCheck } from "./fleetAutoCheck";
+import { claimFleetAutoCheckLock, shouldRunFleetAutoCheck, workspacesMateriallyEqual } from "./fleetAutoCheck";
 import {
   approveOutreachMessage,
   createOutreachSequence,
@@ -537,6 +537,7 @@ export default function BusinessDevelopment() {
       } catch {
         latest = null;
       }
+      if (!latest || !Array.isArray(latest.organizations)) return null;
     } else {
       try {
         const rawLocal = localStorage.getItem("mp.bizdev.demo");
@@ -544,17 +545,11 @@ export default function BusinessDevelopment() {
       } catch {
         latest = null;
       }
+      if (!latest || !Array.isArray(latest.organizations)) return current;
     }
-    if (!latest || !Array.isArray(latest.organizations)) return current;
     if (syncRef.current) serverRevisionRef.current = Math.max(serverRevisionRef.current, Number(latest.revision) || serverRevisionRef.current);
-    const merged = mergeWorkspaceStates(latest, current);
-    merged.revision = Math.max(1, Number(latest.revision) || serverRevisionRef.current || 1);
-    const materialMerged = { ...merged, updatedAt: "", revision: 0 };
-    const materialCurrent = { ...current, updatedAt: "", revision: 0 };
-    if (JSON.stringify(materialMerged) === JSON.stringify(materialCurrent)) return current;
-    setState(merged);
-    stateRef.current = merged;
-    return merged;
+    if (!workspacesMateriallyEqual(latest, current)) return null;
+    return current;
   };
 
   useEffect(() => {

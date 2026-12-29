@@ -7,6 +7,13 @@ export function shouldRunFleetAutoCheck(automation, now = new Date().toISOString
   return recurringRunKey(automation, new Date(last).toISOString()) !== recurringRunKey(automation, now);
 }
 
+
+export function workspacesMateriallyEqual(left, right) {
+  if (!left || !right) return false;
+  const normalize = (workspace) => ({ ...workspace, updatedAt: "", revision: 0 });
+  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+}
+
 export function claimFleetAutoCheckLock(storage, { key = "mp.bizdev.fleetAutoCheckLock", owner, now = Date.now(), ttlMs = 120000 } = {}) {
   if (!storage || !owner) return false;
   try {

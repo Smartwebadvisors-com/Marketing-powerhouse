@@ -1,4 +1,4 @@
-import { claimFleetAutoCheckLock, shouldRunFleetAutoCheck } from './fleetAutoCheck';
+import { claimFleetAutoCheckLock, shouldRunFleetAutoCheck, workspacesMateriallyEqual } from './fleetAutoCheck';
 
 function automation(overrides = {}) {
   return {
@@ -83,4 +83,21 @@ test('a real later recurring slot is not blocked by a stale run timestamp inside
   const next = runDueRecurringFleetDiscovery(state, { now: '2026-02-03T15:00:00.000Z', scenario: 'healthy' });
   expect(next.skipped).toBe(false);
   expect(next.run.runKey).not.toBe('recurring:2026-02-03:491702');
+});
+
+
+test('automatic workspace synchronization treats removals and pending imports as divergence', () => {
+  const base = seedDemoState();
+  const sameButNewerSave = JSON.parse(JSON.stringify(base));
+  sameButNewerSave.updatedAt = '2026-02-03T14:00:00.000Z';
+  sameButNewerSave.revision = 9;
+  expect(workspacesMateriallyEqual(base, sameButNewerSave)).toBe(true);
+
+  const undone = JSON.parse(JSON.stringify(base));
+  undone.organizations = undone.organizations.filter((org) => !/Inbound Review Request Co/i.test(org.name));
+  expect(workspacesMateriallyEqual(base, undone)).toBe(false);
+
+  const pendingImport = JSON.parse(JSON.stringify(base));
+  pendingImport.organizations.unshift({ id: 'org-pending', name: 'Cedar Mountain Plumbing', createdAt: '2026-02-03T14:00:00.000Z' });
+  expect(workspacesMateriallyEqual(base, pendingImport)).toBe(false);
 });
