@@ -106,17 +106,37 @@ function capabilityLabel(kind) {
 }
 
 async function readCappedText(response) {
-  if (!response.body || typeof response.body[Symbol.asyncIterator] !== "function") return response.text();
+  if (!response.body) return response.text();
   const decoder = new TextDecoder();
   let bytes = 0;
   let text = "";
-  for await (const chunk of response.body) {
+  const append = (chunk) => {
     bytes += chunk.byteLength || chunk.length || 0;
-    if (bytes >= MAX_BYTES) return { text, truncated: true, bytes };
+    if (bytes >= MAX_BYTES) return false;
     text += decoder.decode(chunk, { stream: true });
+    return true;
+  };
+  if (typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && !append(value)) {
+        await reader.cancel().catch(() => {});
+        return { text, truncated: true, bytes };
+      }
+    }
+    text += decoder.decode();
+    return { text, truncated: false, bytes };
   }
-  text += decoder.decode();
-  return { text, truncated: false, bytes };
+  if (typeof response.body[Symbol.asyncIterator] === "function") {
+    for await (const chunk of response.body) {
+      if (!append(chunk)) return { text, truncated: true, bytes };
+    }
+    text += decoder.decode();
+    return { text, truncated: false, bytes };
+  }
+  return response.text();
 }
 
 function errorKind(error) {

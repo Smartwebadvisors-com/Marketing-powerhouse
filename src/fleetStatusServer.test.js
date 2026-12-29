@@ -135,3 +135,31 @@ test('streaming response reads stop at the byte cap instead of buffering the ful
   expect(result.errors).toContain('search:response-too-large');
   expect(pulls).toBeLessThan(chunks.length);
 });
+
+test('web stream readers cancel instead of buffering beyond the byte cap', async () => {
+  const chunks = [Buffer.alloc(32 * 1024, 'a'), Buffer.alloc(32 * 1024, 'b'), Buffer.alloc(32 * 1024, 'c')];
+  let pulls = 0;
+  let cancelled = false;
+  const body = {
+    getReader: () => ({
+      read: async () => {
+        if (pulls >= chunks.length) return { done: true };
+        pulls += 1;
+        return { done: false, value: chunks[pulls - 1] };
+      },
+      cancel: async () => { cancelled = true; },
+    }),
+  };
+  const result = await fetchFleetStatus({
+    env: {
+      SWA_FLEET_STATUS_ENABLED: '1',
+      SWA_FLEET_STATUS_URLS: 'search|https://status.example/large-web-stream',
+      SWA_FLEET_STATUS_ALLOWLIST: 'status.example',
+    },
+    fetchImpl: async () => ({ ok: true, status: 200, body }),
+    now: NOW,
+  });
+  expect(result.errors).toContain('search:response-too-large');
+  expect(pulls).toBeLessThan(chunks.length);
+  expect(cancelled).toBe(true);
+});
