@@ -431,6 +431,17 @@ function choosePaused(server, local) {
   return { paused: Boolean(server.paused) || Boolean(local.paused), pausedAt: "" };
 }
 
+function chooseFleetAutomation(server, local, newer) {
+  const serverAutomation = server.fleetDiscoveryAutomation;
+  const localAutomation = local.fleetDiscoveryAutomation;
+  if (!serverAutomation) return localAutomation;
+  if (!localAutomation) return serverAutomation;
+  const serverTime = timeValue(serverAutomation.updatedAt);
+  const localTime = timeValue(localAutomation.updatedAt);
+  if (serverTime || localTime) return localTime > serverTime ? localAutomation : serverAutomation;
+  return (newer === local ? localAutomation : serverAutomation) || newer.fleetDiscoveryAutomation;
+}
+
 export function mergeWorkspaceStates(serverState, localState) {
   const server = serverState && typeof serverState === "object" ? serverState : {};
   const local = localState && typeof localState === "object" ? localState : {};
@@ -445,7 +456,7 @@ export function mergeWorkspaceStates(serverState, localState) {
     ...newer,
     setup: { ...(settingsSource.setup || {}) },
     availability: settingsSource.availability || newer.availability || older.availability,
-    fleetDiscoveryAutomation: settingsSource.fleetDiscoveryAutomation || newer.fleetDiscoveryAutomation || older.fleetDiscoveryAutomation,
+    fleetDiscoveryAutomation: chooseFleetAutomation(server, local, newer) || newer.fleetDiscoveryAutomation || older.fleetDiscoveryAutomation,
     setupComplete: Boolean(settingsSource.setupComplete),
     mode: settingsSource.mode || newer.mode,
     setupUpdatedAt: settingsSource.setupUpdatedAt || "",
@@ -531,6 +542,7 @@ export function emptyBizdevState() {
       overlapProtection: true,
       simulatedOnly: true,
       externalRouting: false,
+      updatedAt: "",
     },
     consultations: [],
     checkoutOrders: [],

@@ -572,3 +572,17 @@ test('M3 correction synthesizes exact worded or numeric Solid owner facts withou
     expect(text).not.toMatch(/no customer-facing change is justified yet/i);
   }
 });
+
+test('workspace merge chooses fleet automation by its own timestamp rather than general setup recency', () => {
+  const server = seedDemoState();
+  server.setupUpdatedAt = '2026-02-03T00:00:00.000Z';
+  server.updatedAt = '2026-02-03T00:00:00.000Z';
+  server.fleetDiscoveryAutomation = { ...server.fleetDiscoveryAutomation, industry: 'Server Industry', updatedAt: '2026-02-01T00:00:00.000Z' };
+  const local = seedDemoState();
+  local.setupUpdatedAt = '2026-02-01T00:00:00.000Z';
+  local.updatedAt = '2026-02-01T00:00:00.000Z';
+  local.fleetDiscoveryAutomation = { ...local.fleetDiscoveryAutomation, industry: 'Offline Industry', updatedAt: '2026-02-02T00:00:00.000Z' };
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.setupUpdatedAt).toBe('2026-02-03T00:00:00.000Z');
+  expect(merged.fleetDiscoveryAutomation.industry).toBe('Offline Industry');
+});

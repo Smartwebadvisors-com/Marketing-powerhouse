@@ -85,6 +85,7 @@ function emptyState() {
       overlapProtection: true,
       simulatedOnly: true,
       externalRouting: false,
+      updatedAt: "",
     },
     consultations: [],
     checkoutOrders: [],
@@ -193,6 +194,7 @@ function sanitizeState(input) {
       overlapProtection: true,
       simulatedOnly: true,
       externalRouting: false,
+      updatedAt: str(src.fleetDiscoveryAutomation.updatedAt),
     } : base.fleetDiscoveryAutomation,
     availability: src.availability && typeof src.availability === "object" ? {
       timeZone: str(src.availability.timeZone, "America/New_York"),
