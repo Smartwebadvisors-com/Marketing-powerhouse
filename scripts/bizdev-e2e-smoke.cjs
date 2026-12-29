@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+/* Repeatable fictional-only offline end-to-end smoke test. No server, network, live provider or inference is used. */
+process.env.NODE_ENV = process.env.NODE_ENV || "test";
+const fs = require("fs");
+const path = require("path");
+const babel = require("@babel/core");
+
+function load(file) {
+  const code = babel.transformFileSync(file, {
+    presets: [require.resolve("babel-preset-react-app")],
+    babelrc: false,
+    configFile: false,
+  }).code;
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)((spec) => spec.startsWith(".") ? load(require.resolve(path.resolve(path.dirname(file), spec))) : require(spec), mod, mod.exports);
+  return mod.exports;
+}
+
+const root = path.join(__dirname, "..");
+const logic = load(path.join(root, "src/bizdevLogic.js"));
+const outreach = load(path.join(root, "src/bizdevOutreach.js"));
+const workflow = load(path.join(root, "src/bizdevWorkflow.js"));
+
+const failures = [];
+function check(name, condition, detail = "") {
+  if (!condition) failures.push(`${name}: ${detail || "failed"}`);
+  console.log(`${condition ? "PASS" : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+}
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+function msg(state, step) {
+  return state.outreachMessages.find((item) => item.step === step);
+}
+
+const NOW = "2026-02-01T12:00:00.000Z";
+let state = logic.seedDemoState();
+const discovery = workflow.runFictionalDiscovery(state, workflow.fictionalDiscoverySources().map((source) => source.id), NOW);
+state = discovery.state;
+check("fictional discovery imports selected sources", discovery.run.imported >= 3 && discovery.run.liveDiscovery === false, `${discovery.run.imported} imported`);
+check("deduplication is enforced", discovery.run.skippedDuplicates >= 1, `${discovery.run.skippedDuplicates} duplicate rows skipped`);
+const lead = state.organizations.find((org) => org.name === "Riverbend Plumbing");
+check("discovered lead is fictional", Boolean(lead && lead.domain.endsWith(".example")), lead?.domain || "missing");
+const score = logic.scoreOrganization(state, lead);
+check("lead ranking is explainable and not sales qualification", score.components.length >= 5 && /not sales qualification/.test(score.note), `${score.total}/100`);
+
+state = outreach.createOutreachSequence(state, lead.id, NOW);
+check("supervised follow-up tasks are editable and unsent", state.outreachMessages.length === 3 && state.outreachMessages.every((item) => item.status === "draft" && !item.sentAt), "day 1/5/12 drafts");
+state = outreach.approveOutreachMessage(state, msg(state, 1).id, NOW);
+check("approval history binds exact copy", state.approvals.some((item) => item.id === msg(state, 1).approvalId && item.approvalHash), "approval hash recorded");
+state = outreach.queueOutreachMessage(state, msg(state, 1).id, NOW);
+const firstQueueCount = state.outbox.length;
+state = outreach.queueOutreachMessage(state, msg(state, 1).id, NOW);
+check("queue duplication is prevented", state.outbox.length === firstQueueCount, `${state.outbox.length} outbox row`);
+state = outreach.dispatchOutreach(state, { now: NOW, adapters: outreach.createSimulatedOutreachAdapters() }).state;
+check("simulated day-one delivery is local only", msg(state, 1).status === "delivered" && state.simulatedWebhookEvents.every((item) => item.delivery !== "sent"), msg(state, 1).status);
+const beforeStop = msg(state, 5).status;
+state = outreach.recordOutreachEvent(state, { organizationId: lead.id, type: "reply", detail: "fictional interested reply" }, NOW);
+check("reply stops remaining follow-up", beforeStop === "draft" && Boolean(msg(state, 5).stopReason) && msg(state, 5).status !== "delivered", msg(state, 5).stopReason || "missing stop");
+check("reply creates review-first state", lead.id && state.organizations.find((org) => org.id === lead.id).reviewRequested === true, "review requested");
+check("suppression remains active elsewhere", logic.isSuppressed(state, state.organizations.find((org) => org.id === "mapleoptout")), "demo opt-out blocked");
+
+const refreshed = clone(state);
+check("refresh-shaped persistence preserves workflow state", refreshed.outreachMessages.length === state.outreachMessages.length && refreshed.organizations.length === state.organizations.length, "JSON round trip");
+state = refreshed;
+const refreshedLead = state.organizations.find((org) => org.id === lead.id);
+const review = logic.complimentaryReview(state, refreshedLead);
+state.assessments.unshift({ id: "smoke-complimentary", organizationId: lead.id, type: "complimentary", status: "draft", content: review, createdAt: NOW, updatedAt: NOW });
+check("complimentary assessment is generated offline", review.type === "complimentary" && review.clientDocument.blocks.length > 5, `${review.clientDocument.blocks.length} blocks`);
+check("complimentary report remains one-page-capable", review.complimentaryCapacity?.exceedsCapacity !== true && logic.estimateComplimentaryCapacity(review.clientDocument).exceedsCapacity !== true, `${logic.estimateComplimentaryCapacity(review.clientDocument).units}/${logic.estimateComplimentaryCapacity(review.clientDocument).capacity}`);
+check("client report labels fictional evidence", review.sections.join("\n").includes("fictional") && !JSON.stringify(review.clientDocument).includes("Private advisor briefing"), "sample/privacy boundary");
+
+const slots = workflow.availableConsultationSlots(state, "2026-02-02");
+check("simulated availability produces time-zone-aware slots", slots.length > 0 && slots[0].timeZone === "America/New_York", `${slots.length} slots`);
+const consultation = workflow.bookConsultation(state, { organizationId: lead.id, start: slots[0].start, end: slots[0].end, notes: "Walk through the complimentary report." }, NOW);
+check("consultation books without external write", consultation.status === "scheduled" && consultation.externalWrite === false, consultation.start);
+check("double booking conflict is rejected", (() => { try { workflow.bookConsultation(state, { organizationId: "harborlaw", start: slots[0].start, end: slots[0].end }, NOW); return false; } catch { return true; } })(), "conflict thrown");
+workflow.completeConsultation(state, consultation.id, "open", "Owner asked for a narrow paid assessment scope.", "2026-02-02T15:00:00.000Z");
+check("consultation completion updates notes/tasks/outcome", state.consultations.find((item) => item.id === consultation.id).status === "completed" && state.outcomes.some((item) => item.organizationId === lead.id), "completed/open outcome");
+
+const aggregate = workflow.buildAggregatePaidIntake({ inquiriesTotal: "10", qualifiedInquiries: "8", estimatesIssued: "4", openEstimates: "1", wonEstimates: "2", lostEstimates: "1", units: "2", unitPrice: "500", variableCostPerJob: "300" });
+check("comprehensive intake counts reconcile", aggregate.intakeErrors.length === 0 && aggregate.inquiries.length === 10 && aggregate.jobs.length === 2, "10 inquiries/2 jobs");
+const paid = logic.comprehensiveAssessment(state, refreshedLead, { goal: "Decide whether to improve the request-a-call path", currency: "USD", period: "Prior 30 days", inquiriesTotal: "10", qualifiedInquiries: "8", estimatesIssued: "4", openEstimates: "1", wonEstimates: "2", lostEstimates: "1", capacity: "4 owner hours weekly", cashTiming: "Deposit before scheduling", scopeConfirmed: true, engagementConfirmed: true, inquiries: aggregate.inquiries, jobs: aggregate.jobs });
+state.assessments.unshift({ id: "smoke-paid", organizationId: lead.id, type: "paid", status: paid.status, content: paid, createdAt: NOW, updatedAt: NOW });
+check("paid assessment requires confirmed scope and engagement", paid.status === "draft" && paid.clientDocument.blocks.some((block) => /30\/60\/90/.test(block.text)), paid.status);
+check("paid report includes current funnel numbers and action plan", paid.funnel.total === 10 && paid.funnel.won === 2 && paid.plan.length === 3 && paid.intake.capacity === "4 owner hours weekly", `${paid.funnel.total} inquiries/${paid.funnel.won} won`);
+const order = workflow.createMockCheckoutOrder(state, { organizationId: lead.id, assessmentId: "smoke-paid", amount: 249, currency: "usd", scopeConfirmed: true, engagementConfirmed: true, goal: paid.intake.goal }, NOW);
+check("mock checkout uses editable fictional pricing without card data", order.amountCents === 24900 && order.livePayment === false && order.simulated === true, `${order.currency} ${(order.amountCents / 100).toFixed(2)}`);
+const success = workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "success", idempotencyKey: "smoke-success" }, NOW);
+const duplicate = workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "success", idempotencyKey: "smoke-success" }, NOW);
+check("mock success creates paid delivery handoff", success.order.status === "paid" && state.tasks.some((task) => task.kind === "paid-delivery"), success.order.status);
+check("duplicate payment event is idempotent", duplicate.duplicate === true && state.paymentEvents.filter((event) => event.idempotencyKey === "smoke-success").length === 1, "one event");
+workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "refund", idempotencyKey: "smoke-refund" }, NOW);
+check("mock refund path is recorded", order.status === "refunded", order.status);
+
+state.assessments.unshift({ id: "smoke-paid-negative", organizationId: lead.id, type: "paid", status: "draft", content: paid, createdAt: NOW, updatedAt: NOW });
+const negativeOrder = workflow.createMockCheckoutOrder(state, { organizationId: lead.id, assessmentId: "smoke-paid-negative", amount: 149, currency: "USD", scopeConfirmed: false, engagementConfirmed: true }, NOW);
+workflow.processMockCheckoutEvent(state, { orderId: negativeOrder.id, type: "success", idempotencyKey: "smoke-negative-success" }, NOW);
+check("incomplete intake blocks mock payment success", negativeOrder.status === "blocked" && negativeOrder.checkoutStatus === "intake-incomplete", negativeOrder.checkoutStatus);
+workflow.processMockCheckoutEvent(state, { orderId: negativeOrder.id, type: "failure", idempotencyKey: "smoke-failure" }, NOW);
+check("mock failure path is recorded", negativeOrder.status === "failed", negativeOrder.status);
+const cancelOrder = workflow.createMockCheckoutOrder(state, { organizationId: lead.id, assessmentId: "smoke-paid-negative", amount: 149, currency: "USD", scopeConfirmed: true, engagementConfirmed: true }, NOW);
+workflow.processMockCheckoutEvent(state, { orderId: cancelOrder.id, type: "cancel", idempotencyKey: "smoke-cancel" }, NOW);
+check("mock cancel path is recorded", cancelOrder.status === "cancelled", cancelOrder.status);
+
+const offlineClone = clone(state);
+const offlineReview = logic.complimentaryReview(offlineClone, offlineClone.organizations.find((org) => org.id === lead.id));
+check("offline restart-shaped state still generates deterministic fallback", offlineReview.sections.length > 5 && !offlineReview.adapterSynthesis, `sections ${offlineReview.sections.length}; deterministic synthesis ${offlineReview.evidenceSynthesis?.substantive ? "available" : "not needed"}`);
+const priorities = workflow.dailyPriorities(state, NOW);
+check("daily priorities are explainable", priorities.length > 0 && priorities.every((item) => item.reason && item.action), `${priorities.length} priorities`);
+const audit = workflow.releaseReadinessAudit(state, false);
+check("release audit keeps live operations disabled", audit.authorization.liveOutreachEnabled === false && audit.authorization.externalProviderWrites === false && audit.unresolvedLiveDependencies.length >= 5, "simulation boundary");
+check("pipeline covers final purchased/refunded stage", workflow.pipelineSnapshot(state).rows.some((row) => row.organizationId === lead.id && row.stage === "purchased"), workflow.pipelineSnapshot(state).rows.find((row) => row.organizationId === lead.id)?.stage || "missing");
+
+if (failures.length) {
+  console.error(`\n${failures.length} smoke checks failed:`);
+  failures.forEach((failure) => console.error(`- ${failure}`));
+  process.exit(1);
+}
+console.log("\nFictional offline end-to-end smoke passed. No live discovery, outreach, booking, payment, external inference or provider write occurred.");

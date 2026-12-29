@@ -545,3 +545,48 @@ export function releaseReadinessAudit(state, serverSynced) {
     ],
   };
 }
+
+function nonNegativeInt(value) {
+  if (value === "" || value == null) return null;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0) throw new Error("Intake counts must be zero or positive whole numbers.");
+  return number;
+}
+
+export function buildAggregatePaidIntake(form = {}) {
+  const total = nonNegativeInt(form.inquiriesTotal);
+  const qualified = nonNegativeInt(form.qualifiedInquiries);
+  const estimates = nonNegativeInt(form.estimatesIssued);
+  const open = nonNegativeInt(form.openEstimates);
+  const won = nonNegativeInt(form.wonEstimates);
+  const lost = nonNegativeInt(form.lostEstimates);
+  const supplied = [total, qualified, estimates, open, won, lost].some((value) => value != null);
+  if (!supplied) return { inquiries: [], jobs: [], intakeErrors: [] };
+  const errors = [];
+  if (total == null) errors.push("total inquiries are required when any funnel count is supplied");
+  if ((qualified || 0) > (total || 0)) errors.push("qualified inquiries cannot exceed total inquiries");
+  if ((estimates || 0) > (qualified || 0)) errors.push("estimates cannot exceed qualified inquiries");
+  if ((open || 0) + (won || 0) + (lost || 0) > (estimates || 0)) errors.push("open/won/lost outcomes cannot exceed issued estimates");
+  if (errors.length) return { inquiries: [], jobs: [], intakeErrors: errors };
+  const inquiries = [];
+  for (let index = 0; index < total; index += 1) {
+    const isQualified = index < (qualified || 0);
+    const estimateIndex = index;
+    const estimateIssued = isQualified && estimateIndex < (estimates || 0);
+    let outcome = "none";
+    if (estimateIssued) {
+      if (estimateIndex < (open || 0)) outcome = "open";
+      else if (estimateIndex < (open || 0) + (won || 0)) outcome = "won";
+      else if (estimateIndex < (open || 0) + (won || 0) + (lost || 0)) outcome = "lost";
+    }
+    inquiries.push({ id: `scenario-inquiry-${index + 1}`, qualified: isQualified, estimateIssued, outcome, scenario: true });
+  }
+  const units = nonNegativeInt(form.units);
+  const jobs = [];
+  if (units != null) {
+    for (let index = 0; index < units; index += 1) {
+      jobs.push({ id: `scenario-job-${index + 1}`, revenue: form.unitPrice === "" ? null : Number(form.unitPrice), variableCost: form.variableCostPerJob === "" ? null : Number(form.variableCostPerJob), scenario: true });
+    }
+  }
+  return { inquiries, jobs, intakeErrors: [] };
+}

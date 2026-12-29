@@ -452,3 +452,55 @@ Revised effort estimate after inspecting the host and completing the first verti
 - Production hardening (true accounts, tenant isolation, deployment reconciliation, migration rehearsal): 2–4 focused sessions.
 
 These are implementation sessions, not calendar promises, and exclude waiting on provider approval, DNS or account access.
+
+## Milestone 3.1–4.0 private release candidate workflow
+
+This release candidate remains fictional and local-only. It integrates discovery, qualification, assessments, supervised simulated outreach, simulated consultation/pipeline work, mock checkout and release readiness into one operator workflow. It does not deploy or enable live discovery, outreach, booking, payment, external inference or provider writes.
+
+### Implemented workflow
+
+1. **Today / onboarding** gives plain-English daily priorities: requested reviews and scheduled commitments first, due tasks and uncertain simulated outcomes second, missing evidence third, possible cold drafts last. It never treats an empty pipeline as a quota problem.
+2. **Discovery** uses built-in fictional `.example` source adapters for a chamber-style directory and referral inbox. Operators preview rows before import, select valid rows deliberately, inspect source notes, duplicate/suppression/exclusion status, explainable ranking reasons and next steps. Import preserves first source, adapter label, source note, referral partner and fixture retrieval provenance. Duplicate rows are skipped rather than merged; suppression survives reimport.
+3. **Prospects** adds text/source/pipeline-stage filters while keeping the existing evidence, dedupe warnings, explainable score and next-step review. Research priority remains explicitly separate from sales qualification.
+4. **Outreach** uses editable evidence-based day 1/5/12 tasks. Follow-ups cite the same reviewed observation and state that Larry would verify it before treating it as a problem. Exact approval, edit invalidation, idempotent queueing, adapter health, suppression, stop events, unknown reconciliation and audit history remain enforced. Approval never sends.
+5. **Pipeline** provides local simulated availability rules, weekday slots, time-zone conversion, conflict prevention, booking, reschedule, cancel, notes, tasks, outcome capture and an outcome dashboard. No external calendar is written and no invitation is sent.
+6. **Paid assessment intake** collects the owner goal, period/currency, unit economics scenario inputs, aggregate inquiry/estimate counts, capacity, cash timing, and scope/engagement confirmations. Aggregate counts are validated for consistency and expanded into scenario rows rather than pretending to be customer records. Missing capacity, cash or complete job costs remain explicit unknowns.
+7. **Mock checkout** starts only from a paid assessment draft. Price and currency are editable practice values, clearly not live commitments. Success requires scope and engagement confirmation; failure, cancel and refund paths are supported. Payment events use idempotency keys, so duplicate events are recorded once. No card data or real payment transaction exists.
+8. **Release** shows onboarding completion, authorization/privacy/persistence/accessibility audit, unresolved live dependencies, rollback instructions and reproducible local start/test commands.
+
+### Repeatable offline end-to-end smoke
+
+Run:
+
+```sh
+npm run smoke:bizdev
+```
+
+The script verifies one fictional lead from discovery through explainable qualification, supervised outreach, exact approval, duplicate queue protection, simulated delivery, reply stop, refresh-shaped persistence, complimentary report generation, consultation conflict handling and completion, comprehensive paid intake, paid report/action plan, mock checkout success/failure/cancel/refund, duplicate payment-event handling, offline restart behavior, daily priorities, release audit and final pipeline stage. It uses pure local modules only: no server, network, live provider, real records or external inference.
+
+### Launch and rollback checklist
+
+Before any future live launch, all of these must be resolved explicitly; none is resolved by this release candidate:
+
+- authorized production domain/hosting and deployment decision;
+- real email sending provider, mailbox webhook/reply ingestion and suppression synchronization;
+- real calendar provider availability/conflict/write integration;
+- real payment provider, approved live pricing, tax/refund policy and webhook verification;
+- production authentication/operator accounts, tenant isolation and backup retention policy;
+- verified production logo asset and final brand approval;
+- live Windows Qwen 7B behavior, accepting that valid abstention/no visible contribution is honest success.
+
+Rollback remains local-file based: stop using the workspace, choose the newest `data/business-development.json.backup-<timestamp>` created before the problematic write, run `node scripts/bizdev-rollback.cjs <backup-file>`, restart the local server and verify `/api/bizdev` before reopening the UI. The rollback script preserves later suppressions fail-closed.
+
+### Local start/test instructions
+
+```sh
+npm install
+npm test -- --runInBand --watchAll=false
+npm run smoke:bizdev
+npm run build
+PILOT_ROOT=/tmp/swa-pilot MP_PLUGIN_PATH=<authorized-local-path> BGA_RUNTIME_PATH=<authorized-local-path> node scripts/pilot-check.cjs
+npm start
+```
+
+Open the local app, sign in, then choose **Business Development**. Run fictional Discovery, review a prospect, generate the complimentary report, practice simulated outreach and reply stop, book/complete a simulated consultation, prepare the paid assessment, and exercise mock checkout success/failure/cancel/refund. Browser/export validation remains separate from the pure offline smoke test. Live Qwen evidence must always be reported separately from controlled fixtures and deterministic fallback.

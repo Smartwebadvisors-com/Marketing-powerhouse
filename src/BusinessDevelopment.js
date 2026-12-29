@@ -40,6 +40,7 @@ import {
   completeConsultation,
   createMockCheckoutOrder,
   processMockCheckoutEvent,
+  buildAggregatePaidIntake,
   dailyPriorities,
   operatorOnboarding,
   releaseReadinessAudit,
@@ -60,7 +61,7 @@ import "./BusinessDevelopment.css";
 
 const numberInputWheelProps = { onWheel: (event) => event.currentTarget.blur() };
 
-const EMPTY_PAID_FORM = { organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false, currency: "", period: "", unitPrice: "", variableCostPerJob: "", units: "", periodFixedCosts: "" };
+const EMPTY_PAID_FORM = { organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false, currency: "", period: "", unitPrice: "", variableCostPerJob: "", units: "", periodFixedCosts: "", inquiriesTotal: "", qualifiedInquiries: "", estimatesIssued: "", openEstimates: "", wonEstimates: "", lostEstimates: "", capacity: "", cashTiming: "" };
 
 function clientFacingEvidenceText(value) {
   return String(value || "")
@@ -515,6 +516,20 @@ export default function BusinessDevelopment() {
     if (message) setNotice(message);
   };
 
+  const mutateWorkspace = (producer, message = "") => {
+    try {
+      const next = clone(stateRef.current || state);
+      const result = producer(next);
+      next.updatedAt = isoNow();
+      setState(next);
+      if (message) setNotice(message);
+      return result;
+    } catch (error) {
+      setNotice(error.message);
+      return null;
+    }
+  };
+
   const addActivity = (draft, organizationId, type, note) => {
     draft.activities.unshift({ id: uid("act"), organizationId, type, note, at: isoNow() });
   };
@@ -777,14 +792,8 @@ export default function BusinessDevelopment() {
       setNotice("Choose an available slot; conflicting or unavailable times are not booked.");
       return;
     }
-    try {
-      update((draft) => {
-        bookConsultation(draft, { organizationId: consultForm.organizationId, start: slot.start, end: slot.end, notes: consultForm.notes }, isoNow());
-      }, "Consultation scheduled in the simulated calendar only.");
-      setConsultForm({ ...consultForm, slot: "", notes: "" });
-    } catch (error) {
-      setNotice(error.message);
-    }
+    const booked = mutateWorkspace((draft) => bookConsultation(draft, { organizationId: consultForm.organizationId, start: slot.start, end: slot.end, notes: consultForm.notes }, isoNow()), "Consultation scheduled in the simulated calendar only.");
+    if (booked) setConsultForm({ ...consultForm, slot: "", notes: "" });
   };
 
   const moveConsultationToNextSlot = (item) => {
@@ -796,31 +805,17 @@ export default function BusinessDevelopment() {
         setNotice("No later conflict-free slot is available on that date.");
         return;
       }
-      update((draft) => {
-        rescheduleConsultation(draft, item.id, next.start, next.end, isoNow());
-      }, "Consultation moved inside the simulated calendar only.");
+      mutateWorkspace((draft) => rescheduleConsultation(draft, item.id, next.start, next.end, isoNow()), "Consultation moved inside the simulated calendar only.");
     } catch (error) {
       setNotice(error.message);
     }
   };
 
-  const cancelConsultationItem = (item) => update((draft) => {
-    try {
-      cancelConsultation(draft, item.id, "operator cancelled in simulation", isoNow());
-    } catch (error) {
-      setNotice(error.message);
-    }
-  }, "Consultation cancelled in the simulated calendar only.");
+  const cancelConsultationItem = (item) => mutateWorkspace((draft) => cancelConsultation(draft, item.id, "operator cancelled in simulation", isoNow()), "Consultation cancelled in the simulated calendar only.");
 
   const completeConsultationItem = (item) => {
     const entry = consultOutcome[item.id] || {};
-    update((draft) => {
-      try {
-        completeConsultation(draft, item.id, entry.outcome || "open", entry.notes || item.notes || "", isoNow());
-      } catch (error) {
-        setNotice(error.message);
-      }
-    }, "Consultation completed locally. Notes, tasks and outcome dashboard updated.");
+    mutateWorkspace((draft) => completeConsultation(draft, item.id, entry.outcome || "open", entry.notes || item.notes || "", isoNow()), "Consultation completed locally. Notes, tasks and outcome dashboard updated.");
   };
 
   const createCheckoutForAssessment = () => {
@@ -829,30 +824,21 @@ export default function BusinessDevelopment() {
       setNotice("Choose a paid assessment before mock checkout.");
       return;
     }
-    try {
-      update((draft) => {
-        createMockCheckoutOrder(draft, {
-          organizationId: assessment.organizationId,
-          assessmentId: assessment.id,
-          amount: checkoutForm.amount,
-          currency: checkoutForm.currency,
-          scopeConfirmed: assessment.content?.intake?.scopeConfirmed === true,
-          engagementConfirmed: assessment.content?.intake?.engagementConfirmed === true,
-          goal: assessment.content?.intake?.goal || "",
-        }, isoNow());
-      }, "Mock checkout order created. No real card, payment or pricing commitment exists.");
-    } catch (error) {
-      setNotice(error.message);
-    }
+    mutateWorkspace((draft) => createMockCheckoutOrder(draft, {
+      organizationId: assessment.organizationId,
+      assessmentId: assessment.id,
+      amount: checkoutForm.amount,
+      currency: checkoutForm.currency,
+      scopeConfirmed: assessment.content?.intake?.scopeConfirmed === true,
+      engagementConfirmed: assessment.content?.intake?.engagementConfirmed === true,
+      goal: assessment.content?.intake?.goal || "",
+    }, isoNow()), "Mock checkout order created. No real card, payment or pricing commitment exists.");
   };
 
-  const recordCheckoutEvent = (order, type) => update((draft) => {
-    try {
-      const result = processMockCheckoutEvent(draft, { orderId: order.id, type }, isoNow());
-      draft.activities.unshift({ id: uid("act"), organizationId: order.organizationId, type: "mock-checkout-ui", note: result.duplicate ? "Duplicate mock checkout event ignored idempotently" : `Mock checkout ${type} processed locally`, at: isoNow() });
-    } catch (error) {
-      setNotice(error.message);
-    }
+  const recordCheckoutEvent = (order, type) => mutateWorkspace((draft) => {
+    const result = processMockCheckoutEvent(draft, { orderId: order.id, type }, isoNow());
+    draft.activities.unshift({ id: uid("act"), organizationId: order.organizationId, type: "mock-checkout-ui", note: result.duplicate ? "Duplicate mock checkout event ignored idempotently" : `Mock checkout ${type} processed locally`, at: isoNow() });
+    return result;
   }, `Mock checkout ${type} processed locally. Duplicate events are ignored idempotently.`);
 
   const integrateAssessmentContent = async (workspace, org, content) => {
@@ -1110,8 +1096,19 @@ export default function BusinessDevelopment() {
       setNotice("Choose a business for the paid assessment first.");
       return;
     }
+    let aggregate;
+    try {
+      aggregate = buildAggregatePaidIntake(paidForm);
+    } catch (error) {
+      setNotice(`Paid intake is invalid: ${error.message} Nothing was generated.`);
+      return;
+    }
+    if (aggregate.intakeErrors.length) {
+      setNotice(`Paid intake is inconsistent: ${aggregate.intakeErrors.join("; ")}. Nothing was generated.`);
+      return;
+    }
     const working = clone(state);
-    const content = comprehensiveAssessment(working, org, { ...paidForm, inquiries: [], jobs: [] });
+    const content = comprehensiveAssessment(working, org, { ...paidForm, inquiries: aggregate.inquiries, jobs: aggregate.jobs });
     const integrated = content.status === "blocked" ? content : await integrateAssessmentContent(working, org, content);
     const assessmentId = uid("assess");
     update((draft) => {
@@ -1337,8 +1334,16 @@ export default function BusinessDevelopment() {
           <Field label="Variable cost per job"><input {...numberInputWheelProps} type="number" min="0" step="0.01" value={paidForm.variableCostPerJob} onChange={(e) => setPaidForm({ ...paidForm, variableCostPerJob: e.target.value })} /></Field>
           <Field label="Completed jobs in period"><input {...numberInputWheelProps} type="number" min="0" step="1" value={paidForm.units} onChange={(e) => setPaidForm({ ...paidForm, units: e.target.value })} /></Field>
           <Field label="Period fixed costs"><input {...numberInputWheelProps} type="number" min="0" step="0.01" value={paidForm.periodFixedCosts} onChange={(e) => setPaidForm({ ...paidForm, periodFixedCosts: e.target.value })} /></Field>
+          <Field label="Inquiries in period"><input {...numberInputWheelProps} type="number" min="0" step="1" value={paidForm.inquiriesTotal} onChange={(e) => setPaidForm({ ...paidForm, inquiriesTotal: e.target.value })} /></Field>
+          <Field label="Qualified inquiries"><input {...numberInputWheelProps} type="number" min="0" step="1" value={paidForm.qualifiedInquiries} onChange={(e) => setPaidForm({ ...paidForm, qualifiedInquiries: e.target.value })} /></Field>
+          <Field label="Estimates issued"><input {...numberInputWheelProps} type="number" min="0" step="1" value={paidForm.estimatesIssued} onChange={(e) => setPaidForm({ ...paidForm, estimatesIssued: e.target.value })} /></Field>
+          <Field label="Open estimates"><input {...numberInputWheelProps} type="number" min="0" step="1" value={paidForm.openEstimates} onChange={(e) => setPaidForm({ ...paidForm, openEstimates: e.target.value })} /></Field>
+          <Field label="Won estimates"><input {...numberInputWheelProps} type="number" min="0" step="1" value={paidForm.wonEstimates} onChange={(e) => setPaidForm({ ...paidForm, wonEstimates: e.target.value })} /></Field>
+          <Field label="Lost estimates"><input {...numberInputWheelProps} type="number" min="0" step="1" value={paidForm.lostEstimates} onChange={(e) => setPaidForm({ ...paidForm, lostEstimates: e.target.value })} /></Field>
+          <Field label="Available capacity"><input value={paidForm.capacity} onChange={(e) => setPaidForm({ ...paidForm, capacity: e.target.value })} placeholder="Unknown, or hours/jobs available" /></Field>
+          <Field label="Cash timing"><input value={paidForm.cashTiming} onChange={(e) => setPaidForm({ ...paidForm, cashTiming: e.target.value })} placeholder="Unknown, deposit timing, or payment cycle" /></Field>
         </div>
-        <p className="bd-muted">Optional unit economics are labeled scenario inputs. Empty or unknown costs stay unknown; no profit claim or BGA calculation is invented.</p>
+        <p className="bd-muted">Funnel counts become aggregate scenario rows, not customer records. Counts must reconcile: qualified ≤ total, estimates ≤ qualified, and open+won+lost ≤ estimates. Optional unit economics are labeled scenario inputs. Empty or unknown costs stay unknown; no profit claim or BGA calculation is invented.</p>
         <label className="bd-check"><input type="checkbox" checked={paidForm.scopeConfirmed} onChange={(e) => setPaidForm({ ...paidForm, scopeConfirmed: e.target.checked })} /> Scope confirmed</label>
         <label className="bd-check"><input type="checkbox" checked={paidForm.engagementConfirmed} onChange={(e) => setPaidForm({ ...paidForm, engagementConfirmed: e.target.checked })} /> Engagement confirmed</label>
         <button type="submit">Prepare paid assessment</button>
@@ -1485,6 +1490,11 @@ export default function BusinessDevelopment() {
         const next = org ? recommendedNext(state, org) : null;
         return <tr key={row.organizationId}><td>{row.name}</td><td>{row.stage}</td><td>{row.score.blocked ? "Blocked" : `${row.score.total}/100`}</td><td>{next ? next.step : "None"}</td></tr>;
       })}</tbody></table></div>
+      <h3>Open tasks and reminders</h3>
+      {state.tasks.filter((task) => task.status === "open").length ? <div className="bd-table-wrap"><table><thead><tr><th>Due</th><th>Business</th><th>Task/reminder</th><th>Kind</th></tr></thead><tbody>{state.tasks.filter((task) => task.status === "open").sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate))).slice(0, 20).map((task) => {
+        const org = state.organizations.find((candidate) => candidate.id === task.organizationId);
+        return <tr key={task.id}><td>{task.dueDate || "unscheduled"}</td><td>{org?.name || "Workspace"}</td><td>{task.title}</td><td>{task.kind || "task"}</td></tr>;
+      })}</tbody></table></div> : <p className="bd-empty">No open task reminders. Empty is safe; nothing is invented to fill a quota.</p>}
       <h3>Consultations, notes and next actions</h3>
       {(state.consultations || []).length ? state.consultations.map((item) => {
         const org = state.organizations.find((candidate) => candidate.id === item.organizationId);
@@ -1555,7 +1565,7 @@ export default function BusinessDevelopment() {
         <p><code>npm install</code></p>
         <p><code>npm test -- --runInBand --watchAll=false</code></p>
         <p><code>npm run build</code></p>
-        <p><code>node scripts/bizdev-e2e-smoke.cjs</code></p>
+        <p><code>npm run smoke:bizdev</code></p>
         <p><code>PILOT_ROOT=/tmp/swa-pilot MP_PLUGIN_PATH=&lt;authorized-local-path&gt; BGA_RUNTIME_PATH=&lt;authorized-local-path&gt; node scripts/pilot-check.cjs</code></p>
         <p><code>npm start</code>, sign in locally, open Business Development, then run the fictional discovery → assessment → simulated outreach → consultation → mock checkout smoke path.</p>
       </div>

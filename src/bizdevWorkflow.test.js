@@ -16,6 +16,7 @@ import {
   dailyPriorities,
   operatorOnboarding,
   releaseReadinessAudit,
+  buildAggregatePaidIntake,
 } from './bizdevWorkflow';
 
 function clone(value) {
@@ -146,4 +147,20 @@ test('workflow survives refresh-shaped cloned state and offline sparse complimen
   expect(text).not.toMatch(/simplify inputs to project type, location and timeline/);
   const clonedAgain = clone(state);
   expect(clonedAgain.organizations.length).toBe(state.organizations.length);
+});
+
+
+test('aggregate paid intake validates reconciled fictional scenario counts and builds rows', () => {
+  const valid = buildAggregatePaidIntake({ inquiriesTotal: '10', qualifiedInquiries: '8', estimatesIssued: '4', openEstimates: '1', wonEstimates: '2', lostEstimates: '1', units: '2', unitPrice: '500', variableCostPerJob: '300' });
+  expect(valid.intakeErrors).toEqual([]);
+  expect(valid.inquiries).toHaveLength(10);
+  expect(valid.inquiries.filter((item) => item.qualified)).toHaveLength(8);
+  expect(valid.inquiries.filter((item) => item.estimateIssued)).toHaveLength(4);
+  expect(valid.inquiries.filter((item) => item.outcome === 'won')).toHaveLength(2);
+  expect(valid.jobs).toHaveLength(2);
+  expect(valid.jobs[0]).toMatchObject({ revenue: 500, variableCost: 300, scenario: true });
+  const invalid = buildAggregatePaidIntake({ inquiriesTotal: '3', qualifiedInquiries: '4' });
+  expect(invalid.intakeErrors.join(' ')).toMatch(/qualified inquiries cannot exceed total inquiries/);
+  const outcomes = buildAggregatePaidIntake({ inquiriesTotal: '5', qualifiedInquiries: '4', estimatesIssued: '3', openEstimates: '2', wonEstimates: '2' });
+  expect(outcomes.intakeErrors.join(' ')).toMatch(/cannot exceed issued estimates/);
 });

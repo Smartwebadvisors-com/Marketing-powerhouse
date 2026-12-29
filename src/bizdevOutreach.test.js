@@ -46,6 +46,9 @@ test("creates editable day 1/5/12 in-app tasks with fictional recipients and no 
   expect(state.outreachMessages.every((item) => item.status === "draft" && !item.sentAt)).toBe(true);
   expect(state.tasks.filter((task) => task.messageId)).toHaveLength(3);
   expect(state.outreachAudit.some((item) => item.type === "draft-created" && /nothing sent/i.test(item.detail))).toBe(true);
+  expect(message(state, 5).body).toMatch(/contact step is below several long sections/);
+  expect(message(state, 5).body).toMatch(/verify it with you/);
+  expect(message(state, 12).body).toMatch(/contact step is below several long sections/);
 });
 
 test("repeated edits in one session update one audit entry instead of flooding the log", () => {
