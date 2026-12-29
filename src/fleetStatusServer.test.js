@@ -163,3 +163,19 @@ test('web stream readers cancel instead of buffering beyond the byte cap', async
   expect(pulls).toBeLessThan(chunks.length);
   expect(cancelled).toBe(true);
 });
+
+test('redirect response bodies are cancelled when redirects are rejected', async () => {
+  let cancelled = false;
+  const body = { cancel: async () => { cancelled = true; } };
+  const result = await fetchFleetStatus({
+    env: {
+      SWA_FLEET_STATUS_ENABLED: '1',
+      SWA_FLEET_STATUS_URLS: 'search|https://status.example/redirect-with-body',
+      SWA_FLEET_STATUS_ALLOWLIST: 'status.example',
+    },
+    fetchImpl: async () => ({ ok: false, status: 302, body }),
+    now: NOW,
+  });
+  expect(result.errors).toContain('search:redirect-not-followed');
+  expect(cancelled).toBe(true);
+});

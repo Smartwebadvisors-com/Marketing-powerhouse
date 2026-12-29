@@ -144,15 +144,26 @@ function errorKind(error) {
   return "network-or-parse-error";
 }
 
+async function cancelResponseBody(response) {
+  try {
+    if (response?.body && typeof response.body.cancel === "function") await response.body.cancel();
+    else if (response?.body && typeof response.body.getReader === "function") await response.body.getReader().cancel();
+  } catch {
+    // best-effort cleanup only
+  }
+}
+
 async function fetchOne(entry, fetchImpl, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetchImpl(entry.url.toString(), { method: "GET", redirect: "manual", signal: controller.signal, headers: { Accept: "application/json" } });
     if (response.status >= 300 && response.status < 400) {
+      await cancelResponseBody(response);
       return { kind: entry.kind, nodes: [{ id: `${entry.kind}-redirect`, status: "unknown", capacity: 0, logicalOnly: true, note: "redirects are not followed because the target host cannot be reverified" }], error: "redirect-not-followed" };
     }
     if (!response.ok) {
+      await cancelResponseBody(response);
       return { kind: entry.kind, nodes: [{ id: `${entry.kind}-http-${response.status}`, status: "unknown", capacity: 0, logicalOnly: true, note: "HTTP status was not successful" }], error: "http-status" };
     }
     const body = await readCappedText(response);
