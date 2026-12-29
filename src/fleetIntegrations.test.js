@@ -93,6 +93,8 @@ describe("fleet integrations backend", () => {
     process.env.STUDIO_DATA_PATH = path.join(tmpDir, "studio.json");
     process.env.STUDIO_PASSWORD = "test-password";
     process.env.STUDIO_AUTH_REQUIRED = "1";
+    process.env.MP_ZERO_PAID_AI = "0";
+    process.env.MP_PRIVATE_PILOT = "0";
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.FLEET_MESH_KEY;
     delete process.env.FLEET_SEARCH_KEY;

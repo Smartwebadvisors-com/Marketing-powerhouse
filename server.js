@@ -3,6 +3,8 @@ const path = require('path');
 const { mountClaude } = require('./server/claudeProxy');
 const { mountStudio } = require('./server/studio');
 const { mountBizdev, mountPublicBizdev } = require('./server/bizdevStore');
+const { mountPilotSafety } = require('./server/pilotSafety');
+const { mountFleetAi } = require('./server/fleetAiQueue');
 const { mountImageFleet } = require('./server/imageFleet');
 const { mountFleetSearch } = require('./server/fleetSearch');
 const { mountGhl } = require('./server/ghl');
@@ -16,7 +18,9 @@ const PORT = process.env.PORT || 3001;
 
 app.set('trust proxy', 1);
 mountStudio(app);
+mountPilotSafety(app);
 mountBizdev(app);
+mountFleetAi(app);
 mountPublicBizdev(app);
 mountClaude(app);
 mountImageFleet(app);

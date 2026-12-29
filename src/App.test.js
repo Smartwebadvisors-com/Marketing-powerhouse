@@ -22,16 +22,12 @@ test('renders the marketing studio', () => {
   expect(screen.getAllByText(/marketing powerhouse/i).length).toBeGreaterThan(0);
   expect(screen.getByText(/no clients yet/i)).toBeInTheDocument();
   expect(screen.queryByText(/learn react/i)).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /set api key/i })).toBeInTheDocument();
+  expect(screen.getByText(/zero paid ai/i)).toBeInTheDocument();
 });
 
-test('shows the api key as set when the server has one', async () => {
-  global.fetch = jest.fn(() => Promise.resolve({
-    ok: true,
-    json: async () => ({ configured: true }),
-  }));
+test('shows zero-paid-AI routing protection in the operator shell', async () => {
   render(<App />);
-  expect(await screen.findByRole('button', { name: /api key set/i })).toBeInTheDocument();
+  expect(await screen.findByText(/browser key overrides blocked/i)).toBeInTheDocument();
 });
 
 test('loads clients saved on the server', async () => {
@@ -328,13 +324,7 @@ test('ImageGenerationStudio shows Upload & Enhance controls, previews uploaded i
   expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'img_enh_1', operation: 'upscale' }));
 });
 
-test('business development is hidden unless the default-off flag is enabled', () => {
-  render(<App />);
-  expect(screen.queryByText('Business Development')).not.toBeInTheDocument();
-});
-
-test('business development navigation appears when the local flag is enabled', () => {
-  localStorage.setItem('mp.feature.bizdev', '1');
+test('business development navigation is integrated by default in the unified workflow', () => {
   render(<App />);
   expect(screen.getByText('Business Development')).toBeInTheDocument();
 });

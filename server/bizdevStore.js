@@ -568,6 +568,11 @@ function mountBizdev(app) {
           loadedSkills: mpResult.adapter.loadedSkills.map((item) => item.id),
           missingSkills: mpResult.adapter.missingSkills,
           executedInference: mpResult.executedInference,
+          inferenceAttempted: mpResult.inferenceAttempted === true,
+          outputValidated: mpResult.outputValidated === true,
+          contributionUsed: mpResult.contributionUsed === true,
+          abstention: mpResult.abstention === true,
+          fallbackUsed: mpResult.fallbackUsed === true,
           plainEnglish: mpResult.executedInference
             ? "A loopback model response executed and passed validation for this assessment; review the quality metadata before relying on it."
             : mpResult.modelReview?.modelExecuted
@@ -602,9 +607,11 @@ function mountBizdev(app) {
           capabilities: bgaCapabilities.capabilities || null,
           provenance: report?.provenance || bgaValidation.provenance || null,
         },
-        synthesis: mpResult.executedInference || report?.ok
-          ? "server-side adapter result merged with deterministic workspace synthesis; versions and fallback labels are explicit"
-          : "deterministic local synthesis; exact runtimes unavailable or unproven",
+        synthesis: mpResult.contributionUsed || report?.ok
+          ? "validated server-side adapter contribution merged with deterministic workspace synthesis; versions and fallback labels are explicit"
+          : mpResult.executedInference
+            ? "deterministic local fallback used after loopback inference executed but was not validated or used"
+            : "deterministic local synthesis; exact runtimes unavailable or unproven",
       },
       mpOutput: mpResult.output,
       mpModelReview: mpResult.modelReview || mpResult.output?.qualityReview || null,

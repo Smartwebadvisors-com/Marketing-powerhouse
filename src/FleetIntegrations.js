@@ -39,6 +39,22 @@ function statusTone(status) {
       label: "Degraded",
     };
   }
+  if (status === "pilot-disabled" || status === "pilot-dry-run-only") {
+    return {
+      color: COLORS.warn,
+      bg: "rgba(255,181,71,0.12)",
+      border: "rgba(255,181,71,0.35)",
+      label: "Pilot-Blocked",
+    };
+  }
+  if (status === "configured-self-hosted-fleet") {
+    return {
+      color: COLORS.warn,
+      bg: "rgba(255,181,71,0.12)",
+      border: "rgba(255,181,71,0.35)",
+      label: "Unprobed",
+    };
+  }
   return {
     color: COLORS.danger,
     bg: "rgba(255,92,122,0.12)",
@@ -103,6 +119,15 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
     ? ` · ${ghlExpiredPlatforms.map(formatPlatformLabel).join(", ")} expired`
     : "";
   const ghlLocName = integrations?.ghl?.locationName || "Location";
+  const toggleFleetAiQueue = async () => {
+    if (typeof fetch !== "function") return;
+    const route = integrations?.fleetAi?.paused ? "/api/fleet-ai/resume" : "/api/fleet-ai/pause";
+    try {
+      await fetch(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    } finally {
+      if (onRefresh) onRefresh(true);
+    }
+  };
 
   const items = [
     {
@@ -111,8 +136,27 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
       target: "generator",
       status: integrations?.text?.status || "offline",
       detail: integrations?.text?.connected
-        ? `Fleet Mesh · ${(integrations.text.gpuLanes || []).length || 1} GPU/sub lane (free)`
-        : integrations?.text?.details || "Checking Fleet Mesh…",
+        ? `${integrations.text.provider === "fleet-self-hosted" ? "Verified self-hosted Fleet" : "Fleet Mesh"} · ${integrations.text.routePolicy || "fleet route"}${integrations.text.model ? ` · ${integrations.text.model}` : ""}`
+        : integrations?.text?.details || "Checking self-hosted Fleet AI…",
+    },
+    {
+      key: "fleet-ai-queue",
+      title: "AI Worker Queue",
+      target: "generator",
+      status: integrations?.fleetAi?.paused
+        ? "degraded"
+        : (integrations?.fleetAi?.workers || []).length
+        ? "connected"
+        : integrations?.text?.connected
+        ? "connected"
+        : "offline",
+      detail: integrations?.fleetAi?.paused
+        ? `Paused · ${integrations.fleetAi.counts?.queued || 0} queued · manual resume required`
+        : (integrations?.fleetAi?.workers || []).length
+        ? `${integrations.fleetAi.workers.length} private worker${integrations.fleetAi.workers.length === 1 ? "" : "s"} · ${integrations.fleetAi.counts?.queued || 0} queued · ${integrations.fleetAi.counts?.leased || 0} leased`
+        : integrations?.text?.connected
+        ? `Verified server route · ${integrations.fleetAi?.counts?.succeeded || 0} completed jobs`
+        : "Unavailable — jobs queue safely; deterministic fallback remains offline",
     },
     {
       key: "image",
@@ -121,7 +165,7 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
       status: integrations?.image?.status || "offline",
       detail: integrations?.image?.connected
         ? `Z-Image Fleet · ${integrations.image.healthyCount}/${integrations.image.totalCount} GPU lanes${integrations.image.enhancement?.connected ? " · Enhance ready" : ""}`
-        : integrations?.image?.details || "Checking z-image workers…",
+        : integrations?.image?.details || integrations?.image?.reason || integrations?.image?.healthy || "Checking z-image workers…",
     },
     {
       key: "search",
@@ -130,7 +174,7 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
       status: integrations?.search?.status || "offline",
       detail: integrations?.search?.connected
         ? `Search Hub · ${integrations.search.nodesCount || 0} SearXNG nodes`
-        : integrations?.search?.details || "Checking Search Hub…",
+        : integrations?.search?.details || integrations?.search?.reason || "Checking Search Hub…",
     },
     {
       key: "ghl",
@@ -142,7 +186,7 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
           ? `GHL Connected — ${ghlLocName} · ${ghlPlatformText ? `${ghlPlatformText} (${ghlAccounts.length}/${allGhlAccounts.length} active)` : `${ghlAccounts.length} accounts`}${ghlExpiredText}`
           : integrations?.ghl?.status === "scope_limited"
           ? `${ghlLocName || "Agency API"} · Social scope needed (CSV active)`
-          : integrations?.ghl?.details || "Checking GoHighLevel…",
+          : integrations?.ghl?.details || integrations?.ghl?.reason || "Checking GoHighLevel…",
     },
   ];
 
@@ -164,9 +208,27 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
             Fleet API &amp; Integrations
           </div>
           <div style={{ fontSize: 12.5, color: COLORS.muted, marginTop: 2 }}>
-            Live server-side status for free/subscription fleet text, z-image GPUs, web search, and GoHighLevel publishing.
+            Private pilot status: paid AI and provider writes are blocked; self-hosted Fleet/local routes and deterministic fallbacks are shown truthfully.
           </div>
         </div>
+        {integrations?.fleetAi ? (
+          <button
+            type="button"
+            data-testid="fleet-ai-queue-toggle"
+            onClick={toggleFleetAiQueue}
+            style={{
+              background: integrations.fleetAi.paused ? "rgba(255,181,71,0.12)" : "transparent",
+              color: COLORS.white,
+              border: `1px solid ${COLORS.border}`,
+              borderRadius: 8,
+              padding: "6px 12px",
+              fontSize: 12,
+              cursor: "pointer",
+            }}
+          >
+            {integrations.fleetAi.paused ? "Resume AI Queue" : "Pause AI Queue"}
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => onRefresh && onRefresh(true)}

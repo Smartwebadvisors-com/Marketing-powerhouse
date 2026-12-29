@@ -56,8 +56,13 @@ function summarize(testCase, run, result) {
     run,
     mode: result.mode,
     realLoopbackInferenceExecuted: result.executedInference === true,
+    inferenceAttempted: result.inferenceAttempted === true,
     simulated: false,
-    fallbackUsed: result.executedInference !== true,
+    fallbackUsed: result.fallbackUsed === true,
+    deterministicFallbackUsed: result.fallbackUsed === true,
+    outputValidated: result.outputValidated === true,
+    contributionUsed: result.contributionUsed === true,
+    explicitAbstention: result.abstention === true,
     attempts: review.attempts || 0,
     validated: review.outputValidated === true,
     actuallyUsed: review.actuallyUsed === true,
@@ -99,7 +104,12 @@ function summarize(testCase, run, result) {
     return;
   }
   if (results.some((item) => !item.realLoopbackInferenceExecuted)) {
-    console.error("At least one fixed-seed fictional case fell back instead of using validated local model advice. Inspect rejectionReasons in the JSON above; fallback is honest, not a pass.");
+    console.error("At least one fixed-seed fictional case did not execute loopback inference. Inspect rejectionReasons/modelRuns in the JSON above.");
+    process.exitCode = 3;
+    return;
+  }
+  if (results.some((item) => !item.validated)) {
+    console.error("At least one fixed-seed fictional case produced invalid model output or required deterministic fallback. Valid abstention is acceptable; invalid output is not a pass. Inspect rejectionReasons in the JSON above.");
     process.exitCode = 3;
   }
 })().catch((error) => {
