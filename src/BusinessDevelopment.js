@@ -1419,6 +1419,7 @@ export default function BusinessDevelopment() {
           <div><strong>{fleetDashboard?.importedCount || 0}</strong><span>imported</span></div>
         </div>
         <p className="bd-muted">{fleetDashboard?.qualificationNote}</p>
+        {fleetDashboard?.qualificationExclusions ? <p className="bd-muted">Excluded from actionable qualification: conflicting {fleetDashboard.qualificationExclusions.conflicting}; blocked {fleetDashboard.qualificationExclusions.blocked}; excluded {fleetDashboard.qualificationExclusions.excluded}; suppressed {fleetDashboard.qualificationExclusions.suppressed}; skipped {fleetDashboard.qualificationExclusions.skipped}; duplicate/already in pipeline {fleetDashboard.qualificationExclusions.duplicate}.</p> : null}
       </div>
 
       <div className="bd-section-head"><h3>Review before import</h3><button type="button" onClick={importFleetRows} disabled={state.paused || !fleetRows.some((row) => row.reviewStatus === "approved")}>Import approved candidates</button></div>
