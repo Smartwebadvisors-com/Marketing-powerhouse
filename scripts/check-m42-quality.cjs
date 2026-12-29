@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+const {
+  evaluateContentOutput,
+  evaluateStructuredOutput,
+  evaluateConsultingOutput,
+  evaluateToolUse,
+} = require("../src/fleetQualityGate");
+
+const failures = [];
+function check(name, condition, detail = "") {
+  if (!condition) failures.push({ name, detail });
+  return { name, passed: Boolean(condition), detail };
+}
+
+const context = { brand: "Example Remodeling Co", audience: "homeowners in Demo County", goal: "qualified estimate requests" };
+const approvedBrief = `Audience: homeowners in Demo County
+Objective: qualified estimate requests
+Key message: Example Remodeling Co helps homeowners understand the next step.
+Call to action: request a fictional example review.
+Next steps: compare unique qualified estimate requests by source.`;
+const unsupportedBrief = `${approvedBrief}\nStudies show this proven approach will double revenue.`;
+const long = `# Example Remodeling Co Fictional Guide\n${"Useful grounded guidance for Example Co homeowners at example.test. ".repeat(95)}\n## Evidence\n## Options\n## Next steps\nMeasure baseline results before changing anything.`;
+const social = "Facebook: fictional post for homeowners in Demo County. LinkedIn: fictional post for homeowners in Demo County. All items require operator approval and review before publishing.";
+const structured = { insight: "Test submit-first/photos-later for example.test", evidenceRef: "ev-solid-funnel", confidence: "low" };
+const consulting = "ev-solid-funnel: 30 mobile visitors started and 9 submitted. ev-solid-calls: eight calls cannot be linked to website sessions, so attribution is uncertain. Hypothesis: required photos may interrupt completion. Measure unique qualified appointments by channel against the baseline with deduplication; do not add unlike groups.";
+
+const results = [
+  check("approved content brief passes", evaluateContentOutput("content-brief", approvedBrief, context).valid),
+  check("unsupported content brief rejects", !evaluateContentOutput("content-brief", unsupportedBrief, context).valid),
+  check("long-form structure and depth pass", evaluateContentOutput("long-form", long, { brand: "Example Remodeling Co" }).valid),
+  check("social plan covers platforms and approval", evaluateContentOutput("social-plan", social, { platforms: ["Facebook", "LinkedIn"] }).valid),
+  check("structured output passes exact schema", evaluateStructuredOutput(structured, { required: ["insight", "evidenceRef"], optional: ["confidence"], types: { insight: "string", evidenceRef: "string" } }).valid),
+  check("structured output rejects blank proposal leakage", !evaluateStructuredOutput({ insight: "", evidenceRef: "ev-solid-funnel" }, { required: ["insight", "evidenceRef"], types: { insight: "string" } }).valid),
+  check("consulting uncertainty evidence and measurement pass", evaluateConsultingOutput(consulting, { evidenceIds: ["ev-solid-funnel", "ev-solid-calls"], requiredNumbers: [30, 9] }).valid),
+  check("consulting invented causality rejects", !evaluateConsultingOutput("These are the same customers and the evidence proves causation.", { evidenceIds: ["ev-solid-funnel"] }).valid),
+  check("tool permissions allow deterministic drafting", evaluateToolUse(["draft-text"], { allowedTools: ["draft-text"], blockedTools: ["send-email", "provider-write"] }).valid),
+  check("tool permissions block send/provider actions", !evaluateToolUse(["send-email", "provider-write"], { allowedTools: ["draft-text"], blockedTools: ["send-email", "provider-write"] }).valid),
+];
+
+const report = {
+  generatedAt: new Date().toISOString(),
+  scope: "offline Milestone 4.2 quality-gate regression using approved deterministic examples and fictional example.test fixtures; no model execution, external inference, paid comparison or provider calls",
+  checks: results,
+  passed: results.filter((item) => item.passed).length,
+  total: results.length,
+  failures,
+};
+console.log(JSON.stringify(report, null, 2));
+if (failures.length) process.exitCode = 1;

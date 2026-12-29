@@ -1,0 +1,165 @@
+/**
+ * @jest-environment node
+ */
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const express = require("express");
+const http = require("node:http");
+const {
+  emptyQueue,
+  enqueueJob,
+  leaseJob,
+  completeJob,
+  recoverExpiredLeases,
+  runDueSchedules,
+  configureSchedule,
+  writeQueue,
+  readQueue,
+  mountFleetAi,
+} = require("../server/fleetAiQueue");
+
+function tempFile(name) {
+  return path.join(os.tmpdir(), `${name}-${Date.now()}-${Math.random()}.json`);
+}
+
+
+
+function listen(app) {
+  return new Promise((resolve) => {
+    const server = app.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+
+function requestJson(port, route, body, token = "") {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body || {});
+    const req = http.request({
+      host: "127.0.0.1",
+      port,
+      method: "POST",
+      path: route,
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(payload),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    }, (res) => {
+      let data = "";
+      res.on("data", (chunk) => { data += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode, body: data }));
+    });
+    req.on("error", reject);
+    req.write(payload);
+    req.end();
+  });
+}
+
+describe("fleet AI queue", () => {
+  test("deduplicates jobs, persists state and recovers expired leases safely", () => {
+    const store = emptyQueue();
+    const payload = { messages: [{ role: "user", content: "fictional content brief for example.test" }] };
+    const first = enqueueJob(store, { type: "chat", capability: "text-generation", payload }, "2026-02-03T14:00:00.000Z");
+    const second = enqueueJob(store, { type: "chat", capability: "text-generation", payload }, "2026-02-03T14:00:10.000Z");
+    expect(second.duplicate).toBe(true);
+    expect(store.jobs).toHaveLength(1);
+
+    const lease = leaseJob(store, { workerId: "windows-qwen", capabilities: ["text-generation"], models: ["qwen2.5:7b-instruct"], maxConcurrent: 1 }, "2026-02-03T14:01:00.000Z", 1000);
+    expect(lease.id).toBe(first.job.id);
+    expect(lease.status).toBe("leased");
+    expect(recoverExpiredLeases(store, "2026-02-03T14:01:02.000Z")).toBe(1);
+    expect(first.job.status).toBe("queued");
+    expect(first.job.workerId).toBe("");
+
+    const file = tempFile("fleet-ai-queue");
+    writeQueue(store, file);
+    store.paused = true;
+    writeQueue(store, file);
+    const restored = readQueue(file);
+    expect(restored.jobs[0].idempotencyKey).toBe(first.job.idempotencyKey);
+    expect(restored.jobs[0].paidApi).toBe(false);
+    expect(fs.existsSync(`${file}.bak`)).toBe(true);
+    const backupDir = path.join(path.dirname(file), "fleet-ai-queue-backups");
+    expect(fs.readdirSync(backupDir).some((name) => name.startsWith("fleet-ai-queue-"))).toBe(true);
+    fs.unlinkSync(file);
+  });
+
+  test("schedules are opt-in, fictional and idempotent per slot", () => {
+    const store = emptyQueue();
+    configureSchedule(store, {
+      id: "fictional-content-check",
+      enabled: true,
+      intervalMinutes: 60,
+      payload: { prompt: "fictional example.test quality check" },
+    }, "2026-02-03T13:00:00.000Z");
+    const first = runDueSchedules(store, "2026-02-03T14:00:00.000Z");
+    const duplicate = runDueSchedules(store, "2026-02-03T14:30:00.000Z");
+    expect(first).toHaveLength(1);
+    expect(duplicate).toHaveLength(0);
+    expect(store.jobs).toHaveLength(1);
+    expect(store.jobs[0].fictional).toBe(true);
+    expect(store.jobs[0].idempotencyKey).toMatch(/^schedule:fictional-content-check:/);
+  });
+
+  test("completion requires the active lease token and failure retries within attempts", () => {
+    const store = emptyQueue();
+    const queued = enqueueJob(store, { payload: { prompt: "example.test" }, maxAttempts: 2 }, "2026-02-03T14:00:00.000Z").job;
+    const lease = leaseJob(store, { workerId: "worker-a", capabilities: ["text-generation"] }, "2026-02-03T14:01:00.000Z");
+    const denied = completeJob(store, { jobId: queued.id, leaseToken: "wrong", workerId: "worker-a", ok: true }, "2026-02-03T14:02:00.000Z");
+    expect(denied.ok).toBe(false);
+    expect(queued.status).toBe("leased");
+    const failed = completeJob(store, { jobId: queued.id, leaseToken: lease.leaseToken, workerId: "worker-a", ok: false, error: "local model unavailable" }, "2026-02-03T14:02:00.000Z");
+    expect(failed.ok).toBe(true);
+    expect(queued.status).toBe("queued");
+    expect(queued.error).toBe("local model unavailable");
+  });
+
+  test("rejects workers that declare a public inference port", () => {
+    const store = emptyQueue();
+    enqueueJob(store, { payload: { prompt: "example.test" } }, "2026-02-03T14:00:00.000Z");
+    const lease = leaseJob(store, { workerId: "unsafe-worker", capabilities: ["text-generation"], publicInferencePortExposed: true }, "2026-02-03T14:01:00.000Z");
+    expect(lease).toBeNull();
+    expect(store.events.some((event) => event.type === "worker-rejected-public-inference-port")).toBe(true);
+  });
+
+
+describe("fleet AI worker endpoints", () => {
+  const oldToken = process.env.FLEET_AI_WORKER_TOKEN;
+  const oldPath = process.env.FLEET_AI_QUEUE_PATH;
+  let server;
+
+  beforeEach(() => {
+    process.env.FLEET_AI_WORKER_TOKEN = "test-worker-token";
+    process.env.FLEET_AI_QUEUE_PATH = tempFile("fleet-ai-http");
+  });
+
+  afterEach(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    server = null;
+    if (oldToken === undefined) delete process.env.FLEET_AI_WORKER_TOKEN; else process.env.FLEET_AI_WORKER_TOKEN = oldToken;
+    if (oldPath === undefined) delete process.env.FLEET_AI_QUEUE_PATH; else process.env.FLEET_AI_QUEUE_PATH = oldPath;
+  });
+
+  test("requires bearer auth, leases once and rejects stale completion tokens", async () => {
+    const app = express();
+    mountFleetAi(app);
+    server = await listen(app);
+    const port = server.address().port;
+    const denied = await requestJson(port, "/api/fleet-ai/worker/poll", { workerId: "w1", capabilities: ["text-generation"] });
+    expect(denied.status).toBe(401);
+
+    const enqueued = await requestJson(port, "/api/fleet-ai/jobs", { type: "chat", capability: "text-generation", payload: { prompt: "fictional example.test" } });
+    expect(enqueued.status).toBe(201);
+    const first = await requestJson(port, "/api/fleet-ai/worker/poll", { workerId: "w1", capabilities: ["text-generation"], privateNetwork: true }, "test-worker-token");
+    expect(first.status).toBe(200);
+    const job = JSON.parse(first.body).job;
+    expect(job.id).toMatch(/^aijob_/);
+    const second = await requestJson(port, "/api/fleet-ai/worker/poll", { workerId: "w2", capabilities: ["text-generation"], privateNetwork: true }, "test-worker-token");
+    expect(JSON.parse(second.body).job).toBeNull();
+    const stale = await requestJson(port, "/api/fleet-ai/worker/complete", { jobId: job.id, leaseToken: "stale", workerId: "w1", ok: true }, "test-worker-token");
+    expect(stale.status).toBe(409);
+    const complete = await requestJson(port, "/api/fleet-ai/worker/complete", { jobId: job.id, leaseToken: job.leaseToken, workerId: "w1", ok: true, result: { content: [{ text: "done" }] }, route: { provider: "fleet-worker-self-hosted" }, model: "qwen2.5:7b-instruct" }, "test-worker-token");
+    expect(complete.status).toBe(200);
+  });
+});
+});

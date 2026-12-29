@@ -40,27 +40,27 @@ client ID, workflow, and plugin version. A generated draft is not client approva
 All existing AI tools also receive the plugin’s shared brand, editorial, and
 quality guidance. The integration preserves the live studio's audience writer,
 voice cards, draft ratings, private login, saved records, and image-studio handoff.
-AI requests use the same-origin `/api/claude` backend. Configure
-`ANTHROPIC_API_KEY` on the server or use the existing personal key control.
-Requests incur provider usage charges. No paid calls are made by automated tests.
-
-The backend selects the newest Sonnet returned by Anthropic's model list for the
-effective API key and caches that choice for five minutes. The browser does not
-pin a model ID. To pin an account-approved model, set `ANTHROPIC_MODEL` in the
-existing server process environment and restart with the updated environment.
-Model discovery errors are reported without attempting a generation request.
+AI requests use the same-origin `/api/claude` backend. In the private pilot,
+zero-paid-AI mode is locked on: browser key overrides, Anthropic/OpenRouter,
+subscription and free-cloud fallbacks are blocked even if credentials exist.
+Only a Fleet Mesh route with machine-readable local-only proof or an
+authenticated private Fleet worker is eligible; otherwise requests queue safely
+or fail closed and deterministic offline workflows remain available. See
+`docs/fleet-zero-ai-m42.md` for the exact policy, worker setup, quality gates
+and deployment prerequisites. No paid calls are made by automated tests.
 
 Set `STUDIO_PASSWORD` on the server for the existing studio login. Records retain
 the browser copy and sync through `/api/studio` to `STUDIO_DATA_PATH` (default
 `data/studio.json`). Back up this file before deployment. The shared studio
 password is not separate per-user authentication or tenant isolation. Personal
-keys entered in the browser retain the app's local storage behavior. Never put
-a server provider secret in a React environment variable.
+keys must not be entered in the unified private pilot because server-side
+zero-paid-AI enforcement rejects browser key overrides. Never put a server
+provider secret in a React environment variable.
 
-On the current Hostinger VPS, the app runs from
-`/var/www/Marketing-powerhouse` under PM2 process `marketing-studio`, behind
-Nginx on port 3003. Keep its existing PM2 environment, data directory and Nginx
-configuration when updating. Build successfully before restarting this process.
+Older documentation references a Hostinger VPS path, but that is not the
+Milestone 4.2 integration target. The corrected target is the existing Larry
+Fleet application; its update is treated as operator-managed until a verified
+snapshot and non-secret release procedure exist. See `docs/fleet-zero-ai-m42.md`.
 
 ### Capabilities and limits
 

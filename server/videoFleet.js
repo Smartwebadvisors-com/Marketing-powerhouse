@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
+const { zeroPaidAiEnabled, privatePilotEnabled, trustedEndpoint } = require("./zeroAiPolicy");
 
 const VIDEO_LANES = [
   {
@@ -107,6 +108,9 @@ function buildLtxWorkflow(lane, { prompt, negative, seconds = 4, width = 1280, h
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  if (zeroPaidAiEnabled() && !trustedEndpoint(url).ok) {
+    throw new Error("zero-paid-AI mode blocks unverified fleet media route");
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -190,6 +194,7 @@ async function submitAndWaitVideo(lane, workflow, { timeoutMs = 900000 } = {}) {
 const MEDIA_BANK_URL = process.env.MEDIA_BANK_UPLOAD_URL || "https://api.p2pdojo.com/api/upload/simple";
 
 async function uploadToMediaBank(buffer, filename, mime = "video/mp4") {
+  if (privatePilotEnabled()) return null;
   try {
     const form = new FormData();
     form.append("file", new Blob([buffer], { type: mime }), filename);

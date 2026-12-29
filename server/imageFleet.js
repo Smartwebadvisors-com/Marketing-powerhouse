@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const express = require("express");
+const { zeroPaidAiEnabled, trustedEndpoint } = require("./zeroAiPolicy");
 
 const DEFAULT_WORKERS_FILE = "/root/app/worker-tunnels.json";
 const TEMPLATES_FILE = path.join(__dirname, "promptTemplates.json");
@@ -641,6 +642,9 @@ function buildImg2ImgWorkflow({
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 4000) {
+  if (zeroPaidAiEnabled() && !trustedEndpoint(url).ok) {
+    throw new Error("zero-paid-AI mode blocks unverified fleet media route");
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

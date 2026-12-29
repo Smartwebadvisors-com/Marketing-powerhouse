@@ -16,7 +16,9 @@ const PORT = process.env.PORT || 3001;
 
 app.set('trust proxy', 1);
 mountStudio(app);
+mountPilotSafety(app);
 mountBizdev(app);
+mountFleetAi(app);
 mountPublicBizdev(app);
 mountClaude(app);
 mountImageFleet(app);

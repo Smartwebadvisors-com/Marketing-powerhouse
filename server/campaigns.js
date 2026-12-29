@@ -4,6 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
+const { verifyTrustedMesh } = require("./claudeProxy");
+const { zeroPaidAiEnabled } = require("./zeroAiPolicy");
 
 function meshConfig() {
   const key = (process.env.FLEET_MESH_KEY || "").trim();
@@ -13,6 +15,14 @@ function meshConfig() {
 
 async function meshChat(prompt, { maxTokens, timeoutMs = 120000 } = {}) {
   const mesh = meshConfig();
+  if (zeroPaidAiEnabled()) {
+    const verified = await verifyTrustedMesh();
+    if (!verified.ok) {
+      const error = new Error(`Zero-paid-AI mode blocked campaign generation: ${verified.reason}`);
+      error.code = "zero-paid-ai-unverified-route";
+      throw error;
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -24,6 +34,11 @@ async function meshChat(prompt, { maxTokens, timeoutMs = 120000 } = {}) {
         messages: [{ role: "user", content: prompt }],
         temperature: 0.9,
         stream: false,
+        paid: false,
+        subs: false,
+        local_only: true,
+        allow_external: false,
+        zero_paid_ai: true,
         ...(maxTokens ? { max_tokens: maxTokens } : {}),
       }),
       signal: controller.signal,

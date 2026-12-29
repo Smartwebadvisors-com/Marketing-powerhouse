@@ -139,20 +139,6 @@ const BRAND_VOICES = ["Professional", "Witty", "Bold", "Educational", "Inspirati
 const GOALS = ["Awareness", "Engagement", "Lead Generation", "Sales", "Retention", "Recruiting", "Community Growth"];
 const INDUSTRIES = ["", "Retail", "SaaS", "Hospitality", "Healthcare", "Real Estate", "Professional Services", "Fitness", "Food & Beverage", "Education", "Finance", "Beauty", "Home Services", "Nonprofit", "Other"];
 
-function bizdevFlagEnabled() {
-  if (process.env.REACT_APP_BUSINESS_DEV === "1") return true;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("bizdev") === "1") {
-      localStorage.setItem("mp.feature.bizdev", "1");
-      return true;
-    }
-    return localStorage.getItem("mp.feature.bizdev") === "1";
-  } catch {
-    return false;
-  }
-}
-
 function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
@@ -220,8 +206,9 @@ function downloadCSV(filename, headers, rows) {
 }
 
 async function callClaude(apiKey, system, userPrompt, maxTokens = 2048) {
+  // Browser-held provider keys are blocked in zero-paid-AI mode; keep the parameter for legacy call sites.
+  void apiKey;
   const headers = { "Content-Type": "application/json" };
-  if (apiKey) headers["x-api-key"] = apiKey;
   const res = await fetch("/api/claude", {
     method: "POST",
     headers,
@@ -3378,9 +3365,7 @@ export default function App() {
   const [active, setActive] = useLocalState("mp.active", "dashboard");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [openClientFormOnVisit, setOpenClientFormOnVisit] = useState(false);
-  const [apiKey, setApiKey] = useLocalState("mp.apiKey", "");
-  const [showKey, setShowKey] = useState(false);
-  const [serverKeyReady, setServerKeyReady] = useState(false);
+  const [apiKey] = useLocalState("mp.apiKey", "");
   const [brief, setBrief] = useLocalState("mp.brief", {
     brand: "",
     audience: "",
@@ -3405,7 +3390,6 @@ export default function App() {
   const [integrationsLoading, setIntegrationsLoading] = useState(false);
   const [imagePrefill, setImagePrefill] = useState(null);
   const [syncReady, setSyncReady] = useState(false);
-  const [bizdevEnabled] = useState(() => bizdevFlagEnabled());
 
   const mergeImageLists = (primary, secondary) => {
     const map = new Map();
@@ -3423,7 +3407,6 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setIntegrations(data);
-        if (data?.text?.configured) setServerKeyReady(true);
       }
     } catch {
       /* keep previous status */
@@ -3474,13 +3457,6 @@ export default function App() {
     });
     (async () => {
       try {
-        const statusRes = await fetch("/api/claude/status");
-        const status = statusRes.ok ? await statusRes.json() : null;
-        if (!cancelled) setServerKeyReady(Boolean(status?.configured));
-      } catch {
-        if (!cancelled) setServerKeyReady(false);
-      }
-      try {
         const configRes = await fetch("/api/config");
         const config = configRes.ok ? await configRes.json() : null;
         if (!cancelled) setImageStudioUrl(typeof config?.imageStudioUrl === "string" ? config.imageStudioUrl : "");
@@ -3492,7 +3468,6 @@ export default function App() {
         const intData = intRes.ok ? await intRes.json() : null;
         if (!cancelled && intData && (intData.text || intData.image || intData.search || intData.ghl)) {
           setIntegrations(intData);
-          if (intData.text?.configured) setServerKeyReady(true);
         }
       } catch {
         /* optional in minimal unit-test mocks */
@@ -3564,7 +3539,6 @@ export default function App() {
     window.location.reload();
   };
 
-  const keyIsSet = Boolean((apiKey || "").trim()) || serverKeyReady;
 
   const activeClient = useMemo(
     () => clients.find((c) => c.id === activeClientId) || null,
@@ -3607,7 +3581,7 @@ export default function App() {
     navigateTo("clients");
   };
 
-  const visibleSecondarySections = SECONDARY_SECTIONS.filter((s) => s.id !== "bizdev" || bizdevEnabled);
+  const visibleSecondarySections = SECONDARY_SECTIONS;
   const secondaryGroups = visibleSecondarySections.reduce((acc, s) => {
     (acc[s.group] = acc[s.group] || []).push(s);
     return acc;
@@ -3789,7 +3763,7 @@ export default function App() {
             }}
           />
         );
-      case "bizdev": return bizdevEnabled ? <BusinessDevelopment /> : <Dashboard library={library} images={images} clients={clients} setActive={navigateTo} onNewClient={openNewClientModal} />;
+      case "bizdev": return <BusinessDevelopment />;
       case "brief": return <ContentBrief apiKey={apiKey} brief={brief} setBrief={setBrief} client={activeClient} voice={voice} />;
       case "generator": return <Generator apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} ghlStatus={integrations?.ghl} onRefreshIntegrations={refreshIntegrations} />;
       case "bulk": return <BulkGenerate apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} />;
@@ -4145,25 +4119,9 @@ export default function App() {
       <main style={styles.main} className="mp-main">
         <div className="mp-top-actions" style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 12 }}>
           <button style={styles.btnGhost} onClick={signOut}>Sign out</button>
-          {showKey ? (
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <input
-                className="mp-api-input"
-                style={{ ...styles.input, width: 340 }}
-                type="password"
-                placeholder="sk-ant-..."
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
-              <Button onClick={() => setShowKey(false)}>Save</Button>
-            </div>
-          ) : (
-            <button style={styles.btnGhost} onClick={() => setShowKey(true)}>
-              {keyIsSet
-                ? (integrations?.text?.provider === "fleet-mesh" ? "● API Key Set (Fleet)" : "● API Key Set")
-                : "○ Set API Key"}
-            </button>
-          )}
+          <span style={{ alignSelf: "center", color: "#9fb0ca", fontSize: 12 }}>
+            Zero paid AI: browser key overrides blocked · self-hosted Fleet/local routes only
+          </span>
         </div>
         {renderSection()}
       </main>

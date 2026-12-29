@@ -1,5 +1,7 @@
 const express = require("express");
 const { createHash } = require("node:crypto");
+const { zeroPaidAiEnabled, privatePilotEnabled, trustedEndpoint, routePolicyProof, zeroAiPublicStatus, paidAiBlockedError } = require("./zeroAiPolicy");
+const { createQueueAccess } = require("./fleetAiQueue");
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const DEFAULT_MESH_URL = "http://127.0.0.1:11441";
@@ -85,17 +87,87 @@ function openAIToAnthropicResponse(data, fallbackModel = "fleet-mesh") {
   };
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+
+function meshLaneFacts(data) {
+  const gpuModels = data && data.gpu_models && typeof data.gpu_models === "object" ? data.gpu_models : {};
+  const dead = new Set(Array.isArray(data && data.gpu_dead) ? data.gpu_dead : []);
+  const gpuLanes = Object.keys(gpuModels).filter((lane) => !dead.has(lane));
+  return { gpuLanes, orKeys: Number(data && data.or_keys || 0) };
+}
+
+async function verifyTrustedMesh(fetchImpl = fetch, timeoutMs = 4000) {
+  const mesh = fleetMeshConfig();
+  if (!mesh.configured) {
+    return { ok: false, connected: false, reason: "FLEET_MESH_KEY is not configured for a trusted self-hosted route.", mesh };
+  }
+  const endpoint = trustedEndpoint(mesh.baseUrl);
+  if (!endpoint.ok) {
+    return { ok: false, connected: false, reason: `Fleet Mesh route is not trusted: ${endpoint.reason}.`, mesh };
+  }
+  try {
+    const res = await fetchWithTimeout(mesh.statusUrl, { headers: { Authorization: `Bearer ${mesh.key}` } }, timeoutMs, fetchImpl);
+    const raw = await res.text();
+    let data = null;
+    try { data = JSON.parse(raw); } catch { data = null; }
+    if (!res.ok || !data) return { ok: false, connected: false, reason: `Fleet Mesh status returned HTTP ${res.status}.`, mesh };
+    const proof = routePolicyProof(data);
+    if (!proof.ok) return { ok: false, connected: false, reason: `Fleet Mesh is not verified local-only: ${proof.reason}.`, mesh, data };
+    const lanes = meshLaneFacts(data);
+    return {
+      ok: true,
+      connected: true,
+      mesh,
+      data,
+      proof: proof.proof,
+      gpuLanes: lanes.gpuLanes,
+      model: data.model || data.local_model || lanes.gpuLanes[0] || "fleet-local-auto",
+      details: `Verified local-only Fleet Mesh route (${proof.proof}${lanes.gpuLanes.length ? `, ${lanes.gpuLanes.length} GPU lane${lanes.gpuLanes.length === 1 ? "" : "s"}` : ""})`,
+    };
+  } catch (error) {
+    return { ok: false, connected: false, reason: `Fleet Mesh unreachable: ${error.message || "timeout"}.`, mesh };
+  }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000, fetchImpl = fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetchImpl(url, { ...options, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function getTextLaneStatus() {
+  if (zeroPaidAiEnabled()) {
+    const verified = await verifyTrustedMesh();
+    if (verified.ok) {
+      return zeroAiPublicStatus({
+        configured: true,
+        connected: true,
+        status: "connected",
+        provider: "fleet-self-hosted",
+        lane: verified.gpuLanes[0] || "fleet-local-auto",
+        model: verified.model,
+        gpuLanes: verified.gpuLanes,
+        routePolicy: verified.proof,
+        paid: false,
+        details: verified.details,
+      });
+    }
+    return zeroAiPublicStatus({
+      configured: Boolean(fleetMeshConfig().configured),
+      connected: false,
+      status: "offline",
+      provider: "none-verified-self-hosted",
+      lane: "",
+      gpuLanes: [],
+      routePolicy: "unverified",
+      paid: false,
+      details: `${verified.reason} Paid APIs, browser key overrides, subscription fallbacks and external inference are blocked.`,
+    });
+  }
+
   const mesh = fleetMeshConfig();
   const anthropicConfigured = Boolean(serverApiKey());
 
@@ -110,10 +182,9 @@ async function getTextLaneStatus() {
       let data = null;
       try { data = JSON.parse(raw); } catch { data = null; }
       if (res.ok && data) {
-        const gpuModels = data.gpu_models && typeof data.gpu_models === "object" ? data.gpu_models : {};
-        const dead = new Set(Array.isArray(data.gpu_dead) ? data.gpu_dead : []);
-        const gpuLanes = Object.keys(gpuModels).filter((lane) => !dead.has(lane));
-        const orKeys = Number(data.or_keys || 0);
+        const lanes = meshLaneFacts(data);
+        const gpuLanes = lanes.gpuLanes;
+        const orKeys = lanes.orKeys;
         const healthy = gpuLanes.length > 0 || orKeys > 0;
         return {
           configured: true,
@@ -221,6 +292,115 @@ function mountClaude(app) {
     const mesh = fleetMeshConfig();
     const fallbackAnthropicKey = serverApiKey();
 
+    if (zeroPaidAiEnabled()) {
+      if (headerKey) {
+        res.status(403).json(paidAiBlockedError("Browser API key overrides are blocked. Use only a verified self-hosted Fleet/local AI route."));
+        return;
+      }
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const payload = {
+        system: flattenContent(body.system),
+        messages: anthropicToOpenAIMessages(body),
+        maxTokens: Math.min(Math.max(Number(body.max_tokens || 1400) || 1400, 64), 2048),
+        temperature: typeof body.temperature === "number" ? body.temperature : 0.7,
+      };
+      const access = createQueueAccess();
+      let queued;
+      try {
+        queued = access.enqueue({ type: "chat", capability: "text-generation", payload, fictional: privatePilotEnabled() }).result;
+      } catch (error) {
+        res.status(error.code === "daily-cap" ? 429 : 500).json({ ...paidAiBlockedError("Fleet AI queue rejected the request."), queueError: error.message });
+        return;
+      }
+      const job = queued.job;
+      if (queued.duplicate && job.status === "succeeded" && job.result && Array.isArray(job.result.content)) {
+        res.status(200).json({ ...job.result, fleet: { ...(job.result.fleet || {}), queueJobId: job.id, idempotentReplay: true, zeroPaidAi: true, paid: false } });
+        return;
+      }
+      const verified = await verifyTrustedMesh();
+      if (!verified.ok) {
+        res.status(503).json({
+          ...paidAiBlockedError("No verified self-hosted Fleet/local AI route is available. The request was queued safely; deterministic workflows remain available offline."),
+          status: "self-hosted-ai-unavailable",
+          reason: verified.reason,
+          queuedJobId: job.id,
+          queueStatus: job.status,
+          route: "queued-for-private-worker",
+        });
+        return;
+      }
+      const leased = access.lease({ workerId: "server-direct-fleet-mesh", capabilities: ["text-generation"], models: [verified.model], maxConcurrent: 1, routePolicy: verified.proof, privateNetwork: true }, new Date().toISOString(), 120000).result;
+      if (!leased || leased.id !== job.id) {
+        res.status(429).json({
+          error: "Verified self-hosted Fleet AI is busy. The request remains queued safely.",
+          queuedJobId: job.id,
+          queueStatus: job.status,
+          zeroPaidAi: true,
+        });
+        return;
+      }
+      try {
+        const upstream = await fetchWithTimeout(
+          mesh.chatUrl,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${mesh.key}`,
+            },
+            body: JSON.stringify({
+              model: "auto",
+              messages: payload.messages,
+              max_tokens: payload.maxTokens,
+              temperature: payload.temperature,
+              subs: false,
+              paid: false,
+              cache: body.cache !== false,
+              timeout: 45,
+              local_only: true,
+              allow_external: false,
+              zero_paid_ai: true,
+            }),
+          },
+          92000
+        );
+        const raw = await upstream.text();
+        let data = null;
+        try { data = JSON.parse(raw); } catch { data = null; }
+        if (!upstream.ok) {
+          const errMsg = (data && (data.error || data.detail)) || `Fleet mesh returned HTTP ${upstream.status}.`;
+          access.complete({ jobId: job.id, leaseToken: leased.leaseToken, workerId: leased.workerId, ok: false, error: String(errMsg) });
+          res.status(upstream.status >= 400 ? upstream.status : 502).json({
+            error: typeof errMsg === "string" ? errMsg : JSON.stringify(errMsg),
+            queuedJobId: job.id,
+            fleet: { provider: "fleet-self-hosted", paid: false, zeroPaidAi: true },
+          });
+          return;
+        }
+        const converted = openAIToAnthropicResponse(data || {}, verified.model || "fleet-self-hosted");
+        converted.fleet = {
+          ...converted.fleet,
+          provider: "fleet-self-hosted",
+          routePolicy: verified.proof,
+          paid: false,
+          zeroPaidAi: true,
+          externalInference: false,
+          queueJobId: job.id,
+        };
+        access.complete({ jobId: job.id, leaseToken: leased.leaseToken, workerId: leased.workerId, ok: true, result: converted, model: converted.model, route: converted.fleet });
+        res.status(200).json(converted);
+        return;
+      } catch (err) {
+        access.complete({ jobId: job.id, leaseToken: leased.leaseToken, workerId: leased.workerId, ok: false, error: err.message || "Could not reach the Fleet Mesh text service." });
+        res.status(err.status || 502).json({
+          error: err.message || "Could not reach the Fleet Mesh text service.",
+          queuedJobId: job.id,
+          fleet: { provider: "fleet-self-hosted", paid: false, zeroPaidAi: true },
+        });
+        return;
+      }
+    }
+
     // 1. Primary path: Fleet Mesh server-side (unless caller explicitly sends a browser x-api-key override)
     if (!headerKey && mesh.configured) {
       try {
@@ -311,4 +491,5 @@ module.exports = {
   anthropicToOpenAIMessages,
   openAIToAnthropicResponse,
   getTextLaneStatus,
+  verifyTrustedMesh,
 };
