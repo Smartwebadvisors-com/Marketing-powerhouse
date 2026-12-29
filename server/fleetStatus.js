@@ -77,7 +77,7 @@ function nodesFromPayload(kind, payload) {
     if (!item || typeof item !== "object") return null;
     const status = inferNodeStatus(item);
     return {
-      id: compact(item.id || item.name || item.label || item.host || `${kind}-reported-${index + 1}`) || `${kind}-reported-${index + 1}`,
+      id: compact(item.id || item.name || item.label || `${kind}-reported-${index + 1}`) || `${kind}-reported-${index + 1}`,
       status,
       capacity: Math.max(0, Number(item.capacity ?? item.slots ?? (status === "healthy" ? 1 : 0)) || 0),
       logicalOnly: true,
@@ -105,6 +105,20 @@ function capabilityLabel(kind) {
   return { search: "Configured search status", research: "Configured research status", mesh: "Configured mesh status", image: "Configured image status", video: "Configured video status", localModel: "Configured local model status", unknown: "Configured status" }[kind] || "Configured status";
 }
 
+async function readCappedText(response) {
+  if (!response.body || typeof response.body[Symbol.asyncIterator] !== "function") return response.text();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  for await (const chunk of response.body) {
+    bytes += chunk.byteLength || chunk.length || 0;
+    if (bytes >= MAX_BYTES) return { text, truncated: true, bytes };
+    text += decoder.decode(chunk, { stream: true });
+  }
+  text += decoder.decode();
+  return { text, truncated: false, bytes };
+}
+
 function errorKind(error) {
   if (error?.name === "AbortError") return "timeout";
   return "network-or-parse-error";
@@ -114,12 +128,16 @@ async function fetchOne(entry, fetchImpl, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(entry.url.toString(), { method: "GET", signal: controller.signal, headers: { Accept: "application/json" } });
+    const response = await fetchImpl(entry.url.toString(), { method: "GET", redirect: "manual", signal: controller.signal, headers: { Accept: "application/json" } });
+    if (response.status >= 300 && response.status < 400) {
+      return { kind: entry.kind, nodes: [{ id: `${entry.kind}-redirect`, status: "unknown", capacity: 0, logicalOnly: true, note: "redirects are not followed because the target host cannot be reverified" }], error: "redirect-not-followed" };
+    }
     if (!response.ok) {
       return { kind: entry.kind, nodes: [{ id: `${entry.kind}-http-${response.status}`, status: "unknown", capacity: 0, logicalOnly: true, note: "HTTP status was not successful" }], error: "http-status" };
     }
-    const text = await response.text();
-    if (text.length > MAX_BYTES) return { kind: entry.kind, nodes: [{ id: `${entry.kind}-too-large`, status: "unknown", capacity: 0, logicalOnly: true, note: "status response exceeded the read cap" }], error: "response-too-large" };
+    const body = await readCappedText(response);
+    const text = typeof body === "string" ? body : body.text;
+    if ((typeof body === "object" && body.truncated) || text.length > MAX_BYTES) return { kind: entry.kind, nodes: [{ id: `${entry.kind}-too-large`, status: "unknown", capacity: 0, logicalOnly: true, note: "status response exceeded the read cap" }], error: "response-too-large" };
     let payload = {};
     try { payload = text ? JSON.parse(text) : {}; } catch { return { kind: entry.kind, nodes: [{ id: `${entry.kind}-invalid-json`, status: "unknown", capacity: 0, logicalOnly: true, note: "status response was not JSON" }], error: "invalid-json" }; }
     return { kind: entry.kind, nodes: nodesFromPayload(entry.kind, payload), error: "" };

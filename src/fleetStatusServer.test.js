@@ -93,3 +93,45 @@ test('endpoint parser enforces https except loopback/private http and caps endpo
   expect(parsed.accepted).toHaveLength(4);
   expect(parsed.rejected.some((item) => item.reason === 'protocol-not-allowed')).toBe(true);
 });
+
+test('redirects are not followed and worker hostnames are redacted from logical ids', async () => {
+  const fetchImpl = jest.fn(async () => ({ ok: false, status: 302, text: async () => '' }));
+  const result = await fetchFleetStatus({
+    env: {
+      SWA_FLEET_STATUS_ENABLED: '1',
+      SWA_FLEET_STATUS_URLS: 'search|https://status.example/redirect',
+      SWA_FLEET_STATUS_ALLOWLIST: 'status.example',
+    },
+    fetchImpl,
+    now: NOW,
+  });
+  expect(fetchImpl.mock.calls[0][1].redirect).toBe('manual');
+  expect(result.errors).toContain('search:redirect-not-followed');
+  const rows = nodesFromPayload('mesh', { workers: [{ host: 'private-worker.internal', status: 'online', slots: 2 }] });
+  expect(rows[0].id).toBe('mesh-reported-1');
+  expect(JSON.stringify(rows)).not.toMatch(/private-worker\.internal/);
+});
+
+test('streaming response reads stop at the byte cap instead of buffering the full body', async () => {
+  const chunks = [Buffer.alloc(32 * 1024, 'a'), Buffer.alloc(32 * 1024, 'b'), Buffer.alloc(32 * 1024, 'c')];
+  let pulls = 0;
+  const body = {
+    async *[Symbol.asyncIterator]() {
+      while (pulls < chunks.length) {
+        pulls += 1;
+        yield chunks[pulls - 1];
+      }
+    },
+  };
+  const result = await fetchFleetStatus({
+    env: {
+      SWA_FLEET_STATUS_ENABLED: '1',
+      SWA_FLEET_STATUS_URLS: 'search|https://status.example/large',
+      SWA_FLEET_STATUS_ALLOWLIST: 'status.example',
+    },
+    fetchImpl: async () => ({ ok: true, status: 200, body }),
+    now: NOW,
+  });
+  expect(result.errors).toContain('search:response-too-large');
+  expect(pulls).toBeLessThan(chunks.length);
+});
