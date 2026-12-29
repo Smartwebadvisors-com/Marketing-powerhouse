@@ -586,3 +586,15 @@ test('workspace merge chooses fleet automation by its own timestamp rather than 
   expect(merged.setupUpdatedAt).toBe('2026-02-03T00:00:00.000Z');
   expect(merged.fleetDiscoveryAutomation.industry).toBe('Offline Industry');
 });
+
+test('workspace merge preserves the latest recurring fleet checkpoint when settings timestamps tie', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  server.updatedAt = '2026-02-03T00:00:00.000Z';
+  local.updatedAt = '2026-02-02T00:00:00.000Z';
+  server.fleetDiscoveryAutomation = { ...server.fleetDiscoveryAutomation, updatedAt: '2026-02-03T00:00:00.000Z', lastRunAt: '2026-02-03T10:00:00.000Z', runHistory: [{ runId: 'server-run', at: '2026-02-03T10:00:00.000Z' }] };
+  local.fleetDiscoveryAutomation = { ...local.fleetDiscoveryAutomation, updatedAt: '2026-02-03T00:00:00.000Z', lastRunAt: '2026-02-03T11:00:00.000Z', runHistory: [{ runId: 'local-run', at: '2026-02-03T11:00:00.000Z' }] };
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.fleetDiscoveryAutomation.lastRunAt).toBe('2026-02-03T11:00:00.000Z');
+  expect(merged.fleetDiscoveryAutomation.runHistory.map((item) => item.runId)).toEqual(expect.arrayContaining(['server-run', 'local-run']));
+});

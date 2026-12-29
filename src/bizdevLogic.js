@@ -438,8 +438,27 @@ function chooseFleetAutomation(server, local, newer) {
   if (!localAutomation) return serverAutomation;
   const serverTime = timeValue(serverAutomation.updatedAt);
   const localTime = timeValue(localAutomation.updatedAt);
-  if (serverTime || localTime) return localTime > serverTime ? localAutomation : serverAutomation;
-  return (newer === local ? localAutomation : serverAutomation) || newer.fleetDiscoveryAutomation;
+  const settingsSource = serverTime || localTime
+    ? (localTime > serverTime ? localAutomation : serverAutomation)
+    : ((newer === local ? localAutomation : serverAutomation) || newer.fleetDiscoveryAutomation);
+  const other = settingsSource === localAutomation ? serverAutomation : localAutomation;
+  const serverRunTime = timeValue(serverAutomation.lastRunAt);
+  const localRunTime = timeValue(localAutomation.lastRunAt);
+  const runSource = localRunTime > serverRunTime ? localAutomation : serverAutomation;
+  const runHistory = [];
+  const seenRuns = new Set();
+  [...(localAutomation.runHistory || []), ...(serverAutomation.runHistory || [])].forEach((item) => {
+    const key = item?.runId || item?.runKey;
+    if (!key || seenRuns.has(key)) return;
+    seenRuns.add(key);
+    runHistory.push(item);
+  });
+  return {
+    ...settingsSource,
+    lastRunAt: runSource.lastRunAt || settingsSource.lastRunAt || other.lastRunAt || "",
+    activeRunId: runSource.activeRunId || settingsSource.activeRunId || "",
+    runHistory: runHistory.slice(0, 50),
+  };
 }
 
 export function mergeWorkspaceStates(serverState, localState) {
