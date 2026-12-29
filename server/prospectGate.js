@@ -83,4 +83,20 @@ function validateNewOutreachGate(workspace, message, now = new Date().toISOStrin
   return { ok: true, decision, org };
 }
 
-module.exports = { evidenceGateInput, validateNewDraftGate, validateNewOutreachGate, evidenceConflicts };
+function validateNewComplimentaryAssessmentGate(workspace, assessment, now = new Date().toISOString()) {
+  const type = compact(assessment?.type || assessment?.content?.type || "complimentary", 60) || "complimentary";
+  if (type !== "complimentary") return { ok: true, skipped: true };
+  const organizationId = compact(assessment?.organizationId, 120);
+  const org = (workspace.organizations || []).find((item) => item.id === organizationId);
+  if (!org) return { ok: false, error: "Choose a business before preparing a complimentary assessment.", status: 400 };
+  const gateInput = evidenceGateInput(workspace, org, now);
+  const decision = qualification.decideProspectNext(gateInput);
+  const eligibleExistingDraft = gateInput.humanReviewed && !gateInput.referralPartner && ["review-draft", "review-warm-draft"].includes(decision.nextActionKey);
+  if (!["prepare-assessment", "prepare-requested-review"].includes(decision.nextActionKey) && !eligibleExistingDraft) {
+    return { ok: false, error: `Cannot prepare a complimentary assessment: ${decision.step}. Evidence review or an explicit review request is required.`, status: 422, decision };
+  }
+  return { ok: true, decision, org };
+}
+
+
+module.exports = { evidenceGateInput, validateNewDraftGate, validateNewOutreachGate, validateNewComplimentaryAssessmentGate, evidenceConflicts };

@@ -1203,6 +1203,12 @@ export default function BusinessDevelopment() {
   };
 
   const generateReview = async (org) => {
+    const next = recommendedNext(state, org);
+    const eligibleExistingDraft = Boolean(org.evidenceReviewedAt) && !org.referralPartner && ["review-draft", "review-warm-draft"].includes(next.nextActionKey);
+    if (!["prepare-assessment", "prepare-requested-review"].includes(next.nextActionKey) && !eligibleExistingDraft) {
+      setNotice(`Cannot prepare a complimentary assessment: ${next.step}. Evidence review or an explicit review request is required.`);
+      return;
+    }
     const working = clone(state);
     const review = complimentaryReview(working, org);
     const integrated = await integrateAssessmentContent(working, org, review);
@@ -1485,6 +1491,7 @@ export default function BusinessDevelopment() {
     const contact = state.contacts.find((c) => c.organizationId === org.id) || {};
     const ev = state.evidence.filter((e) => e.organizationId === org.id);
     const latestAssessment = latestAssessmentFor(org);
+    const canGenerateReview = ["prepare-assessment", "prepare-requested-review"].includes(next.nextActionKey) || (Boolean(org.evidenceReviewedAt) && !org.referralPartner && ["review-draft", "review-warm-draft"].includes(next.nextActionKey));
     const shared = duplicates.filter((d) => d.organizationIds.includes(org.id));
     return <article className="bd-card" key={org.id}>
       <div className="bd-card-head">
@@ -1509,7 +1516,7 @@ export default function BusinessDevelopment() {
         <button type="button" onClick={() => createDraft(org)} disabled={state.paused || score.blocked || !["warm-introduction", "prepare-assessment"].includes(next.nextActionKey)}>Create draft</button>
         {next.nextActionKey === "review-opportunity" ? <button type="button" className="secondary" onClick={() => markEvidenceReviewed(org)} disabled={state.paused}>Mark evidence reviewed</button> : null}
         <button type="button" onClick={() => simulateInterested(org)} disabled={state.paused}>Simulate interested reply</button>
-        <button type="button" onClick={() => generateReview(org)} disabled={state.paused}>Generate review</button>
+        <button type="button" onClick={() => generateReview(org)} disabled={state.paused || !canGenerateReview}>Generate review</button>
         {latestAssessment ? <button type="button" className="secondary" onClick={() => viewLatestAssessment(org)}>View assessment</button> : null}
         <button type="button" className="secondary" onClick={() => runResearch(org)} disabled={state.paused}>Research public page</button>
         <button type="button" className="secondary" onClick={() => rejectProspect(org)} disabled={state.paused}>Skip</button>

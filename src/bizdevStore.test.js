@@ -193,14 +193,28 @@ describe("business development persistence", () => {
     expect(duplicateDraftSave.status).toBe(409);
     expect(duplicateDraftSave.body).toMatch(/already has a local draft/);
 
-    const weakWorkspace = JSON.parse(validDraftSave.body);
+    const validAssessmentWorkspace = JSON.parse(validDraftSave.body);
+    validAssessmentWorkspace.organizations.unshift({ id: "assessmentgateorg", name: "Assessment Gate Co", domain: "assessmentgate.example", website: "https://assessmentgate.example", industry: "Home Services", serviceArea: "Demo County", status: "new", evidenceReviewedAt: new Date().toISOString(), evidenceReviewedBy: "operator test review", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    validAssessmentWorkspace.evidence.push({ id: "assessmentgateevidence", organizationId: "assessmentgateorg", sourceUrl: "https://assessmentgate.example/contact", observedAt: new Date().toISOString(), retrievedAt: new Date().toISOString(), fact: "The request-a-call step is buried below several long sections.", extractionStatus: "observed" });
+    validAssessmentWorkspace.assessments.unshift({ id: "assessment_gate_valid", organizationId: "assessmentgateorg", type: "complimentary", status: "draft", content: { type: "complimentary", title: "Fictional complimentary review" }, createdAt: new Date().toISOString() });
+    const validAssessmentSave = await request(port, "PUT", "/api/bizdev", validAssessmentWorkspace, headers);
+    expect(validAssessmentSave.status).toBe(200);
+
+    const weakAssessmentWorkspace = JSON.parse(validAssessmentSave.body);
+    weakAssessmentWorkspace.organizations.unshift({ id: "weakassessmentorg", name: "Weak Assessment Co", domain: "weakassessment.example", website: "https://weakassessment.example", industry: "Home Services", serviceArea: "Demo County", status: "new", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    weakAssessmentWorkspace.assessments.unshift({ id: "assessment_gate_weak", organizationId: "weakassessmentorg", type: "complimentary", status: "draft", content: { type: "complimentary", title: "Weak fictional review" }, createdAt: new Date().toISOString() });
+    const weakAssessmentSave = await request(port, "PUT", "/api/bizdev", weakAssessmentWorkspace, headers);
+    expect(weakAssessmentSave.status).toBe(422);
+    expect(weakAssessmentSave.body).toMatch(/Cannot prepare a complimentary assessment: Collect evidence|Evidence review or an explicit review request is required/);
+
+    const weakWorkspace = JSON.parse(validAssessmentSave.body);
     weakWorkspace.organizations.unshift({ id: "weakgate", name: "Weak Gate Co", domain: "weakgate.example", website: "https://weakgate.example", industry: "Home Services", serviceArea: "Demo County", status: "new", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     weakWorkspace.drafts.unshift({ id: "draft_gate_weak", organizationId: "weakgate", channel: "email", status: "draft", subject: "A review idea", body: "Fictional draft", recipient: "owner@weakgate.example", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     const weakDraftSave = await request(port, "PUT", "/api/bizdev", weakWorkspace, headers);
     expect(weakDraftSave.status).toBe(422);
     expect(weakDraftSave.body).toMatch(/Collect evidence|contact address or score alone never qualifies/);
 
-    const weakOutreachWorkspace = JSON.parse(validDraftSave.body);
+    const weakOutreachWorkspace = JSON.parse(validAssessmentSave.body);
     weakOutreachWorkspace.organizations.unshift({ id: "weakoutreachorg", name: "Weak Outreach Co", domain: "weakoutreach.example", website: "https://weakoutreach.example", industry: "Home Services", serviceArea: "Demo County", status: "new", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     weakOutreachWorkspace.contacts.push({ id: "weakoutreachcontact", organizationId: "weakoutreachorg", email: "owner@weakoutreach.example", createdAt: new Date().toISOString() });
     weakOutreachWorkspace.outreachMessages.unshift({ id: "outreach_gate_weak", organizationId: "weakoutreachorg", recipient: "owner@weakoutreach.example", sender: "larry@smartwebadvisors.example", status: "draft", step: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });

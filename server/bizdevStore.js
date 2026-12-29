@@ -8,7 +8,7 @@ const { buildDocxBuffer, buildPdfBuffer } = require("./assessmentExport");
 const { analyzeRetrievedText, fetchLimited, researchQuotaOk } = require("./research");
 const { fetchFleetStatus } = require("./fleetStatus");
 const prospectDiscovery = require("./prospectDiscovery");
-const { validateNewDraftGate, validateNewOutreachGate } = require("./prospectGate");
+const { validateNewDraftGate, validateNewOutreachGate, validateNewComplimentaryAssessmentGate } = require("./prospectGate");
 
 const VERSION = 1;
 
@@ -405,6 +405,15 @@ function mountBizdev(app) {
       const gate = validateNewDraftGate(evaluationWorkspace, draft.organizationId);
       if (!gate.ok) {
         res.status(gate.status || 422).json({ error: gate.error, draftId: draft.id, nextActionKey: gate.decision?.nextActionKey || "" });
+        return;
+      }
+    }
+    const existingAssessmentIds = new Set((current.assessments || []).map((assessment) => assessment.id));
+    const newAssessments = (nextState.assessments || []).filter((assessment) => assessment.id && !existingAssessmentIds.has(assessment.id));
+    for (const assessment of newAssessments) {
+      const gate = validateNewComplimentaryAssessmentGate(nextState, assessment);
+      if (!gate.ok) {
+        res.status(gate.status || 422).json({ error: gate.error, assessmentId: assessment.id, nextActionKey: gate.decision?.nextActionKey || "" });
         return;
       }
     }
