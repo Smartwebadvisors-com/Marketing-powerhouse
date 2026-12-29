@@ -1,5 +1,5 @@
-const core = require("../src/prospectSourcesCore.js");
-const qualification = require("../src/prospectQualification.js");
+const core = require("../src/prospectSourcesCore.mjs");
+const qualification = require("../src/prospectQualification.mjs");
 
 function compact(value, limit = 500) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, limit);

@@ -359,7 +359,7 @@ async function fetchBoundedUntrusted(value, options = {}) {
   throw new Error("Too many redirects while retrieving the approved source.");
 }
 
-module.exports = {
+const exportedApi = {
   compact,
   stripHtml,
   sanitizeUntrusted,
@@ -379,3 +379,26 @@ module.exports = {
   validateRetrievalUrl,
   fetchBoundedUntrusted,
 };
+
+export {
+  compact,
+  stripHtml,
+  sanitizeUntrusted,
+  parseCsvRows,
+  parseJsonRows,
+  parseHtmlDirectoryRows,
+  parseSourceRows,
+  normalizeProspectRow,
+  normalizeUrl,
+  normalizeDomain,
+  parseRobotsTxt,
+  robotsAllows,
+  extractWebsiteEvidence,
+  supportedOpportunityText,
+  unsafeInstructionText,
+  privateHostOrIp,
+  validateRetrievalUrl,
+  fetchBoundedUntrusted,
+};
+
+export default exportedApi;

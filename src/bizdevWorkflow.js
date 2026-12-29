@@ -9,8 +9,8 @@ import {
   scoreOrganization,
   recommendedNext,
 } from "./bizdevLogic";
-const prospectQualification = require("./prospectQualification.js");
-const prospectSourcesCore = require("./prospectSourcesCore.js");
+import prospectQualification from "./prospectQualification.mjs";
+import prospectSourcesCore from "./prospectSourcesCore.mjs";
 
 function compact(value) {
   return String(value || "").trim();

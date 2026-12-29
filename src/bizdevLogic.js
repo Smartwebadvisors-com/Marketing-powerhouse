@@ -1,5 +1,5 @@
-const prospectQualification = require("./prospectQualification.js");
-const prospectSourcesCore = require("./prospectSourcesCore.js");
+import prospectQualification from "./prospectQualification.mjs";
+import prospectSourcesCore from "./prospectSourcesCore.mjs";
 
 export const BIZDEV_VERSION = 1;
 export const BIZDEV_SERVER_LIMIT_BYTES = 25 * 1024 * 1024;

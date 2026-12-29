@@ -58,4 +58,10 @@ function evidenceConflicts(evidence = []) {
   return conflicts;
 }
 
-module.exports = { compact, decideProspectNext, evidenceAgeDays, evidenceConflicts };
+const exportedApi = { compact, decideProspectNext, evidenceAgeDays, evidenceConflicts };
+
+export {
+  compact, decideProspectNext, evidenceAgeDays, evidenceConflicts,
+};
+
+export default exportedApi;
