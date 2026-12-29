@@ -6,12 +6,27 @@ function hasAny(text, patterns) {
   return patterns.some((pattern) => pattern.test(String(text || "")));
 }
 
+
+function hasPositiveMultiplierPromise(text) {
+  const pattern = /\bwill\s+((?:[a-z-]+\s+){0,5})(double|triple)\s+(?:revenue|sales|leads)\b/gi;
+  let match;
+  while ((match = pattern.exec(String(text || "")))) {
+    const modifier = String(match[1] || "").toLowerCase();
+    const negated = /\bnever\b/.test(modifier)
+      || /\bneither\b/.test(modifier)
+      || /\bno\s+longer\b/.test(modifier)
+      || (/\bnot\b/.test(modifier) && !/\bnot\s+(?:only|merely|just)\b/.test(modifier));
+    const nonPromise = /\b(?:fail|fails|unlikely|unable)\s+to\b/.test(modifier);
+    if (!negated && !nonPromise) return true;
+  }
+  return false;
+}
+
 function unsupportedClaims(text) {
   const value = String(text || "");
   const findings = [];
   const rules = [
     [/guaranteed\s+(?:increase|results|growth|revenue)/i, "guaranteed outcome"],
-    [/\bwill\s+(?!(?:[a-z-]+\s+){0,3}(?:not|never)\s+)(?:[a-z-]+\s+){0,3}(?:double|triple)\s+(?:revenue|sales|leads)\b/i, "ungrounded multiplier"],
     [/proven\s+to\s+(?:increase|grow|boost)/i, "unsupported proof claim"],
     [/according to chatgpt/i, "invented model comparison"],
     [/studies show|research proves/i, "unattributed external evidence"],
@@ -19,6 +34,7 @@ function unsupportedClaims(text) {
   rules.forEach(([pattern, label]) => {
     if (pattern.test(value)) findings.push(label);
   });
+  if (hasPositiveMultiplierPromise(value)) findings.push("ungrounded multiplier");
   if (/\b(?:decreased|increased|grew|fell)\s+(?:by\s+)?\d+%/i.test(value) && !/evidence|owner reported|supplied|fixture|baseline/i.test(value)) findings.push("invented trend");
   return findings;
 }
