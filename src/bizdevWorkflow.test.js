@@ -164,3 +164,17 @@ test('aggregate paid intake validates reconciled fictional scenario counts and b
   const outcomes = buildAggregatePaidIntake({ inquiriesTotal: '5', qualifiedInquiries: '4', estimatesIssued: '3', openEstimates: '2', wonEstimates: '2' });
   expect(outcomes.intakeErrors.join(' ')).toMatch(/cannot exceed issued estimates/);
 });
+
+
+test('refund after a successful mock checkout does not regress onboarding completion evidence', () => {
+  const orderState = seedDemoState();
+  const org = orderState.organizations[0];
+  orderState.assessments.unshift({ id: 'assess1', organizationId: org.id, type: 'paid', status: 'draft', content: {}, createdAt: '2026-02-01T12:00:00.000Z', updatedAt: '2026-02-01T12:00:00.000Z' });
+  createMockCheckoutOrder(orderState, { organizationId: org.id, assessmentId: 'assess1', amount: 149, currency: 'USD', scopeConfirmed: true, engagementConfirmed: true });
+  processMockCheckoutEvent(orderState, { orderId: orderState.checkoutOrders[0].id, type: 'success' });
+  processMockCheckoutEvent(orderState, { orderId: orderState.checkoutOrders[0].id, type: 'refund' });
+  expect(orderState.checkoutOrders[0].status).toBe('refunded');
+  expect(orderState.paymentEvents.filter((event) => event.type === 'success')).toHaveLength(1);
+  const step = operatorOnboarding(orderState, true).steps.find((item) => item.key === 'checkout');
+  expect(step.done).toBe(true);
+});

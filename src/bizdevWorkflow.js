@@ -498,7 +498,7 @@ export function operatorOnboarding(state, serverSynced) {
     { key: "review", title: "Prepare a complimentary review", done: state.assessments.some((item) => item.type === "complimentary"), detail: "Use evidence-backed findings; valid AI abstention is honest and is never forced." },
     { key: "outreach", title: "Practice supervised simulated outreach", done: (state.outreachMessages || []).length > 0, detail: "Approval never sends; stop conditions and suppression are enforced throughout." },
     { key: "pipeline", title: "Schedule and complete a simulated consultation", done: (state.consultations || []).some((item) => item.status === "completed"), detail: "Availability, conflicts, time zones, notes and outcomes stay local." },
-    { key: "checkout", title: "Test mock checkout and paid delivery", done: (state.checkoutOrders || []).some((item) => item.status === "paid"), detail: "Success/failure/cancel/refund paths are idempotent and process no card data." },
+    { key: "checkout", title: "Test mock checkout and paid delivery", done: (state.checkoutOrders || []).some((item) => item.status === "paid") || (state.paymentEvents || []).some((item) => item.type === "success"), detail: "Success/failure/cancel/refund paths are idempotent and process no card data." },
     { key: "persistence", title: "Confirm persistence and recovery", done: serverSynced === true, detail: "Connected server writes create timestamped backups before overwrite; offline changes use local recovery storage." },
   ];
   return { steps, complete: steps.every((step) => step.done) };

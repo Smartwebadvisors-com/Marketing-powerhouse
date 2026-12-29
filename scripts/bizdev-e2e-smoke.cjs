@@ -92,6 +92,7 @@ check("mock success creates paid delivery handoff", success.order.status === "pa
 check("duplicate payment event is idempotent", duplicate.duplicate === true && state.paymentEvents.filter((event) => event.idempotencyKey === "smoke-success").length === 1, "one event");
 workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "refund", idempotencyKey: "smoke-refund" }, NOW);
 check("mock refund path is recorded", order.status === "refunded", order.status);
+check("checkout success remains onboarding evidence after refund", workflow.operatorOnboarding(state, true).steps.find((step) => step.key === "checkout").done === true, "onboarding");
 
 state.assessments.unshift({ id: "smoke-paid-negative", organizationId: lead.id, type: "paid", status: "draft", content: paid, createdAt: NOW, updatedAt: NOW });
 const negativeOrder = workflow.createMockCheckoutOrder(state, { organizationId: lead.id, assessmentId: "smoke-paid-negative", amount: 149, currency: "USD", scopeConfirmed: false, engagementConfirmed: true }, NOW);
