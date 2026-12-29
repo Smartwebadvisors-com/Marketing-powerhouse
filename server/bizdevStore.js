@@ -7,6 +7,8 @@ const mpAdapter = require("./mpAdapter");
 const { buildDocxBuffer, buildPdfBuffer } = require("./assessmentExport");
 const { analyzeRetrievedText, fetchLimited, researchQuotaOk } = require("./research");
 const { fetchFleetStatus } = require("./fleetStatus");
+const prospectDiscovery = require("./prospectDiscovery");
+const { validateNewDraftGate, validateNewOutreachGate } = require("./prospectGate");
 
 const VERSION = 1;
 
@@ -88,6 +90,7 @@ function emptyState() {
       externalRouting: false,
       updatedAt: "",
     },
+    prospectDiscoveryConfig: prospectDiscovery.defaultProspectDiscoveryConfig(),
     consultations: [],
     checkoutOrders: [],
     paymentEvents: [],
@@ -174,6 +177,11 @@ function sanitizeState(input) {
     fleetCandidates: arr(src.fleetCandidates),
     fleetDiscoveryRuns: arr(src.fleetDiscoveryRuns),
     fleetRoutingSnapshots: arr(src.fleetRoutingSnapshots).slice(0, 20),
+    prospectDiscoveryConfig: (() => {
+      const config = prospectDiscovery.sanitizeProspectDiscoveryConfig(src.prospectDiscoveryConfig || {});
+      config.approvedSources = config.approvedSources.map((source) => ({ ...source, inlineContent: "" }));
+      return config;
+    })(),
     consultations: arr(src.consultations),
     checkoutOrders: arr(src.checkoutOrders),
     paymentEvents: arr(src.paymentEvents),
@@ -389,7 +397,27 @@ function mountBizdev(app) {
       res.status(409).json({ error: "Workspace changed on the server. Merge the current workspace before saving.", workspace: current });
       return;
     }
-    store.workspaces.operator = sanitizeState(req.body);
+    const nextState = sanitizeState(req.body);
+    const existingDraftIds = new Set((current.drafts || []).map((draft) => draft.id));
+    const newDrafts = (nextState.drafts || []).filter((draft) => draft.id && !existingDraftIds.has(draft.id));
+    for (const draft of newDrafts) {
+      const evaluationWorkspace = { ...nextState, drafts: (nextState.drafts || []).filter((item) => item.id !== draft.id) };
+      const gate = validateNewDraftGate(evaluationWorkspace, draft.organizationId);
+      if (!gate.ok) {
+        res.status(gate.status || 422).json({ error: gate.error, draftId: draft.id, nextActionKey: gate.decision?.nextActionKey || "" });
+        return;
+      }
+    }
+    const existingOutreachIds = new Set((current.outreachMessages || []).map((message) => message.id));
+    const newOutreachMessages = (nextState.outreachMessages || []).filter((message) => message.id && !existingOutreachIds.has(message.id));
+    for (const message of newOutreachMessages) {
+      const gate = validateNewOutreachGate(nextState, message);
+      if (!gate.ok) {
+        res.status(gate.status || 422).json({ error: gate.error, outreachMessageId: message.id, nextActionKey: gate.decision?.nextActionKey || "" });
+        return;
+      }
+    }
+    store.workspaces.operator = nextState;
     res.json(writeStore(store).workspaces.operator);
   });
 
@@ -620,6 +648,33 @@ function mountBizdev(app) {
       bgaIntake: intake?.ok ? { nextQuestions: intake.result.next_questions || [], readiness: intake.result.readiness || null } : null,
       bgaCalculation: calculation?.ok ? calculation.result.calculation || calculation.result : null,
     }));
+  });
+
+  app.post("/api/bizdev/prospect-discovery/preview", express.json({ limit: "300kb" }), async (req, res) => {
+    try {
+      const workspace = readStore().workspaces.operator;
+      const result = await prospectDiscovery.previewProspectDiscovery(workspace, req.body || {});
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (error) {
+      res.status(400).json({ ok: false, errors: [error.message], rows: [], deterministic: true, aiInference: prospectDiscovery.inferenceMetadata() });
+    }
+  });
+
+  app.post("/api/bizdev/prospect-discovery/import", express.json({ limit: "500kb" }), (req, res) => {
+    try {
+      const store = readStore();
+      const current = store.workspaces.operator;
+      const suppliedRevision = Math.max(0, Number(req.body?.revision) || 0);
+      if (suppliedRevision !== Math.max(1, Number(current.revision) || 1)) {
+        res.status(409).json({ error: "Workspace changed on the server. Reload before importing.", workspace: current });
+        return;
+      }
+      const result = prospectDiscovery.importApprovedProspects(current, req.body || {});
+      const saved = writeStore(store).workspaces.operator;
+      res.json({ ...result, workspace: saved });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
   });
 
   app.post("/api/bizdev/manual-evidence", express.json({ limit: "100kb" }), (req, res) => {

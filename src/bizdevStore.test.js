@@ -78,7 +78,8 @@ describe("business development persistence", () => {
 
     const next = emptyState();
     next.mode = "manual";
-    next.organizations.push({ id: "org1", name: "Fictional Co", domain: "fictional.example" });
+    next.organizations.push({ id: "org1", name: "Fictional Co", domain: "fictional.example", evidenceReviewedAt: "2026-02-02T12:00:00.000Z", evidenceReviewedBy: "operator test" });
+    next.evidence.push({ id: "evidence1", organizationId: "org1", sourceUrl: "https://fictional.example/contact", observedAt: new Date().toISOString(), retrievedAt: new Date().toISOString(), fact: "The request-a-call step is buried below several long sections.", extractionStatus: "observed" });
     next.outreachMessages.push({ id: "outreach1", organizationId: "org1", status: "draft", recipient: "owner@fictional.example" });
     next.outbox.push({ id: "outbox1", messageId: "outreach1", status: "queued", idempotencyKey: "k" });
     next.outreachEvents.push({ id: "event1", organizationId: "org1", type: "reply", simulated: true });
@@ -127,6 +128,85 @@ describe("business development persistence", () => {
     expect(persisted.fleetDiscoveryAutomation.paused).toBe(true);
     expect(persisted.fleetDiscoveryAutomation.externalRouting).toBe(false);
     expect(persisted.availability.windows[0].start).toBe("10:00");
+  });
+
+  test("authenticates and server-gates prospect discovery preview/import while stripping manual content at rest", async () => {
+    const port = await start();
+    const denied = await request(port, "POST", "/api/bizdev/prospect-discovery/preview", {});
+    expect(denied.status).toBe(401);
+    const login = await request(port, "POST", "/api/login", { password: "studio-pass" });
+    const headers = { Cookie: cookiePair(login) };
+
+    const invalid = await request(port, "POST", "/api/bizdev/prospect-discovery/preview", { config: { enabled: true } }, headers);
+    expect(invalid.status).toBe(400);
+    expect(invalid.body).toMatch(/operator approval|target industry|service area/i);
+
+    const config = {
+      enabled: true,
+      operatorApproved: true,
+      targetIndustries: ["Home Services"],
+      serviceArea: "Demo County",
+      retrieveWebsites: false,
+      maxRowsPerSource: 5,
+      approvedSources: [{
+        id: "manual-server-test",
+        label: "Manual server fictional CSV",
+        type: "manual-csv",
+        format: "csv",
+        inlineContent: "name,industry,servicearea,website,email,fact,observedat\nServer Test Plumbing,Home Services,Demo County,https://servertestplumbing.example,owner@servertestplumbing.example,The request-a-call step is buried below several long sections.,",
+        enabled: true,
+        permissionConfirmed: true,
+        operatorApproved: true,
+        retrieveWebsites: false,
+      }],
+    };
+    const preview = await request(port, "POST", "/api/bizdev/prospect-discovery/preview", { config }, headers);
+    expect(preview.status).toBe(200);
+    const previewData = JSON.parse(preview.body);
+    expect(previewData.rows[0]).toMatchObject({ name: "Server Test Plumbing", supportedOpportunity: true, nextActionKey: "review-opportunity", contactQualifiesBuyer: false });
+
+    const current = JSON.parse((await request(port, "GET", "/api/bizdev", null, headers)).body);
+    const imported = await request(port, "POST", "/api/bizdev/prospect-discovery/import", { revision: current.revision, config, candidates: previewData.rows, keys: [previewData.rows[0].key] }, headers);
+    expect(imported.status).toBe(200);
+    const importedData = JSON.parse(imported.body);
+    expect(importedData.imported).toHaveLength(1);
+    expect(importedData.workspace.organizations[0]).toMatchObject({ name: "Server Test Plumbing" });
+    expect(importedData.workspace.organizations[0].evidenceReviewedAt || "").toBe("");
+    expect(importedData.workspace.evidence[0].sourceUrl).toMatch(/manual inline content|servertestplumbing/);
+
+    const savedState = { ...importedData.workspace };
+    savedState.prospectDiscoveryConfig = config;
+    const put = await request(port, "PUT", "/api/bizdev", savedState, headers);
+    expect(put.status).toBe(200);
+    expect(fs.readFileSync(dataFile, "utf8")).not.toMatch(/Server Test Plumbing,Home Services/);
+    expect(JSON.parse(put.body).prospectDiscoveryConfig.approvedSources[0].inlineContent).toBe("");
+
+    const gatedWorkspace = JSON.parse(put.body);
+    const importedOrg = gatedWorkspace.organizations[0];
+    const operatorReviewedWorkspace = { ...gatedWorkspace, organizations: gatedWorkspace.organizations.map((org, index) => index === 0 ? { ...org, evidenceReviewedAt: new Date().toISOString(), evidenceReviewedBy: "operator test review" } : org) };
+    const validDraftWorkspace = { ...operatorReviewedWorkspace, drafts: [{ id: "draft_gate_valid", organizationId: importedOrg.id, channel: "email", status: "draft", subject: "A review idea", body: "Fictional draft", recipient: "owner@servertestplumbing.example", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }] };
+    const validDraftSave = await request(port, "PUT", "/api/bizdev", validDraftWorkspace, headers);
+    expect(validDraftSave.status).toBe(200);
+    const duplicateDraftWorkspace = JSON.parse(validDraftSave.body);
+    duplicateDraftWorkspace.drafts.unshift({ ...duplicateDraftWorkspace.drafts[0], id: "draft_gate_duplicate" });
+    const duplicateDraftSave = await request(port, "PUT", "/api/bizdev", duplicateDraftWorkspace, headers);
+    expect(duplicateDraftSave.status).toBe(409);
+    expect(duplicateDraftSave.body).toMatch(/already has a local draft/);
+
+    const weakWorkspace = JSON.parse(validDraftSave.body);
+    weakWorkspace.organizations.unshift({ id: "weakgate", name: "Weak Gate Co", domain: "weakgate.example", website: "https://weakgate.example", industry: "Home Services", serviceArea: "Demo County", status: "new", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    weakWorkspace.drafts.unshift({ id: "draft_gate_weak", organizationId: "weakgate", channel: "email", status: "draft", subject: "A review idea", body: "Fictional draft", recipient: "owner@weakgate.example", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    const weakDraftSave = await request(port, "PUT", "/api/bizdev", weakWorkspace, headers);
+    expect(weakDraftSave.status).toBe(422);
+    expect(weakDraftSave.body).toMatch(/Collect evidence|contact address or score alone never qualifies/);
+
+    const weakOutreachWorkspace = JSON.parse(validDraftSave.body);
+    weakOutreachWorkspace.organizations.unshift({ id: "weakoutreachorg", name: "Weak Outreach Co", domain: "weakoutreach.example", website: "https://weakoutreach.example", industry: "Home Services", serviceArea: "Demo County", status: "new", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    weakOutreachWorkspace.contacts.push({ id: "weakoutreachcontact", organizationId: "weakoutreachorg", email: "owner@weakoutreach.example", createdAt: new Date().toISOString() });
+    weakOutreachWorkspace.outreachMessages.unshift({ id: "outreach_gate_weak", organizationId: "weakoutreachorg", recipient: "owner@weakoutreach.example", sender: "larry@smartwebadvisors.example", status: "draft", step: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    const weakOutreachSave = await request(port, "PUT", "/api/bizdev", weakOutreachWorkspace, headers);
+    expect(weakOutreachSave.status).toBe(422);
+    expect(weakOutreachSave.body).toMatch(/Cannot create outreach: Collect evidence|contact address or score alone never qualifies/);
   });
 
   test("migrates a version zero flat state into the operator workspace", () => {

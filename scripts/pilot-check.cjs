@@ -145,6 +145,43 @@ async function main() {
     workspace = await saveWorkspace(port, workspace, headers);
     check("fleet-discovery-persistence", fleetRun.run.externalCalls === 0 && fleetImport.imported.length === 1 && workspace.fleetCandidates.length >= 1 && workspace.fleetDiscoveryRuns.length === 1 && workspace.organizations.some((org) => org.name === "Cedar Mountain Plumbing"), `${fleetRun.run.candidatesSeen} fictional candidates reviewed; ${fleetImport.imported.length} approved candidate imported after explicit review`);
 
+    const discoveryCsv = [
+      "name,industry,servicearea,website,email,referralpartner,fact,observedat",
+      "Riverbend Pilot Plumbing,Home Services,Demo County,riverbendpilot.example,owner@riverbendpilot.example,,The request-a-call step is buried below several long sections.,",
+      "Northstar Pilot Books,Retail,Demo County,northstarpilot.example,owner@northstarpilot.example,,The directory lists active events but does not show enough evidence for a supported opportunity.,",
+      "Harborlight Pilot Rehab,Healthcare,Demo County,harborlightpilot.example,owner@harborlightpilot.example,Partner Example,The referral partner reports the owner wants more consultations but the statement is unverified.,",
+    ].join("\n");
+    const discoveryConfig = {
+      enabled: true,
+      operatorApproved: true,
+      targetIndustries: ["Home Services", "Retail", "Healthcare"],
+      serviceArea: "Demo County",
+      retrieveWebsites: false,
+      approvedSources: [{
+        id: "pilot-manual-discovery",
+        label: "Pilot fictional manual rows",
+        type: "manual-csv",
+        format: "csv",
+        inlineContent: discoveryCsv,
+        enabled: true,
+        permissionConfirmed: true,
+        operatorApproved: true,
+        retrieveWebsites: false,
+      }],
+    };
+    const discoveryPreview = json(await request(port, "POST", "/api/bizdev/prospect-discovery/preview", { config: discoveryConfig }, headers));
+    const pilotRiverbend = (discoveryPreview.rows || []).find((row) => row.name === "Riverbend Pilot Plumbing");
+    const pilotNorthstar = (discoveryPreview.rows || []).find((row) => row.name === "Northstar Pilot Books");
+    const pilotHarborlight = (discoveryPreview.rows || []).find((row) => row.name === "Harborlight Pilot Rehab");
+    check("prospect-discovery-preview", discoveryPreview.ok === true && pilotRiverbend?.nextActionKey === "review-opportunity" && pilotNorthstar?.nextActionKey === "collect-evidence" && pilotHarborlight?.nextActionKey === "warm-introduction" && discoveryPreview.aiInference?.executed === false, `Riverbend=${pilotRiverbend?.nextActionKey}; Northstar=${pilotNorthstar?.nextActionKey}; Harborlight=${pilotHarborlight?.nextActionKey}; AI executed=${discoveryPreview.aiInference?.executed}`);
+    const discoveryImport = json(await request(port, "POST", "/api/bizdev/prospect-discovery/import", { revision: workspace.revision, config: discoveryConfig, candidates: discoveryPreview.rows || [], keys: (discoveryPreview.rows || []).map((row) => row.key) }, headers));
+    workspace = json(await request(port, "GET", "/api/bizdev", null, headers));
+    const importedNorthstar = workspace.organizations.find((org) => org.name === "Northstar Pilot Books");
+    const northstarNext = importedNorthstar ? logic.recommendedNext(workspace, importedNorthstar, new Date().toISOString()) : null;
+    const repeatDiscovery = json(await request(port, "POST", "/api/bizdev/prospect-discovery/preview", { config: discoveryConfig }, headers));
+    const repeatDuplicates = (repeatDiscovery.rows || []).filter((row) => row.duplicate).length;
+    check("prospect-discovery-import-repeat-gates", discoveryImport.imported?.length === 3 && northstarNext?.nextActionKey === "collect-evidence" && repeatDuplicates >= 3 && workspace.outbox.length === 0, `${discoveryImport.imported?.length || 0} imported; Northstar=${northstarNext?.nextActionKey}; repeat duplicates=${repeatDuplicates}; outbox=${workspace.outbox.length}`);
+
     const inboundBody = {
       name: "Pilot Owner",
       business: "Pilot Intake Co",

@@ -7,7 +7,10 @@ import {
   isSuppressed,
   isExcluded,
   scoreOrganization,
+  recommendedNext,
 } from "./bizdevLogic";
+import prospectQualification from "./prospectQualification.cjs";
+import prospectSourcesCore from "./prospectSourcesCore.cjs";
 
 function compact(value) {
   return String(value || "").trim();
@@ -136,6 +139,17 @@ export function previewDiscoveryCandidates(state, candidates) {
     if (candidate.email) reasons.push("email contact route is present");
     else if (candidate.phone) reasons.push("phone contact route is present");
     if (!candidate.referralPartner) reasons.push("still requires evidence review; source priority is not sales qualification");
+    const supportedOpportunity = prospectSourcesCore.supportedOpportunityText(`${candidate.fact || ""} ${candidate.implication || ""}`);
+    const evidenceStale = Number.isFinite(Date.parse(candidate.observedAt)) && prospectQualification.evidenceAgeDays(candidate.observedAt) > 90;
+    const decision = prospectQualification.decideProspectNext({
+      suppressed,
+      excluded,
+      referralPartner: candidate.referralPartner,
+      supportedOpportunity,
+      missingEvidence: !supportedOpportunity,
+      evidenceStale,
+      score: supportedOpportunity ? 60 : (reasons.length ? 50 : 0),
+    });
     return {
       ...candidate,
       duplicate: Boolean(existing),
@@ -145,7 +159,14 @@ export function previewDiscoveryCandidates(state, candidates) {
       errors,
       importable: !existing && !suppressed && !excluded && !errors.length,
       rankingReasons: reasons,
-      nextStep: candidate.referralPartner ? "Review referral evidence, then create an introduction-first draft." : compact(candidate.fact) ? "Review the evidence before deciding whether to create a draft." : "Collect evidence before any outreach decision.",
+      supportedOpportunity,
+      nextStep: decision.step,
+      nextActionKey: decision.nextActionKey,
+      evidenceGate: decision.evidenceGate,
+      buyerIntent: decision.buyerIntent,
+      salesQualification: decision.salesQualification,
+      contactQualifiesBuyer: false,
+      scoreQualifiesBuyer: false,
     };
   });
 }
@@ -551,8 +572,9 @@ export function dailyPriorities(state, now = isoNow()) {
   });
   state.organizations.filter((org) => !["rejected", "suppressed"].includes(org.status) && !(org.reviewRequested || org.interested)).forEach((org) => {
     const score = scoreOrganization(state, org);
-    if (score.evidenceSufficiency === "insufficient") push(3, "needs-evidence", org.id, `Collect evidence for ${org.name}`, score.components.find((item) => item.key === "observedOpportunity")?.reason || "No supported opportunity evidence is available.", "Use manual evidence or operator-initiated research; do not fill quota with weak prospects.");
-    else if (score.total >= 40 && !state.drafts.some((draft) => draft.organizationId === org.id) && !state.outreachMessages.some((message) => message.organizationId === org.id)) push(4, "draft", org.id, `Review ${org.name} for a possible draft`, `Research priority is ${score.total}/100 with ${score.evidenceSufficiency}; this is not sales qualification.`, "Read the evidence and score explanation before creating a draft.");
+    const next = recommendedNext(state, org);
+    if (["collect-evidence", "refresh-evidence", "reconcile-evidence"].includes(next.nextActionKey)) push(3, "needs-evidence", org.id, `${next.step} for ${org.name}`, next.reason || score.components.find((item) => item.key === "observedOpportunity")?.reason || "No supported opportunity evidence is available.", "Use manual evidence or operator-initiated research; do not fill quota with weak prospects.");
+    else if (["warm-introduction", "review-opportunity", "prepare-assessment"].includes(next.nextActionKey) && !state.drafts.some((draft) => draft.organizationId === org.id) && !state.outreachMessages.some((message) => message.organizationId === org.id)) push(4, next.nextActionKey === "warm-introduction" ? "warm-introduction" : "evidence-review", org.id, `${next.step} for ${org.name}`, `Research priority is ${score.total}/100 with ${score.evidenceSufficiency}; this is not sales qualification.`, next.nextActionKey === "warm-introduction" ? "Use the partner introduction path; do not treat referral context as a cold pitch." : "Read the evidence and score explanation, then mark the evidence reviewed before any draft.");
   });
   const weight = { 1: 1, 2: 2, 3: 3, 4: 4 };
   return items.sort((a, b) => weight[a.priority] - weight[b.priority] || a.title.localeCompare(b.title)).slice(0, 12);

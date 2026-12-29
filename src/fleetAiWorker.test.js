@@ -74,4 +74,36 @@ describe("private fleet AI worker", () => {
     const completion = JSON.parse(fetchImpl.mock.calls.find(([url]) => String(url).endsWith("/api/fleet-ai/worker/complete"))[1].body);
     expect(completion.route).toMatchObject({ provider: "fleet-worker-self-hosted", externalInference: false, paid: false });
   });
+
+  test("deterministic retrieval source failure completes as a retryable worker failure", async () => {
+    const env = {
+      MP_SERVER_URL: "http://127.0.0.1:3003",
+      MP_MODEL_ENDPOINT: "http://127.0.0.1:11434/api/generate",
+      MP_MODEL_NAME: "qwen2.5:7b-instruct",
+      FLEET_AI_WORKER_TOKEN: "worker-token",
+      FLEET_AI_WORKER_ID: "windows-test",
+      MP_PRIVATE_PILOT: "1",
+    };
+    const response = (status, text = "", type = "text/plain") => Promise.resolve({
+      ok: status < 400,
+      status,
+      headers: { get: (name) => String(name).toLowerCase() === "content-type" ? type : null },
+      text: async () => text,
+    });
+    const fetchImpl = jest.fn((url) => {
+      const target = String(url);
+      if (target.endsWith("/api/tags")) return json({ models: [{ name: "qwen2.5:7b-instruct" }] });
+      if (target.endsWith("/api/fleet-ai/worker/poll")) return json({ job: { id: "retrievaljob", leaseToken: "lease", capability: "prospect-evidence-retrieval", payload: { jobKind: "prospect-source", source: { id: "source", url: "http://127.0.0.1:43981/directory.csv", format: "csv" } } } });
+      if (target.endsWith("/robots.txt")) return response(404, "not found", "text/plain");
+      if (target.endsWith("/directory.csv")) return response(500, "fictional source failure", "text/csv");
+      if (target.endsWith("/api/fleet-ai/worker/complete")) return json({ ok: true });
+      return json({}, false, 404);
+    });
+    const result = await pollOnce(env, fetchImpl);
+    expect(result.leased).toBe(true);
+    const completion = JSON.parse(fetchImpl.mock.calls.find(([url]) => String(url).endsWith("/api/fleet-ai/worker/complete"))[1].body);
+    expect(completion.ok).toBe(false);
+    expect(completion.error).toMatch(/HTTP 500/);
+  });
+
 });

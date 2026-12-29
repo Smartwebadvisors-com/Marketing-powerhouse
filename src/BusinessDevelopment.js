@@ -386,6 +386,8 @@ export default function BusinessDevelopment() {
   const [saveVersion, setSaveVersion] = useState(0);
   const [discoveryPreview, setDiscoveryPreview] = useState([]);
   const [discoverySelected, setDiscoverySelected] = useState({});
+  const [prospectPreview, setProspectPreview] = useState(null);
+  const [prospectSelected, setProspectSelected] = useState({});
   const [prospectFilter, setProspectFilter] = useState({ text: "", source: "", stage: "" });
   const [consultForm, setConsultForm] = useState({ organizationId: "", date: "", slot: "", notes: "" });
   const [consultOutcome, setConsultOutcome] = useState({});
@@ -397,6 +399,8 @@ export default function BusinessDevelopment() {
   const serverRevisionRef = useRef(0);
   const fleetAutoOwnerRef = useRef(`fleet-auto-${Math.random().toString(36).slice(2)}-${Date.now()}`);
   const fleetAutoInFlightRef = useRef(false);
+  const prospectPreviewInFlightRef = useRef(false);
+  const prospectPreviewHandlerRef = useRef(null);
   const workspaceMutationRef = useRef(0);
 
   useEffect(() => {
@@ -466,7 +470,9 @@ export default function BusinessDevelopment() {
   const persistState = (snapshot, synced) => {
     if (!snapshot) return Promise.resolve(false);
     if (!synced) {
-      localStorage.setItem("mp.bizdev.demo", JSON.stringify(snapshot));
+      const localSnapshot = clone(snapshot);
+      if (localSnapshot.prospectDiscoveryConfig?.approvedSources) localSnapshot.prospectDiscoveryConfig.approvedSources = localSnapshot.prospectDiscoveryConfig.approvedSources.map((source) => ({ ...source, inlineContent: "" }));
+      localStorage.setItem("mp.bizdev.demo", JSON.stringify(localSnapshot));
       setSaveVersion((value) => value + 1);
       return Promise.resolve(true);
     }
@@ -738,6 +744,24 @@ export default function BusinessDevelopment() {
     return fleetRoutingView(snapshot, isoNow());
   }, [state, fleetScenario]);
 
+  useEffect(() => {
+    if (!serverSynced) return undefined;
+    const dueCheck = () => {
+      const config = stateRef.current?.prospectDiscoveryConfig;
+      const schedule = config?.schedule || {};
+      if (!config?.enabled || !config?.operatorApproved || !schedule.enabled || schedule.paused || stateRef.current?.paused) return;
+      const intervalMs = Math.max(60, Number(schedule.intervalMinutes) || 1440) * 60000;
+      const slot = Math.floor(Date.now() / intervalMs);
+      const last = Date.parse(schedule.lastRunAt || "");
+      const lastSlot = Number.isFinite(last) ? Math.floor(last / intervalMs) : null;
+      if (lastSlot !== slot) prospectPreviewHandlerRef.current?.(true);
+    };
+    dueCheck();
+    const handle = setInterval(dueCheck, 60000);
+    return () => clearInterval(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverSynced]);
+
   if (!state) return <main className="bd-shell"><p>Loading business development demo…</p></main>;
 
   const applyImport = () => {
@@ -773,6 +797,11 @@ export default function BusinessDevelopment() {
       setNotice("Draft creation is blocked because this business is suppressed or excluded.");
       return;
     }
+    const next = current ? recommendedNext(current, org) : null;
+    if (!next || !["warm-introduction", "prepare-assessment"].includes(next.nextActionKey)) {
+      setNotice(next?.nextActionKey === "review-opportunity" ? "Review the supported evidence explicitly before creating any draft." : "Draft creation is blocked: collect or refresh supported evidence first. A contact address or score alone never qualifies a buyer.");
+      return;
+    }
     update((draft) => {
     const ev = draft.evidence.find((e) => e.organizationId === org.id);
     const item = makeDraft(org, ev);
@@ -781,6 +810,15 @@ export default function BusinessDevelopment() {
     addActivity(draft, org.id, "draft-created", "Local draft created; it has not been sent");
     }, "Local draft created. Nothing was sent.");
   };
+
+  const markEvidenceReviewed = (org) => update((draft) => {
+    const target = draft.organizations.find((item) => item.id === org.id);
+    if (!target) return;
+    target.evidenceReviewedAt = isoNow();
+    target.evidenceReviewedBy = "operator";
+    target.updatedAt = isoNow();
+    addActivity(draft, org.id, "evidence-reviewed", "Operator reviewed the supported evidence; no contact or send occurred");
+  }, "Evidence review recorded. A complimentary assessment or draft-only invitation may now be prepared; nothing was sent.");
 
   const patchDraft = (draftId, patch, activityNote = "Draft edited") => update((stateDraft) => {
     const item = stateDraft.drafts.find((d) => d.id === draftId);
@@ -876,6 +914,133 @@ export default function BusinessDevelopment() {
     setState(working);
     setDiscoveryPreview(result.rows);
     setNotice(`${result.run.imported} fictional candidates imported with source tracking; ${result.run.skippedDuplicates} duplicates, ${result.run.skippedSuppressed} suppressed and ${result.run.skippedInvalid} invalid rows were not imported.`);
+  };
+
+  const saveProspectDiscoverySetup = (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const targetIndustries = String(form.get("targetIndustries") || "").split(",").map((item) => item.trim()).filter(Boolean);
+    const serviceArea = String(form.get("serviceArea") || "").trim();
+    const urls = String(form.get("sourceUrls") || "").split(/\n+/).map((item) => item.trim()).filter(Boolean);
+    const permissionConfirmed = form.get("permissionConfirmed") === "on";
+    const sourcesApproved = form.get("sourcesApproved") === "on";
+    const format = String(form.get("sourceFormat") || "csv");
+    const type = String(form.get("sourceType") || "directory-feed");
+    const retrieveWebsites = form.get("retrieveWebsites") === "on";
+    const approvedSources = urls.map((url, index) => ({
+      id: `approved-source-${index + 1}`,
+      label: `Approved ${type === "referral-inbox" ? "referral inbox" : "directory feed"} ${index + 1}`,
+      type,
+      url,
+      format,
+      enabled: true,
+      permissionConfirmed,
+      operatorApproved: sourcesApproved,
+      maxRows: Number(form.get("maxRowsPerSource") || 10),
+      retrieveWebsites,
+    }));
+    const manualContent = String(form.get("manualCsv") || "").trim();
+    if (manualContent) approvedSources.push({
+      id: "manual-csv-or-referral-rows",
+      label: "Manual CSV / referral rows",
+      type: type === "referral-inbox" ? "referral-inbox" : "manual-csv",
+      format: "csv",
+      inlineContent: manualContent,
+      enabled: true,
+      permissionConfirmed,
+      operatorApproved: sourcesApproved,
+      maxRows: Number(form.get("maxRowsPerSource") || 10),
+      retrieveWebsites,
+    });
+    mutateWorkspace((draft) => {
+      draft.prospectDiscoveryConfig = {
+        enabled: form.get("enabled") === "on",
+        operatorApproved: form.get("operatorApproved") === "on",
+        targetIndustries,
+        serviceArea,
+        exclusions: String(form.get("exclusions") || ""),
+        approvedSources,
+        maxRowsPerSource: Number(form.get("maxRowsPerSource") || 10),
+        retrieveWebsites,
+        schedule: {
+          enabled: form.get("scheduleEnabled") === "on",
+          intervalMinutes: Number(form.get("intervalMinutes") || 1440),
+          paused: form.get("schedulePaused") === "on",
+          lastRunAt: draft.prospectDiscoveryConfig?.schedule?.lastRunAt || "",
+        },
+        liveActivation: { enabled: false, attestation: "" },
+        updatedAt: isoNow(),
+      };
+    }, "Prospect discovery setup saved. It remains default-off; live public retrieval requires separate future activation and is not enabled here.");
+  };
+
+  const previewApprovedProspects = async (scheduled = false) => {
+    if (!serverSynced) {
+      setNotice("Approved-source preview uses the authenticated server queue and worker controls; offline local mode cannot run it.");
+      return;
+    }
+    if (prospectPreviewInFlightRef.current) return;
+    prospectPreviewInFlightRef.current = true;
+    const configSnapshot = JSON.parse(JSON.stringify(stateRef.current?.prospectDiscoveryConfig || {}));
+    await flushWorkspaceSave();
+    try {
+      const res = await fetch("/api/bizdev/prospect-discovery/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: configSnapshot }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error((data.errors || [data.error || "Preview failed safely."]).join("; "));
+      setProspectPreview(data);
+      setProspectSelected({});
+      if (data.offline) setNotice(`Discovery evidence retrieval is queued for an available local Fleet worker. ${data.queuedJobs.length} job(s) are waiting; no external AI or live discovery ran.`);
+      else if (data.empty) setNotice("Approved discovery returned an honest empty result. No quota was filled with weak prospects.");
+      else setNotice(`${data.rows.length} prospects analyzed from approved fictional sources. Select rows explicitly before import; research priority is not sales qualification.`);
+      if (scheduled) mutateWorkspace((draft) => {
+        draft.prospectDiscoveryConfig = { ...(draft.prospectDiscoveryConfig || {}), schedule: { ...(draft.prospectDiscoveryConfig?.schedule || {}), lastRunAt: isoNow() } };
+      });
+    } catch (error) {
+      setProspectPreview(null);
+      setNotice(error.message);
+    } finally {
+      prospectPreviewInFlightRef.current = false;
+    }
+  };
+
+  prospectPreviewHandlerRef.current = previewApprovedProspects;
+
+  const importApprovedProspectRows = async () => {
+    const keys = Object.keys(prospectSelected).filter((key) => prospectSelected[key]);
+    if (!prospectPreview?.rows?.length || !keys.length) {
+      setNotice("Select at least one previewed prospect explicitly before import.");
+      return;
+    }
+    const runtimeConfig = JSON.parse(JSON.stringify(stateRef.current?.prospectDiscoveryConfig || {}));
+    try {
+      const res = await fetch("/api/bizdev/prospect-discovery/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revision: serverRevisionRef.current, config: stateRef.current?.prospectDiscoveryConfig || {}, candidates: prospectPreview.rows, keys }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Import failed safely.");
+      const runtimeSources = new Map((runtimeConfig.approvedSources || []).map((source) => [source.id, source]));
+      const workspace = {
+        ...data.workspace,
+        prospectDiscoveryConfig: {
+          ...(data.workspace.prospectDiscoveryConfig || {}),
+          approvedSources: (data.workspace.prospectDiscoveryConfig?.approvedSources || []).map((source) => ({ ...source, ...(runtimeSources.get(source.id) || {}), inlineContent: runtimeSources.get(source.id)?.inlineContent || "" })),
+        },
+      };
+      serverRevisionRef.current = Math.max(1, Number(data.workspace.revision) || serverRevisionRef.current + 1);
+      setState(workspace);
+      stateRef.current = workspace;
+      setProspectPreview(null);
+      setProspectSelected({});
+      setNotice(`${data.imported.length} approved prospects imported server-side; ${data.skipped.length} skipped. No outreach, booking or send occurred.`);
+    } catch (error) {
+      setNotice(error.message);
+    }
   };
 
   const loadFleetStatus = async () => {
@@ -1341,7 +1506,8 @@ export default function BusinessDevelopment() {
       <details><summary>Why this score?</summary>{score.components.map((c) => <p key={c.key}><strong>{c.key}</strong>: {c.points}/{c.weight} ({c.anchor}) — {c.reason}</p>)}<p>{score.note}</p></details>
       <div className="bd-next"><strong>Next:</strong> {next.step} <span>{next.reason} Owner: {next.owner}; date: {next.date}</span></div>
       <div className="bd-actions">
-        <button type="button" onClick={() => createDraft(org)} disabled={state.paused || score.blocked}>Create draft</button>
+        <button type="button" onClick={() => createDraft(org)} disabled={state.paused || score.blocked || !["warm-introduction", "prepare-assessment"].includes(next.nextActionKey)}>Create draft</button>
+        {next.nextActionKey === "review-opportunity" ? <button type="button" className="secondary" onClick={() => markEvidenceReviewed(org)} disabled={state.paused}>Mark evidence reviewed</button> : null}
         <button type="button" onClick={() => simulateInterested(org)} disabled={state.paused}>Simulate interested reply</button>
         <button type="button" onClick={() => generateReview(org)} disabled={state.paused}>Generate review</button>
         {latestAssessment ? <button type="button" className="secondary" onClick={() => viewLatestAssessment(org)}>View assessment</button> : null}
@@ -1377,6 +1543,21 @@ export default function BusinessDevelopment() {
   const uniqueSources = [...new Set(state.organizations.map((org) => org.firstSource).filter(Boolean))];
   const uniqueStages = [...new Set(pipeline.rows.map((row) => row.stage))];
   const fleetAutomation = { ...fleetAutomationDefaults(), ...(state.fleetDiscoveryAutomation || {}) };
+  const prospectConfig = {
+    enabled: false,
+    operatorApproved: false,
+    targetIndustries: state.setup.industries || [],
+    serviceArea: state.setup.territory || "",
+    exclusions: state.setup.excludedCompanies || "",
+    approvedSources: [],
+    maxRowsPerSource: 10,
+    retrieveWebsites: true,
+    schedule: { enabled: false, intervalMinutes: 1440, paused: false, lastRunAt: "" },
+    ...(state.prospectDiscoveryConfig || {}),
+  };
+  const prospectSourceUrls = (prospectConfig.approvedSources || []).filter((source) => source.url).map((source) => source.url).join("\n");
+  const prospectManualCsv = (prospectConfig.approvedSources || []).find((source) => source.inlineContent)?.inlineContent || "";
+  const prospectPrimarySource = (prospectConfig.approvedSources || [])[0] || {};
 
   return <main className="bd-shell">
     <header className="bd-hero">
@@ -1396,8 +1577,44 @@ export default function BusinessDevelopment() {
       {today.length ? today.map(renderCard) : <p className="bd-empty">No candidates yet. Add a manual record, import a CSV or run fictional discovery.</p>}</section> : null}
 
     {tab === "discovery" ? <section><h2>Fictional prospect discovery</h2>
-      <div className="bd-banner">Simulation only: adapters read built-in .example fixture rows. No live discovery, crawl, provider call or external write is enabled.</div>
-      <div className="bd-form"><h3>Source adapters</h3>{fictionalDiscoverySources().map((source) => <p key={source.id}><strong>{source.label}</strong> — {source.description}</p>)}
+      <div className="bd-banner">Simulation only: adapters read built-in .example fixture rows or operator-approved isolated loopback sources. No live discovery, crawl, provider call or external write is enabled.</div>
+      <form className="bd-form" onSubmit={saveProspectDiscoverySetup} key={`prospect-${prospectConfig.updatedAt || "new"}-${prospectConfig.enabled}-${prospectConfig.approvedSources.length}`}>
+        <h3>Approved-source discovery setup (default off)</h3>
+        <p className="bd-muted">Plain English: choose the kinds of local businesses to research, where they operate, which approved directory or feed rows may be read, and how much work may be queued. Nothing imports until you preview and select rows. Live public retrieval is a separate future activation and is not enabled in this private build.</p>
+        <div className="bd-grid">
+          <Field label="Target industries"><input name="targetIndustries" defaultValue={(prospectConfig.targetIndustries || []).join(", ")} placeholder="Home Services, Retail" /></Field>
+          <Field label="Service area"><input name="serviceArea" defaultValue={prospectConfig.serviceArea} placeholder="Demo County" /></Field>
+          <Field label="Exclusions"><input name="exclusions" defaultValue={prospectConfig.exclusions} placeholder="Names to never import" /></Field>
+          <Field label="Rows per source limit"><input {...numberInputWheelProps} name="maxRowsPerSource" type="number" min="1" max="25" defaultValue={prospectConfig.maxRowsPerSource} /></Field>
+          <Field label="Source type"><select name="sourceType" defaultValue={prospectPrimarySource.type || "directory-feed"}><option value="directory-feed">Directory/feed rows</option><option value="referral-inbox">Referral inbox rows</option><option value="manual-csv">Manual CSV rows</option><option value="manual-url">Manual business website URL</option><option value="inbound-export">Inbound request export rows</option></select></Field>
+          <Field label="Feed format"><select name="sourceFormat" defaultValue={prospectPrimarySource.format || "csv"}><option value="csv">CSV</option><option value="json">JSON feed</option><option value="html">Simple HTML directory</option></select></Field>
+        </div>
+        <Field label="Approved isolated source URLs, one per line"><textarea name="sourceUrls" rows="3" defaultValue={prospectSourceUrls} placeholder="http://127.0.0.1:43981/directory.csv" /></Field>
+        <Field label="Manual CSV or referral rows (optional; fictional .example data only)"><textarea name="manualCsv" rows="5" defaultValue={prospectManualCsv} placeholder="name,industry,servicearea,website,email,referralpartner,fact,observedat" /></Field>
+        <div className="bd-grid">
+          <label className="bd-check"><input name="permissionConfirmed" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.permissionConfirmed)} /> I confirmed each source permits read-only use and checked robots/limits</label>
+          <label className="bd-check"><input name="sourcesApproved" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.operatorApproved)} /> I explicitly approve these sources for preview</label>
+          <label className="bd-check"><input name="retrieveWebsites" type="checkbox" defaultChecked={prospectConfig.retrieveWebsites !== false} /> Retrieve business website evidence through local Fleet workers</label>
+          <label className="bd-check"><input name="enabled" type="checkbox" defaultChecked={prospectConfig.enabled} /> Enable approved-source discovery</label>
+          <label className="bd-check"><input name="operatorApproved" type="checkbox" defaultChecked={prospectConfig.operatorApproved} /> I approve running previews after reviewing this setup</label>
+          <label className="bd-check"><input name="scheduleEnabled" type="checkbox" defaultChecked={prospectConfig.schedule?.enabled} /> Use the schedule below for due checks while the app is open</label>
+          <Field label="Schedule interval minutes"><input {...numberInputWheelProps} name="intervalMinutes" type="number" min="60" max="10080" defaultValue={prospectConfig.schedule?.intervalMinutes || 1440} /></Field>
+          <label className="bd-check"><input name="schedulePaused" type="checkbox" defaultChecked={prospectConfig.schedule?.paused} /> Pause scheduled discovery</label>
+        </div>
+        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" onClick={previewApprovedProspects} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length}>Import selected approved rows</button></div>
+        <p className="bd-muted">Empty, offline, stale or failed results are shown honestly. Retrieval jobs are bounded, read-only, deduplicated and queued for trusted local Fleet workers; no paid AI, external inference, outreach or send occurs. Future live use requires separate operator activation, source permission review, production safeguards and deployment prerequisites.</p>
+      </form>
+      {prospectPreview ? <div className="bd-form"><h3>Approved-source preview</h3>
+        <p className="bd-muted">{prospectPreview.offline ? `Offline/queued: ${prospectPreview.queuedJobs.length} worker job(s) waiting. ` : ""}{prospectPreview.empty ? "Empty result: no rows met the approved source parse. " : `${prospectPreview.rows.length} rows analyzed. `}{prospectPreview.staleCount ? `${prospectPreview.staleCount} row(s) have stale evidence. ` : ""}{prospectPreview.aiInference?.label}</p>
+        {prospectPreview.warnings?.length ? <p className="bd-warning">{prospectPreview.warnings.join("; ")}</p> : null}
+        {prospectPreview.rows.length ? <div className="bd-table-wrap"><table><thead><tr><th>Approve import</th><th>Business/source</th><th>Evidence and gaps</th><th>Research priority, intent and one next step</th></tr></thead><tbody>{prospectPreview.rows.map((row) => <tr key={row.key}>
+          <td><input aria-label={`Approve import for ${row.name}`} type="checkbox" checked={Boolean(prospectSelected[row.key])} disabled={!row.importable} onChange={(event) => setProspectSelected({ ...prospectSelected, [row.key]: event.target.checked })} /></td>
+          <td><strong>{row.name}</strong><br />{row.industry} · {row.serviceArea}<br />{row.sourceAdapterLabel}<br />{row.sourceUrl || row.website || "manual rows"}<br />{row.transport || row.sourceRetrievalStatus}</td>
+          <td><strong>{row.evidenceStrength}</strong>{row.supportedOpportunity ? " · supported customer-path opportunity" : " · no supported opportunity"}{row.evidenceLimits?.stale ? " · stale" : ""}{row.conflicts?.length ? ` · ${row.conflicts.join("; ")}` : ""}<br />{(row.evidence || []).slice(0, 3).map((item) => <span key={`${row.key}-${item.id}`}><br />{item.observedAt ? new Date(item.observedAt).toLocaleDateString() : "date missing"} · {item.sourceUrl}: {item.fact}{item.ownerQuestion ? ` Owner question: ${item.ownerQuestion}` : ""}</span>)}{row.missingInfo?.length ? <><br /><em>Missing/limits: {row.missingInfo.join("; ")}</em></> : null}</td>
+          <td><strong>{row.researchPriorityScore}/100 research priority</strong><br />{row.salesQualification}<br />Buyer intent: {row.buyerIntent}<br />{row.rankingReasons.join("; ")}<br /><strong>Next:</strong> {row.nextStep}{row.duplicate ? <><br />{row.duplicateReason || "Duplicate/already in pipeline."}</> : null}{row.suppressed ? <><br />Suppressed.</> : null}{row.errors?.length ? <><br />{row.errors.join("; ")}</> : null}</td>
+        </tr>)}</tbody></table></div> : <p className="bd-empty">No importable rows yet. If jobs are queued, start or recover a local worker and preview again; empty discovery is safe.</p>}
+      </div> : null}
+      <div className="bd-form"><h3>Built-in fictional source adapters</h3>{fictionalDiscoverySources().map((source) => <p key={source.id}><strong>{source.label}</strong> — {source.description}</p>)}
         <div className="bd-actions"><button type="button" onClick={loadDiscoveryPreview} disabled={state.paused}>Preview fictional sources</button><button type="button" onClick={importSelectedDiscoveryRows} disabled={state.paused || !discoveryPreview.length}>Import selected valid rows</button></div>
       </div>
       {discoveryPreview.length ? <div className="bd-table-wrap"><table><thead><tr><th>Select</th><th>Business</th><th>Source</th><th>Status</th><th>Explainable ranking and next step</th></tr></thead><tbody>{discoveryPreview.map((row) => <tr key={row.key}>
@@ -1476,7 +1693,7 @@ export default function BusinessDevelopment() {
           <td><strong>{row.analysis.researchPriorityScore}/100 research priority</strong><br />{row.analysis.rankingReasons.join("; ")}<br /><em>{row.analysis.qualificationNote}</em><br /><strong>Next:</strong> {row.analysis.nextAction}</td>
           <td><div className="bd-actions">
             {row.reviewStatus === "new" ? <><button type="button" onClick={() => approveFleetRow(row.key)} disabled={state.paused || !row.importable}>Approve</button><button type="button" className="secondary" onClick={() => skipFleetRow(row.key)}>Skip</button></> : null}
-            {org ? <><button type="button" className="secondary" onClick={() => generateReview(org)} disabled={state.paused}>Generate review</button><button type="button" className="secondary" onClick={() => createDraft(org)} disabled={state.paused}>Create editable draft</button></> : null}
+            {org ? <><button type="button" className="secondary" onClick={() => generateReview(org)} disabled={state.paused}>Generate review</button><button type="button" className="secondary" onClick={() => createDraft(org)} disabled={state.paused}>Create gated draft</button></> : null}
           </div></td>
         </tr>;
       })}</tbody></table></div> : <p className="bd-empty">No fleet candidates yet. Run a manual or due recurring simulation. Empty discovery is safe; no quota is filled with weak prospects.</p>}

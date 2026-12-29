@@ -1,4 +1,4 @@
-import { isSuppressed, isoNow, makeDraft, normalizeDomain, normalizeEmail, uid } from "./bizdevLogic";
+import { isSuppressed, isoNow, makeDraft, normalizeDomain, normalizeEmail, recommendedNext, uid } from "./bizdevLogic";
 
 export const OUTREACH_STATUSES = ["draft", "approved", "queued", "accepted", "delivered", "failed", "unknown", "suppressed"];
 export const OUTREACH_STOP_EVENTS = new Set(["reply", "optout", "bounce", "complaint", "booking", "conversion"]);
@@ -131,6 +131,10 @@ export function outreachEligibility(state, message, now = isoNow(), adapters = n
   if (stop) return { ok: false, final: true, reason: `${stop.type}-stop`, event: stop };
   if (["suppressed", "rejected", "booked", "converted"].includes(org.status)) return { ok: false, final: true, reason: `organization-${org.status}` };
   if (org.interested || org.reviewRequested) return { ok: false, final: true, reason: "reply-or-review-request-stop" };
+  const nextAction = recommendedNext(state, org, now);
+  if (!["warm-introduction", "prepare-assessment", "review-warm-draft", "review-draft"].includes(nextAction.nextActionKey)) {
+    return { ok: false, final: true, reason: `evidence-gate-${nextAction.nextActionKey || "insufficient"}` };
+  }
   const prior = priorMessage(state, message);
   if (prior && prior.status !== "delivered") return { ok: false, final: false, reason: "prior-confirmed-simulated-send-missing" };
   const due = Date.parse(message.scheduledFor || "") <= Date.parse(now);
@@ -188,6 +192,10 @@ export function createOutreachSequence(state, organizationId, now = isoNow()) {
     throw new Error("This business already has an active supervised outreach sequence.");
   }
   if (org.interested || org.reviewRequested) throw new Error("Interested or requested-review businesses go to the review lane, not an outreach sequence.");
+  const nextAction = recommendedNext(next, org, now);
+  if (!["warm-introduction", "prepare-assessment", "review-warm-draft", "review-draft"].includes(nextAction.nextActionKey)) {
+    throw new Error(`Cannot create outreach: ${nextAction.step}. A contact address or score alone never qualifies a buyer.`);
+  }
   const sender = "larry@smartwebadvisors.example";
   const probe = { organizationId, recipient: contact.email, sender, scheduledFor: now, step: 1, status: "draft", attempts: 0 };
   const eligibility = outreachEligibility(next, probe, now);

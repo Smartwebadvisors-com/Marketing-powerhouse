@@ -271,11 +271,13 @@ function completeJob(store, completion = {}, now = new Date().toISOString()) {
     job.status = "succeeded";
     job.completedAt = now;
     job.result = completion.result && typeof completion.result === "object" ? completion.result : {};
-    const qualityReview = reviewAiOutput(job.result, job.capability);
+    const qualityReview = job.capability === "prospect-evidence-retrieval"
+      ? { status: "not-applicable-deterministic-retrieval", findings: [], checkedAt: now, gate: "deterministic-no-ai-output" }
+      : reviewAiOutput(job.result, job.capability);
     job.result = { ...job.result, qualityReview };
     job.route = completion.route && typeof completion.route === "object" ? completion.route : null;
     job.model = compact(completion.model);
-    job.error = qualityReview.status === "passed" ? "" : `quality review required: ${qualityReview.findings.join("; ")}`;
+    job.error = qualityReview.status === "passed" || qualityReview.status === "not-applicable-deterministic-retrieval" ? "" : `quality review required: ${qualityReview.findings.join("; ")}`;
     audit(store, "job-succeeded", { jobId: job.id, workerId: job.workerId, model: job.model, quality: qualityReview.status }, now);
   } else {
     const error = compact(completion.error) || "worker failed";

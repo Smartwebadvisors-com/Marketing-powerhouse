@@ -1,4 +1,4 @@
-import { seedDemoState, complimentaryReview, comprehensiveAssessment } from './bizdevLogic';
+import { seedDemoState, complimentaryReview, comprehensiveAssessment, recommendedNext, scoreOrganization } from './bizdevLogic';
 import {
   fictionalDiscoverySources,
   previewDiscoveryCandidates,
@@ -18,6 +18,7 @@ import {
   releaseReadinessAudit,
   buildAggregatePaidIntake,
 } from './bizdevWorkflow';
+import { createOutreachSequence, outreachEligibility } from './bizdevOutreach';
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -40,6 +41,61 @@ test('fictional discovery adapters import selected rows with source tracking and
   expect(riverbend.firstSource).toBe('fixture-chamber-directory');
   expect(riverbend.sourceNote).toBe('fixture row chamber-104');
   expect(state.evidence.find((item) => item.organizationId === riverbend.id).retrievalStatus).toBe('fixture-not-retrieved');
+});
+
+test('walkthrough qualification separates research priority from drafts and buyer qualification', () => {
+  const state = seedDemoState();
+  const previewRows = previewDiscoveryCandidates(seedDemoState(), fictionalDiscoverySources()[0].candidates);
+  expect(previewRows.find((row) => row.key === 'riverbend-plumbing')).toMatchObject({ nextActionKey: 'review-opportunity' });
+  expect(previewRows.find((row) => row.key === 'northstar-books')).toMatchObject({ nextActionKey: 'collect-evidence' });
+  const result = runFictionalDiscovery(state, fictionalDiscoverySources().map((source) => source.id), '2026-02-02T14:00:00.000Z');
+  expect(result.run.imported).toBe(3);
+  const byName = (name) => state.organizations.find((org) => org.name === name);
+
+  const riverbend = byName('Riverbend Plumbing');
+  const riverbendScore = scoreOrganization(state, riverbend);
+  expect(riverbendScore.total).toBeGreaterThanOrEqual(60);
+  expect(riverbendScore.evidenceSufficiency).toBe('supported-opportunity');
+  const riverbendNext = recommendedNext(state, riverbend);
+  expect(riverbendNext.nextActionKey).toBe('review-opportunity');
+  expect(riverbendNext.step).toMatch(/Review the supported opportunity/);
+  expect(riverbendNext.step).not.toMatch(/draft|email/i);
+  expect(JSON.stringify(riverbendNext)).not.toMatch(/lost sales/i);
+
+  const harborlight = byName('Harborlight Rehab');
+  const harborlightNext = recommendedNext(state, harborlight);
+  expect(harborlightNext.nextActionKey).toBe('warm-introduction');
+  expect(harborlightNext.step).toMatch(/warm introduction/);
+  expect(harborlightNext.buyerIntent).toBe('unverified-referral');
+  expect(harborlightNext.step).not.toMatch(/cold pitch|email draft/i);
+
+  const northstar = byName('Northstar Books');
+  const northstarScore = scoreOrganization(state, northstar);
+  expect(northstarScore.total).toBeGreaterThanOrEqual(40);
+  expect(northstarScore.evidenceSufficiency).not.toBe('supported-opportunity');
+  const northstarNext = recommendedNext(state, northstar);
+  expect(northstarNext.nextActionKey).toBe('collect-evidence');
+  expect(northstarNext.step).toBe('Collect evidence');
+  expect(northstarNext.reason).toMatch(/contact address or score alone never qualifies/i);
+  expect(northstarNext.step).not.toMatch(/draft|email/i);
+  expect(northstarNext.contactQualifiesBuyer).toBe(false);
+  expect(northstarNext.scoreQualifiesBuyer).toBe(false);
+  expect(() => createOutreachSequence(state, northstar.id, '2026-02-02T15:00:00.000Z')).toThrow(/contact address or score alone never qualifies|Collect evidence/);
+});
+
+test('conflicting imported evidence consistently routes to reconciliation before drafts or outreach', () => {
+  const state = seedDemoState();
+  state.organizations.unshift({ id: "conflictcase", name: "Conflict Case Services", industry: "Home Services", branch: "Main", serviceArea: "Demo County", domain: "conflictcase.example", status: "new", evidenceReviewedAt: "2026-02-03T12:00:00.000Z", createdAt: "2026-02-03T12:00:00.000Z", updatedAt: "2026-02-03T12:00:00.000Z" });
+  state.contacts.push({ id: "conflictcontact", organizationId: "conflictcase", email: "owner@conflictcase.example", createdAt: "2026-02-03T12:00:00.000Z" });
+  state.evidence.push(
+    { id: "conflict-a", organizationId: "conflictcase", fact: "The booking path works and is clearly visible.", sourceUrl: "https://conflictcase.example/book", observedAt: "2026-02-03T12:00:00.000Z", retrievedAt: "2026-02-03T12:00:00.000Z", extractionStatus: "observed", gaps: "" },
+    { id: "conflict-b", organizationId: "conflictcase", fact: "The booking path is broken and not visible in the current page.", sourceUrl: "https://conflictcase.example/status", observedAt: "2026-02-03T12:00:00.000Z", retrievedAt: "2026-02-03T12:00:00.000Z", extractionStatus: "observed", gaps: "" }
+  );
+  const org = state.organizations.find((item) => item.id === "conflictcase");
+  const next = recommendedNext(state, org, "2026-02-03T14:00:00.000Z");
+  expect(next.nextActionKey).toBe("reconcile-evidence");
+  expect(outreachEligibility(state, { organizationId: "conflictcase", recipient: "owner@conflictcase.example", sender: "larry@smartwebadvisors.example" }, "2026-02-03T14:00:00.000Z")).toMatchObject({ ok: false, reason: "evidence-gate-reconcile-evidence" });
+  expect(() => createOutreachSequence(state, "conflictcase", "2026-02-03T14:00:00.000Z")).toThrow(/Reconcile conflicting evidence/);
 });
 
 test('discovery honors suppression and never imports suppressed fictional rows', () => {

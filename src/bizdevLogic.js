@@ -1,3 +1,6 @@
+import prospectQualification from "./prospectQualification.cjs";
+import prospectSourcesCore from "./prospectSourcesCore.cjs";
+
 export const BIZDEV_VERSION = 1;
 export const BIZDEV_SERVER_LIMIT_BYTES = 25 * 1024 * 1024;
 export const BIZDEV_CLIENT_LIMIT_BYTES = 20 * 1024 * 1024;
@@ -343,7 +346,7 @@ function stableRecordKey(item, index, collection = "") {
 }
 
 const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches", "outreachMessages", "outbox", "outreachEvents", "outreachAudit", "simulatedCrmRecords", "simulatedWebhookEvents", "simulatedBookingEvents", "discoveryRuns", "consultations", "checkoutOrders", "paymentEvents", "fleetCandidates", "fleetDiscoveryRuns", "fleetRoutingSnapshots"];
-const TIMESTAMP_KEYS = new Set(["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"]);
+const TIMESTAMP_KEYS = new Set(["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt", "evidenceReviewedAt"]);
 const ADDITIVE_DISPLAY_KEYS = new Set(["requestedService"]);
 let canonicalSeedCache = null;
 
@@ -647,7 +650,7 @@ export function seedDemoState() {
     connectionStatus: "Demo",
   };
   state.organizations = [
-    demoOrganization("solidrockcontracting", "Solid Rock Contracting", "Home Services", "Main", { source: "manual-url" }),
+    { ...demoOrganization("solidrockcontracting", "Solid Rock Contracting", "Home Services", "Main", { source: "manual-url" }), evidenceReviewedAt: isoNow(), evidenceReviewedBy: "demo operator evidence review" },
     demoOrganization("bluelanterncafe", "Blue Lantern Cafe", "Food & Beverage", "Downtown", { source: "manual-url" }),
     demoOrganization("cedarhilladvisors", "Cedar Hill Advisors", "Professional Services", "Main", { source: "referral", referralPartner: "Demo Referral Partner" }),
     demoOrganization("harborlaw", "Harbor Law Firm", "Professional Services", "Main", { source: "manual-url" }),
@@ -811,7 +814,7 @@ export function scoreOrganization(state, org) {
   else if (org.industry) add("serviceFit", 25, 12.5, "half", "Industry is known but is outside the approved or confirmed focus.", []);
   else add("serviceFit", 25, 0, "zero", "Industry is unknown.", []);
 
-  const opportunity = ev.find((item) => item.insight.analysis.scoringEligible);
+  const opportunity = ev.find((item) => item.insight.analysis.scoringEligible && prospectSourcesCore.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
   if (opportunity && opportunity.confidence === "high") add("observedOpportunity", 30, 30, "full", "A dated, source-backed observed opportunity is recorded.", [opportunity.id]);
   else if (opportunity) add("observedOpportunity", 30, 15, "half", "An observed opportunity is recorded but needs confirmation.", [opportunity.id]);
   else {
@@ -888,15 +891,39 @@ export function findDuplicateGroups(state) {
   return groups;
 }
 
-export function recommendedNext(state, org) {
-  if (org.reviewRequested || org.inbound) return { step: "Prepare the requested complimentary review", reason: "Requested reviews come first.", owner: "Larry", date: isoNow().slice(0, 10) };
-  if (isSuppressed(state, org)) return { step: "Do not contact", reason: "A suppression or opt-out is active.", owner: "Larry", date: isoNow().slice(0, 10) };
+export function recommendedNext(state, org, now = isoNow()) {
+  const { decideProspectNext, evidenceAgeDays } = prospectQualification;
   const score = scoreOrganization(state, org);
-  if (score.blocked) return { step: "Review exclusion", reason: "An exclusion blocks outreach regardless of score.", owner: "Larry", date: isoNow().slice(0, 10) };
-  const draft = state.drafts.find((d) => d.organizationId === org.id && d.status !== "rejected");
-  if (draft) return { step: "Review the draft invitation", reason: "A local draft exists and approving it never sends it.", owner: "Larry", date: isoNow().slice(0, 10) };
-  if (score.total < 40) return { step: "Ask for more evidence", reason: "The transparent score lacks enough supported evidence.", owner: "Larry", date: isoNow().slice(0, 10) };
-  return { step: "Create a concise email draft", reason: "The record is contactable and has a supported observation.", owner: "Larry", date: isoNow().slice(0, 10) };
+  const ev = evidenceFor(state, org.id).map((item) => ({ ...item, insight: evidenceInsights(item) }));
+  const supportedEvidence = ev.filter((item) => item.insight.analysis.scoringEligible && prospectSourcesCore.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
+  const freshest = Math.min(...supportedEvidence.map((item) => evidenceAgeDays(item.observedAt || item.retrievedAt, now)), Infinity);
+  const supportedOpportunity = score.evidenceSufficiency === "supported-opportunity";
+  const decision = decideProspectNext({
+    reviewRequested: org.reviewRequested,
+    inbound: org.inbound,
+    suppressed: isSuppressed(state, org),
+    excluded: isExcluded(state, org) || score.blocked,
+    referralPartner: org.referralPartner,
+    hasDraft: state.drafts.some((draft) => draft.organizationId === org.id && draft.status !== "rejected"),
+    supportedOpportunity,
+    missingEvidence: !supportedOpportunity,
+    evidenceStale: supportedOpportunity && freshest > 90,
+    conflictingEvidence: evidenceConflicts(ev).length > 0,
+    score: score.total,
+    humanReviewed: Boolean(org.evidenceReviewedAt || org.evidenceReviewedByOperatorAt),
+  });
+  return {
+    step: decision.step,
+    reason: decision.reason,
+    owner: "Larry",
+    date: isoNow().slice(0, 10),
+    nextActionKey: decision.nextActionKey,
+    evidenceGate: decision.evidenceGate,
+    buyerIntent: decision.buyerIntent,
+    salesQualification: decision.salesQualification,
+    contactQualifiesBuyer: false,
+    scoreQualifiesBuyer: false,
+  };
 }
 
 function clientFacingEvidenceFact(value) {
@@ -1473,13 +1500,7 @@ export function contributionSummary(jobs = []) {
 }
 
 function evidenceConflicts(ev) {
-  const conflicts = [];
-  const positive = ev.filter((item) => /works|clear|visible|strong|publishes|explains/i.test(item.fact || ""));
-  const negative = ev.filter((item) => /missing|broken|not visible|unclear|no longer|contradicts/i.test(item.fact || ""));
-  positive.forEach((a) => negative.forEach((b) => {
-    if (a.id !== b.id) conflicts.push({ type: "possible-contradiction", evidenceIds: [a.id, b.id], note: "Positive and negative observations may conflict; operator review required." });
-  }));
-  return conflicts;
+  return prospectQualification.evidenceConflicts(ev);
 }
 
 export function comprehensiveAssessment(state, org, intake = {}) {
