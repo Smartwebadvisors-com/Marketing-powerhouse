@@ -629,7 +629,7 @@ function validDecisionInsight(evidenceId = "ev-model", route = true) {
     evidenceRef: evidenceId,
     hypothesis: route ? "Customers may abandon after starting the route." : "The next step may never have been offered in the first reply.",
     alternativeExplanation: route ? "Alternatively, customers might continue by phone or another channel." : "Alternatively, the next step could have been clearly offered but hard to complete.",
-    questionOrTest: route ? "Ask whether one recent customer continued by phone or another channel after starting the route." : "Ask what happened immediately after the first reply in one redacted example.",
+    questionOrTest: route ? "Ask whether one recent customer continued by phone or another channel after starting the route." : "Ask whether the first reply offered a next step in one redacted example.",
     answerDependentChange: route ? "If they abandoned, investigate completion friction; if they switched channels, measure channel switching before changing placement." : "If no next step was offered, revise the reply; if completion was hard, simplify that step.",
   };
 }
@@ -1339,7 +1339,7 @@ test("M2.9 decision insights distinguish useful alternatives redundancy sparse e
     evidenceRef: "ev-inbound",
     hypothesis: "The customer may have been unsure what the offer includes.",
     alternativeExplanation: "Alternatively, the reply could have omitted the next step.",
-    questionOrTest: "Ask for one redacted inquiry and the first reply.",
+    questionOrTest: "Ask whether the first reply offered a next step in one redacted example.",
     answerDependentChange: "If the offer was unclear, clarify the page; if the next step was missing, revise the reply.",
   };
   const repetitiveResult = mpAdapter.validateNarrowContribution(repetitive, intakeInput);
@@ -1652,7 +1652,7 @@ test("direct decision-insight objects are accepted without requiring protected r
     const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", sourceUrl: "manual://owner" }], organization: { name: "Fictional Inbound Co" }, consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] } });
     expect(result.executedInference).toBe(true);
     expect(result.modelReview.contribution).toMatchObject({ kind: "decisionInsight", validated: true, actuallyUsed: true });
-    expect(result.output.decisionInsight.questionOrTest).toMatch(/what happened immediately after the first reply/i);
+    expect(result.output.decisionInsight.questionOrTest).toMatch(/whether the first reply offered a next step/i);
     expect(result.output.intakeSupport.evidenceRequest).toMatch(/redacted|personal details removed/i);
     expect(result.output.recommendations[0].description).toMatch(/redacted inquiry|first reply/i);
   } finally {
@@ -1864,6 +1864,35 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
 
 
 
+test("M4.2 decision-insight fixtures reject repeated actions vague tests and verbose fields without hardcoding businesses", () => {
+  const input = {
+    assessmentType: "complimentary",
+    contributionKind: "decisionInsight",
+    evidence: [{ id: "ev-route", fact: "A customer started the request route, but completion and any later contact channel are not linked." }],
+    consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] },
+  };
+  const valid = validDecisionInsight("ev-route", true);
+  expect(mpAdapter.validateNarrowContribution(valid, input)).toMatchObject({ valid: true, semanticallyValid: true});
+
+  const repeatedActions = { ...valid, answerDependentChange: "If the first answer is true, measure completion; otherwise, measure completion." };
+  const repeatedResult = mpAdapter.validateNarrowContribution(repeatedActions, input);
+  expect(repeatedResult.valid).toBe(false);
+  expect(repeatedResult.errors.join(" ")).toMatch(/materially different next actions|opposite answers/i);
+
+  const vagueTest = { ...valid, questionOrTest: "Test the customer route." };
+  const vagueResult = mpAdapter.validateNarrowContribution(vagueTest, input);
+  expect(vagueResult.valid).toBe(false);
+  expect(vagueResult.errors.join(" ")).toMatch(/whether\/if\/which|explicit comparison/i);
+
+  const verbose = { ...valid, hypothesis: "Customers may abandon after starting the route because the next step feels uncertain, extra effort is required, the owner has not explained what happens next, and the visitor cannot tell whether continuing is worthwhile." };
+  const verboseResult = mpAdapter.validateNarrowContribution(verbose, input);
+  expect(verboseResult.valid).toBe(false);
+  expect(verboseResult.errors.join(" ")).toMatch(/concise final report budget/i);
+
+  const abstention = { status: "insufficient-evidence", rationale: "The evidence does not show a further decision discriminator beyond the report.", unresolvedDecision: "", evidenceRef: "", hypothesis: "", alternativeExplanation: "", questionOrTest: "", answerDependentChange: "" };
+  expect(mpAdapter.validateNarrowContribution(abstention, input)).toMatchObject({ valid: true, semanticallyValid: true, addedValue: false });
+});
+
 test("M2.9 retry can coherently blank a contradictory abstention without promoting it to advice", async () => {
   const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m29-abstain-retry-skills-"));
   writeExactMpFixture(mpRoot);
@@ -2003,6 +2032,7 @@ test("OpenAI-compatible loopback inference sends the exact assessment JSON schem
     expect(requestBody.response_format.json_schema.schema.required).toEqual(["decisionInsight"]);
     expect(requestBody.response_format.json_schema.schema.properties.decisionInsight.properties.proposal.required).toEqual(["rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"]);
     expect(requestBody.response_format.json_schema.schema.properties.decisionInsight.properties.abstention.required).toEqual(["rationale"]);
+    expect(requestBody.response_format.json_schema.schema.properties.decisionInsight.properties.proposal.properties.answerDependentChange.maxLength).toBe(220);
     expect(requestBody.response_format.json_schema.schema.properties.workflowCoverage).toBeUndefined();
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
@@ -2065,6 +2095,8 @@ test("M4.2 decision-insight retries target missing discriminator and uncertainty
     const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence, organization: { name: "Retry Guidance Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
     expect(calls).toBe(2);
     expect(prompts[0]).toContain("every proposal key is present and nonblank");
+    expect(prompts[0]).toContain("unresolvedDecision at most about 100 characters");
+    expect(prompts[0]).toContain("compact if/otherwise shape");
     expect(prompts[1]).toMatch(/Question\/test correction/);
     expect(prompts[1]).toMatch(/Hypothesis\/alternative correction/);
     expect(result.executedInference).toBe(true);

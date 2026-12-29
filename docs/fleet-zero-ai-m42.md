@@ -103,7 +103,7 @@ npm run benchmark:m42:qwen -- --report=m42-qwen-report.json
 npm run benchmark:m42:content -- --report=m42-content-report.json
 ```
 
-The consulting benchmark defaults to `qwen2.5:7b-instruct,qwen2.5:14b-instruct` and runs the existing two-run-per-business, sparse/rich fixed-seed assessment benchmark for each model. The content benchmark runs two fixed-seed fictional content brief, social plan and structured-output cases per model and reports validity, unsupported claims, abstention, formatting, speed and repeatability separately. Override `MP_BENCHMARK_MODELS` only with already-installed local models. Valid abstention remains acceptable; invalid output and missing loopback execution fail. These benchmarks do not download models or send private evidence externally.
+The consulting benchmark defaults to `qwen2.5:7b-instruct,qwen2.5:14b-instruct` and runs the existing two-run-per-business, sparse/rich fixed-seed assessment benchmark for each model. The content benchmark runs two fixed-seed fictional content brief, social plan and structured-output cases per model and reports validity, unsupported claims, abstention, formatting, speed and repeatability separately. Override `MP_BENCHMARK_MODELS` only with already-installed local models. Valid abstention remains acceptable; invalid output and missing loopback execution fail. Decision-insight prompts and validators now use concise per-field report budgets, explicit whether/if/which or comparison discriminators, and materially different if/otherwise next actions. These benchmarks do not download models or send private evidence externally.
 
 
 ## Repository inventory
