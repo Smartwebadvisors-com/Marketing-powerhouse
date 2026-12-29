@@ -444,7 +444,6 @@ export function analyzeFleetCandidateEvidence(candidate) {
   if (!compact(candidate.email) && !compact(candidate.phone) && !compact(candidate.website)) gaps.push("missing contact route");
   const conflicts = positiveNegativeConflicts(evidence);
   const supported = evidence.filter((item) => item.reportable);
-  const industryFit = compact(candidate.industry) && compact(candidate.industry).toLowerCase() === compact(candidate.configIndustry || candidate.industry).toLowerCase();
   let score = 0;
   const reasons = [];
   if (candidate.industryMatchesFilter) { score += 20; reasons.push("industry matches the configured filter"); } else reasons.push("industry does not match the configured filter");
