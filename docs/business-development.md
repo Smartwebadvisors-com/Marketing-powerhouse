@@ -247,7 +247,7 @@ Explicit launch blockers after a passing pilot:
 - No external mail, booking, CRM, webhook or live outreach provider is authorized or connected.
 - Production migration, real client data, live sending, DNS/deployment and provider writes remain blocked pending separate review and approval.
 
-Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13, Milestone 3 simulated outreach sits on the pilot, Milestone 2.6 sits on that preserved chain, Milestone 2.7 sits on Milestone 2.6, the 2.7 prose follow-up sits on 2.7, Milestone 2.8 sits on that follow-up, and Milestone 2.9 sits on Milestone 2.8 without merging or reordering it.
+Stack fit: the open review chain is intentionally cumulative. PR #5 supplies the review-queue foundation, #6 the assessment workflow, #8 exact adapter/report corrections, #9 canonical client documents, #10 presentation/readiness, #11 branding/invitation/model discovery, #12 local AI quality gating, and #13 dedupe/capacity/consulting-value hardening. The private-pilot follow-up sits on top of #13, Milestone 3 simulated outreach sits on the pilot, Milestone 2.6 sits on that preserved chain, Milestone 2.7 sits on Milestone 2.6, the 2.7 prose follow-up sits on 2.7, Milestone 2.8 sits on that follow-up, and Milestone 2.9 sits on Milestone 2.8. The focused 2.9 contract correction sits on 2.9, and Milestone 3.0 evidence synthesis sits on that correction without merging or reordering them.
 
 
 
@@ -341,7 +341,7 @@ The exact legacy generated owner question `Which form fields do homeowners compl
 
 Distilled replay rows cover the attached Windows outputs without prompts, raw attachments, telemetry or report images: four Inbound empty-contract failures and four Solid contradictory/truncated-abstention attempts. Additional controls cover valid abstentions with absent fields, safe rationale paraphrases, long grounded rationales, truncated rationales, conflicting outcomes, useful proposals, redundant proposals and unsafe customer-behavior claims. Controlled Ollama-format tests capture both attempts for intake-only and non-intake inputs and build fixture answers from the received schema rather than using a prebuilt top-level answer.
 
-Repeatable Windows 7B benchmark — two runs per fictional Main company, fixed seed 42, temperature 0.1, 8192 context, 700 complimentary output tokens:
+Repeatable Windows 7B benchmark — two runs per fictional Main company in each sparse/enriched condition (eight total), fixed seed 42, temperature 0.1, 8192 context, 700 complimentary output tokens:
 
 ```bat
 set MP_MODEL_ENDPOINT=http://127.0.0.1:11434/api/generate
@@ -349,10 +349,22 @@ set MP_MODEL_NAME=qwen2.5:7b-instruct
 set MP_MODEL_TIMEOUT_MS=180000
 rem Set MP_PLUGIN_PATH and BGA_RUNTIME_PATH to the authorized local package paths first.
 node scripts\check-mp-model-readiness.cjs
-node scripts\check-m27-qwen-benchmark.cjs --report=m29-qwen-report.json
+node scripts\check-m27-qwen-benchmark.cjs --report=m30-qwen-report.json
 ```
 
-Exit `0` means all four live loopback runs actually used validated added-value decision insights. Exit `2` means MP skills were not loaded. Exit `3` honestly reports fallback, redundancy or an explicit insufficient-evidence/no-improvement outcome; none of those is a pass. Inspect `classification`, `actuallyUsed`, `novel`, `consultingValue`, `valueReasons`, `attemptReviews` and request/response hashes in the JSON. This benchmark verifies only these fictional cases and this application configuration.
+Exit `0` means every live loopback run executed, was format-compatible and was semantically valid; accepted proposals and valid abstentions are reported separately. Exit `2` means MP skills were not loaded. Exit `3` means at least one run did not execute loopback inference or produced format-incompatible/semantically invalid output. A valid abstention is not a failure and must never be forced into acceptance. Inspect `classification`, `actuallyUsed`, `abstention`, `clientVisibleAddedValue`, `deterministicClientValue`, `attemptReviews` and request/response hashes separately.
+
+## Milestone 3.0 cross-record evidence synthesis
+
+Milestone 3.0 responds to controlled Windows evidence where sparse records produced valid abstentions but enriched records still produced contradictory/truncated abstentions and no client-visible improvement. The complimentary structured response now uses separate `proposal` and `abstention` objects inside `decisionInsight`; the objects are mutually exclusive and private drafting budgets are larger than final client-report budgets. Complete sentences are condensed only at sentence boundaries. Truncated, vague, conflicting, repetitive, unsupported or mixed outcome/proposal fields remain invalid. Schema-constrained controls verify both attempts for intake-only and customer-route inputs.
+
+Deterministic evidence synthesis is now the protected fallback, not a static request for evidence the owner already supplied. It combines measurement-bearing owner-reported records across evidence IDs while preserving provenance, confidence, time windows, denominators, unknown outcomes and cross-channel linkage uncertainty. Conflicting counts fail closed with a reconciliation instruction instead of producing advice. Incomplete measurement evidence asks only for the missing discriminator. Substantive owner facts update intake-only routing and server-side built-in advice so the model and client report do not ask for the same facts again.
+
+For generalized scheduling-access evidence, the deterministic hypothesis distinguishes limited availability from phone preference and tests one clearly labeled after-work booking option before changing reply copy or buying leads; measurement uses unique bookings per inquiry across web and phone with source/deduplication and does not claim causality. For generalized attachment/channel evidence after a working mobile route, the hypothesis distinguishes completion friction from channel preference and tests submit-first/photos-later only after the mobile/no-submit diagnosis; measurement uses unique qualified appointments across phone and web with source/deduplication and does not add unlinked cohorts. These patterns key on evidence structure, never company names or fixture IDs. Sparse evidence keeps the honest missing-evidence report.
+
+Operator-only diagnostics expose deterministic synthesis type, evidence IDs, uncertainty/conflicts and the separate model metrics `formatCompatible`, semantic validity, abstention, client-visible added value and actual use. Client PDF/DOCX exports omit those internals. Enriched complimentary preview/PDF parity remains one page, Word uses the canonical blocks, the fixed consultation link is retained and text wordmark fallback remains while the final logo PNG is absent.
+
+Controlled validation is simulation rather than live Qwen: sparse loopback fixture proposals are accepted and used; enriched loopback fixture abstentions are valid but not used because deterministic synthesis already covers the useful decision test. Offline enriched reports still differ meaningfully because deterministic synthesis is client-visible. Browser regression covers one-page enriched preview/PDF/Word parity, edit/reload/immediate export, paid pagination, approval-without-send, simulated outreach reply-stop, operator/private separation, zero external resources and a mobile-readable canonical preview when the fixed-width PDF iframe would otherwise require horizontal scrolling.
 
 ## Milestone 3 simulated supervised outreach
 

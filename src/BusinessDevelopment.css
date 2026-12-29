@@ -99,4 +99,5 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .bd-paper-preview .bd-doc-heading { color: #17365d; font-weight: 800; font-size: 18px; margin-top: 18px; }
 .bd-paper-preview .bd-doc-emphasis { color: #17365d; font-weight: 750; font-style: italic; }
 .bd-paper-preview .bd-doc-bullet::before { content: "• "; }
-@media (max-width: 760px) { .bd-pdf-preview { height: 560px; } }
+.bd-mobile-paper-preview { display: none; }
+@media (max-width: 760px) { .bd-pdf-preview { display: none; } .bd-mobile-paper-preview { display: block; padding: 18px; overflow-wrap: anywhere; } }

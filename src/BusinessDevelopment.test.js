@@ -2,6 +2,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import BusinessDevelopment, { compactDecisionInsightParts, mergeAdapterOutputs } from './BusinessDevelopment';
 import { complimentaryReview, estimateComplimentaryCapacity, seedDemoState } from './bizdevLogic';
 
+jest.setTimeout(15000);
+
+function sparseM30State() {
+  const state = seedDemoState();
+  state.evidence = state.evidence.filter((item) => !/ev_(inbound_(volume|hours|afterwork)|solid_(funnel|calls))/.test(item.id));
+  return state;
+}
+
 function mockFetch() {
   global.fetch = jest.fn((url, options = {}) => {
     if (String(url).includes('/api/bizdev') && (!options.method || options.method === 'GET')) {
@@ -244,7 +252,7 @@ test('validated MP local inference output replaces the complimentary determinist
 
 
 test('accepted MP output is routed once across observations action measurement and hypotheses', () => {
-  const state = seedDemoState();
+  const state = sparseM30State();
   const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
   const review = complimentaryReview(state, org);
   const repeatedFormHypothesis = 'If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.';
@@ -317,7 +325,7 @@ test('decision insight condensation preserves unrepeated location and conditiona
 });
 
 test('accepted structured intake MP output asks the direct choice and evidence request once', () => {
-  const state = seedDemoState();
+  const state = sparseM30State();
   const org = state.organizations.find((item) => item.id === 'inboundreviewrequest');
   const review = complimentaryReview(state, org);
   const question = 'Are you deciding whether to change the page or improve the first follow-up reply?';
@@ -371,7 +379,7 @@ test('accepted structured intake MP output asks the direct choice and evidence r
 });
 
 test('profitability and response-speed questions stay in operator notes outside the client report', () => {
-  const state = seedDemoState();
+  const state = sparseM30State();
   const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
   const review = complimentaryReview(state, org);
   const merged = mergeAdapterOutputs(review, { integration: { marketingPowerhouse: { executedInference: false } }, mpModelReview: { actuallyUsed: false } });

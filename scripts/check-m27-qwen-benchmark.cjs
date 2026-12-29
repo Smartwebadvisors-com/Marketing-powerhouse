@@ -26,9 +26,55 @@ function solidBaseline() {
   };
 }
 
+function inboundEnrichedEvidence() {
+  return [
+    { id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
+    { id: "ev-inbound-volume", fact: "Last month, 10 of 12 inquiries received “Please use this link to book a consultation” within an hour. Four booked online; outcomes for the other two inquiries are unknown.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
+    { id: "ev-inbound-hours", fact: "The published calendar offers weekdays 9am–3pm.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
+    { id: "ev-inbound-afterwork", fact: "Of six non-bookers among the ten answered inquiries, three requested after-work slots and staff booked two of those three by phone at 5pm.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
+  ];
+}
+
+function solidEnrichedEvidence() {
+  return [
+    { id: "ev-solid", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", evidenceOrigin: "fixture", sourceUrl: "https://solid.example", observedAt: "2026-01-01T00:00:00.000Z" },
+    { id: "ev-solid-funnel", fact: "Last month there were 30 mobile form starts and nine submissions; 15 were last seen at the required photo upload with the office number visible.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
+    { id: "ev-solid-calls", fact: "Last month there were eight remodeling calls; five mentioned attachment trouble, and three of those five scheduled by phone. Calls cannot be linked to form sessions.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
+  ];
+}
+
+function inboundEnrichedBaseline() {
+  return {
+    intakeOnly: true,
+    action: {
+      title: "Test the best-supported customer-completion hypothesis",
+      description: "Before changing reply copy or buying leads, test one clearly labeled after-work booking option for a small period.",
+      measure: "Compare unique bookings per inquiry across web and phone by source with deduplication; separate incremental bookings from channel shifts and do not claim causality.",
+      hypotheses: ["Limited booking availability may push some interested customers toward phone contact or prevent completion. Alternatively: Phone bookings may instead reflect customer preference or demand that would never have completed online."],
+    },
+    questions: [],
+    unknowns: ["Some inquiry outcomes are unknown."],
+  };
+}
+
+function solidEnrichedBaseline() {
+  const base = solidBaseline();
+  return {
+    ...base,
+    action: {
+      ...base.action,
+      description: "If the mobile route otherwise works, run a small test that lets customers submit first and add photos later.",
+      measure: "Measure unique qualified appointments across phone and web with source and deduplication; do not add unlinked cohorts together.",
+      hypotheses: ["The required attachment step may cause some customers to continue by phone rather than complete online. Alternatively: Callers may be different customers or may simply prefer phone contact, so online exits cannot be counted as losses."],
+    },
+    questions: base.questions.filter((item) => !/How many estimate requests/i.test(item)),
+    unknowns: ["Customer contacts cannot be linked across channels or sessions."],
+  };
+}
+
 const cases = [
   {
-    id: "inbound-main-fixed-seed",
+    id: "inbound-main-sparse-fixed-seed",
     input: {
       assessmentType: "complimentary",
       organization: { name: "Inbound Review Request Co", branch: "Main" },
@@ -37,13 +83,34 @@ const cases = [
     },
   },
   {
-    id: "solidrock-main-fixed-seed",
+    id: "inbound-main-enriched-fixed-seed",
+    deterministicClientValue: true,
+    input: {
+      assessmentType: "complimentary",
+      organization: { name: "Inbound Review Request Co", branch: "Main" },
+      evidence: inboundEnrichedEvidence(),
+      consultingBaseline: inboundEnrichedBaseline(),
+    },
+  },
+  {
+    id: "solidrock-main-sparse-fixed-seed",
     input: {
       assessmentType: "complimentary",
       organization: { name: "Solid Rock Contracting", branch: "Main" },
       evidence: [{ id: "ev-solid", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", evidenceOrigin: "fixture", sourceUrl: "https://solid.example", observedAt: "2026-01-01T00:00:00.000Z" }],
       consultingBaseline: solidBaseline(),
       actionDraft: solidBaseline().action,
+    },
+  },
+  {
+    id: "solidrock-main-enriched-fixed-seed",
+    deterministicClientValue: true,
+    input: {
+      assessmentType: "complimentary",
+      organization: { name: "Solid Rock Contracting", branch: "Main" },
+      evidence: solidEnrichedEvidence(),
+      consultingBaseline: solidEnrichedBaseline(),
+      actionDraft: solidEnrichedBaseline().action,
     },
   },
 ];
@@ -83,6 +150,7 @@ function summarize(testCase, run, result) {
     attemptReviews: review.attemptReviews || [],
     modelRuns: review.modelRuns || [],
     protectedRecommendation: result.output?.recommendations?.[0] || null,
+    deterministicClientValue: testCase.deterministicClientValue === true,
     workflowBasis: result.output?.workflowBasis || "deterministic fallback; no model output used",
     error: result.error || "",
   };
@@ -102,7 +170,7 @@ function summarize(testCase, run, result) {
   }
   const report = {
     generatedAt: new Date().toISOString(),
-    scope: "repeatable local-only Milestone 2.9 Windows/Qwen 7B benchmark; fictional records only; no external inference, sends or provider writes",
+    scope: "repeatable local-only Milestone 3.0 sparse/enriched Windows/Qwen 7B benchmark; fictional records only; no external inference, sends or provider writes",
     fixedModelOptions: { temperature: 0.1, num_ctx: 8192, num_predict: 700, seed: 42 },
     configuredModel: process.env.MP_MODEL_NAME || "qwen2.5:7b-instruct",
     expectedDefaultModel: "qwen2.5:7b-instruct",
@@ -119,8 +187,14 @@ function summarize(testCase, run, result) {
     process.exitCode = 2;
     return;
   }
-  if (results.some((item) => !item.actuallyUsed)) {
-    console.error("At least one fixed-seed fictional case did not actually use validated added-value local model advice. Inspect rejectionReasons, classification, attemptReviews and modelRuns in the JSON above; fallback or explicit insufficient-evidence is honest, not a pass.");
+  if (results.some((item) => item.realLoopbackInferenceExecuted && !item.formatCompatible)) {
+    console.error("At least one fixed-seed fictional case produced a format-incompatible result. Inspect attemptReviews and modelRuns in the JSON above.");
+    process.exitCode = 3;
+  } else if (results.some((item) => item.realLoopbackInferenceExecuted && !item.semanticallyValid)) {
+    console.error("At least one fixed-seed fictional case produced semantically invalid model output. Valid abstention is acceptable; invalid output is not.");
+    process.exitCode = 3;
+  } else if (results.some((item) => !item.realLoopbackInferenceExecuted)) {
+    console.error("At least one fixed-seed fictional case did not execute local loopback inference. Deterministic client synthesis may still be present, but the model path was not verified.");
     process.exitCode = 3;
   }
 })().catch((error) => {

@@ -18,6 +18,12 @@ const m28ValidationReplay = require("./bizdevM28ValidationReplay.json");
 const m28WindowsReplay = require("./bizdevM28WindowsReplay.json");
 const m29WindowsReplay = require("./bizdevM29WindowsReplay.json");
 
+function sparseM30State() {
+  const state = seedDemoState();
+  state.evidence = state.evidence.filter((item) => !/ev_(inbound_(volume|hours|afterwork)|solid_(funnel|calls))/.test(item.id));
+  return state;
+}
+
 function listen(app) {
   return new Promise((resolve) => {
     const server = app.listen(0, "127.0.0.1", () => resolve(server));
@@ -504,7 +510,7 @@ test("canonical client document order is the export source and operator-only rea
 });
 
 test("generated Main complimentary reports remain one readable PDF page", async () => {
-  const state = seedDemoState();
+  const state = sparseM30State();
   const solid = state.organizations.find((item) => item.id === "solidrockcontracting");
   const inbound = state.organizations.find((item) => item.id === "inboundreviewrequest");
   const solidReview = complimentaryReview(state, solid);
@@ -1343,7 +1349,7 @@ test("M2.9 decision insights distinguish useful alternatives redundancy sparse e
   expect(repetitiveResult.errorStage).toBe("redundant-baseline");
 
   const unsupported = { ...useful, evidenceRef: "ev-missing" };
-  expect(mpAdapter.validateNarrowContribution(unsupported, intakeInput).errors.join(" ")).toMatch(/reference supplied evidence/i);
+  expect(mpAdapter.validateNarrowContribution(unsupported, intakeInput).errors.join(" ")).toMatch(/reference one to three supplied evidence/i);
   const inventedBehavior = { ...useful, hypothesis: "The customer did not reply because they disliked the service." };
   expect(mpAdapter.validateNarrowContribution(inventedBehavior, intakeInput).errors.join(" ")).toMatch(/labeled uncertain|invent customer behavior/i);
   const predictedOutcome = { ...useful, answerDependentChange: "If no next step was offered, revise the reply; this will increase qualified conversions." };
@@ -1890,12 +1896,16 @@ test("Ollama decision-insight format contract is identical on retry for intake a
   process.env.MP_PLUGIN_PATH = mpRoot;
   process.env.MP_MODEL_NAME = "fictional-local-test-model";
 
-  const schemaConstrainedPayload = (format, insight) => {
+  const schemaConstrainedPayload = (format, insight, mixed = false) => {
     const root = format?.required?.[0] || "";
-    const requiredFields = format?.properties?.[root]?.required || [];
-    const contribution = Object.fromEntries(requiredFields.map((field) => [field, ""]));
-    if (root === "decisionInsight") Object.assign(contribution, insight);
-    return { [root]: contribution };
+    const proposalRequired = format?.properties?.[root]?.properties?.proposal?.required || [];
+    const abstentionRequired = format?.properties?.[root]?.properties?.abstention?.required || [];
+    const proposal = Object.fromEntries(proposalRequired.map((field) => [field, ""]));
+    Object.assign(proposal, insight);
+    delete proposal.status;
+    const abstention = Object.fromEntries(abstentionRequired.map((field) => [field, ""]));
+    abstention.rationale = "The evidence does not show what happened after the customer started the route.";
+    return { [root]: mixed ? { proposal, abstention } : { proposal } };
   };
   const runContractCase = async ({ intakeOnly }) => {
     const requests = [];
@@ -1922,7 +1932,7 @@ test("Ollama decision-insight format contract is identical on retry for intake a
         requests.push(parsedBody.format);
         prompts.push(parsedBody.prompt || "");
         res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(schemaConstrainedPayload(parsedBody.format, calls === 1 ? conflicting : valid)) }));
+        res.end(JSON.stringify({ model: "fictional-local-test-model", response: JSON.stringify(schemaConstrainedPayload(parsedBody.format, valid, calls === 1)) }));
       });
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -1938,12 +1948,14 @@ test("Ollama decision-insight format contract is identical on retry for intake a
       expect(requests).toHaveLength(2);
       requests.forEach((format) => {
         expect(format.required).toEqual(["decisionInsight"]);
-        expect(format.properties.decisionInsight.required).toEqual(["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"]);
-        expect(format.properties.decisionInsight.properties.status.enum).toEqual(["propose-insight", "insufficient-evidence"]);
+        expect(format.properties.decisionInsight.required).toBeUndefined();
+        expect(format.properties.decisionInsight.properties.proposal.required).toEqual(["rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"]);
+        expect(format.properties.decisionInsight.properties.abstention.required).toEqual(["rationale"]);
+        expect(format.properties.decisionInsight.properties.status).toBeUndefined();
         expect(format.properties.intakeSupport).toBeUndefined();
         expect(format.properties.diagnosticStep).toBeUndefined();
       });
-      expect(prompts[0]).toContain("Status and fields are mutually exclusive");
+      expect(prompts[0]).toContain("never return both");
       expect(prompts[0]).toContain("Valid abstention shape example");
       expect(prompts[0]).toContain("Valid proposal shape example");
       expect(prompts[1]).toContain("Choose exactly one coherent outcome");
@@ -1985,7 +1997,8 @@ test("OpenAI-compatible loopback inference sends the exact assessment JSON schem
     expect(requestBody.response_format.type).toBe("json_schema");
     expect(requestBody.response_format.json_schema.strict).toBe(true);
     expect(requestBody.response_format.json_schema.schema.required).toEqual(["decisionInsight"]);
-    expect(requestBody.response_format.json_schema.schema.properties.decisionInsight.required).toEqual(["status", "rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"]);
+    expect(requestBody.response_format.json_schema.schema.properties.decisionInsight.properties.proposal.required).toEqual(["rationale", "unresolvedDecision", "evidenceRef", "hypothesis", "alternativeExplanation", "questionOrTest", "answerDependentChange"]);
+    expect(requestBody.response_format.json_schema.schema.properties.decisionInsight.properties.abstention.required).toEqual(["rationale"]);
     expect(requestBody.response_format.json_schema.schema.properties.workflowCoverage).toBeUndefined();
   } finally {
     process.env.MP_MODEL_ENDPOINT = "";
@@ -2320,7 +2333,7 @@ test("report titles balance wrapping and client-facing export text removes marku
 });
 
 test("accepted MP merge with repeated hypotheses stays on one logo-present PDF page", async () => {
-  const state = seedDemoState();
+  const state = sparseM30State();
   const org = state.organizations.find((item) => item.id === "solidrockcontracting");
   const review = complimentaryReview(state, org);
   const repeatedFormHypothesis = "If the existing contact path uses a form, simplify inputs to project type, location and timeline, then verify whether qualified completion improves.";
@@ -2364,5 +2377,102 @@ test("accepted MP merge with repeated hypotheses stays on one logo-present PDF p
     expect(/\/Subtype \/Image/.test(pdf.toString("latin1"))).toBe(true);
   } finally {
     delete process.env.SWA_REPORT_LOGO_PATH;
+  }
+});
+
+test("M3 decision-insight schema accepts complete long abstentions and multi-evidence proposals without promotion", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m30-schema-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  const longAbstention = "The evidence does not show what happened after the first reply, and the built-in report already explains the only decision distinction, evidence request and next-step branching that can currently be supported without inventing customer behavior or owner availability.";
+  expect(longAbstention.length).toBeGreaterThan(240);
+  let mode = "abstain";
+  const server = await runFixtureModelServer(() => {
+    if (mode === "abstain") return { decisionInsight: { abstention: { rationale: longAbstention } } };
+    const valid = validDecisionInsight("ev-inbound;ev-metrics", false);
+    const { status, ...proposal } = valid;
+    return { decisionInsight: { proposal } };
+  });
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  const input = {
+    assessmentType: "complimentary",
+    evidence: [
+      { id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form.", extractionStatus: "owner-reported" },
+      { id: "ev-metrics", fact: "Last month, 10 of 12 inquiries received a booking link within an hour and four booked online.", extractionStatus: "owner-reported" },
+    ],
+    organization: { name: "Schema Fixture Co" },
+    consultingBaseline: { intakeOnly: true, questions: ["What decision should this review help you make?"], unknowns: [] },
+  };
+  try {
+    const abstained = await mpAdapter.assess(input);
+    expect(abstained.modelReview).toMatchObject({ outputValidated: true, actuallyUsed: false });
+    expect(abstained.modelReview.contribution).toMatchObject({ formatCompatible: true, semanticallyValid: true, abstention: true, clientVisibleAddedValue: false, classification: "insufficient-evidence" });
+    expect(abstained.output.decisionInsight.rationale).toBe(longAbstention);
+
+    mode = "proposal";
+    const proposed = await mpAdapter.assess(input);
+    expect(proposed.modelReview.contribution).toMatchObject({ formatCompatible: true, semanticallyValid: true, abstention: false, clientVisibleAddedValue: true, actuallyUsed: true, classification: "accepted" });
+    expect(proposed.output.decisionInsight.evidenceRef).toBe("ev-inbound;ev-metrics");
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
+test("M3 truncation controls reject incomplete text but condense complete proposal sentences at boundaries", () => {
+  const input = { assessmentType: "complimentary", contributionKind: "decisionInsight", evidence: [{ id: "ev-inbound", fact: "The owner asked for a complimentary review through the demo inbound form." }], consultingBaseline: { intakeOnly: true, questions: [], unknowns: [] } };
+  const exactCapRationale = "The evidence does not show what happened after the first reply, and the built-in report already explains the decision distinction, evidence request and next-step branching that can currently be supported without inventing customer b because";
+  expect(exactCapRationale).toHaveLength(240);
+  const truncated = { status: "insufficient-evidence", rationale: exactCapRationale };
+  expect(mpAdapter.validateNarrowContribution(truncated, input).valid).toBe(false);
+  expect(mpAdapter.validateNarrowContribution(truncated, input).errors.join(" ")).toMatch(/truncated fragment|grounded reason/i);
+
+  const valid = validDecisionInsight("ev-inbound", false);
+  valid.answerDependentChange = "If no next step was offered, revise the reply content before changing the service page. If the next step was offered but completion was hard, simplify that step before rewriting the offer. If the evidence cannot distinguish those answers, keep the built-in report unchanged.";
+  expect(valid.answerDependentChange.length).toBeGreaterThan(mpAdapter.CONTRIBUTION_BUDGETS.final.answerDependentChange);
+  const condensed = mpAdapter.condenseNarrowContribution(valid, input);
+  expect(condensed.incompleteFields).not.toContain("answerDependentChange");
+  expect(condensed.contribution.answerDependentChange.length).toBeLessThanOrEqual(mpAdapter.CONTRIBUTION_BUDGETS.final.answerDependentChange);
+  expect(condensed.contribution.answerDependentChange).toMatch(/revise the reply|simplify that step/);
+});
+
+test("M3 enriched deterministic reports stay one-page PDFs and keep key canonical blocks in Word", async () => {
+  const state = seedDemoState();
+  const extractText = (value) => {
+    if (typeof value === "string") return value;
+    if (Array.isArray(value)) return value.map(extractText).join("");
+    if (value && typeof value === "object") return Object.values(value).map(extractText).join("");
+    return "";
+  };
+  for (const id of ["solidrockcontracting", "inboundreviewrequest"]) {
+    const org = state.organizations.find((item) => item.id === id);
+    const review = complimentaryReview(state, org);
+    const pdf = await buildPdfBuffer(review);
+    expect((pdf.toString("latin1").match(/\/Type \/Page(?!s)/g) || [])).toHaveLength(1);
+    const normalized = clientPayload(review);
+    const docxText = extractText(docxChildren(normalized));
+    normalized.clientDocument.blocks.filter((block) => block.text.length > 35).forEach((block) => {
+      const probe = block.text.replace(/\s+/g, " ").trim().slice(0, 42);
+      expect(docxText.replace(/\s+/g, " ")).toContain(probe);
+    });
+    expect(docxText).toContain("smartwebadvisors.com/contact/");
+  }
+});
+
+test("M3 offline invalid and abstaining AI paths retain deterministic enriched client synthesis", () => {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === "inboundreviewrequest");
+  const review = complimentaryReview(state, org);
+  for (const mode of ["offline", "invalid", "abstain"]) {
+    const merged = mergeAdapterOutputs(review, {
+      integration: { marketingPowerhouse: { executedInference: mode !== "offline" } },
+      mpModelReview: { modelAttempted: mode !== "offline", modelExecuted: mode !== "offline", outputValidated: mode === "abstain", actuallyUsed: false, attempts: mode === "offline" ? 0 : 1, reason: mode },
+      mpOutput: mode === "invalid" ? { decisionInsight: { status: "propose-insight", hypothesis: "Invalid unsafe output." } } : {},
+    });
+    const text = merged.sections.join("\n");
+    expect(text).toMatch(/after-work booking option/);
+    expect(text).toMatch(/unique bookings per inquiry across web and phone/);
+    expect(text).not.toMatch(/Invalid unsafe output/);
   }
 });
