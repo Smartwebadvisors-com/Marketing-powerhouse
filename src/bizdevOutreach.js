@@ -146,15 +146,32 @@ export function outreachEligibility(state, message, now = isoNow(), adapters = n
 function outreachCopy(state, org, evidence, step) {
   const first = makeDraft(org, evidence);
   if (step === 1) return { subject: first.subject, body: first.body };
+  const evidenceSentence = evidence?.fact
+    ? `The specific observation Larry reviewed was: ${evidence.fact} He would verify it with you before treating it as a problem.`
+    : "Larry does not yet have a verified observation and would say that plainly rather than invent one.";
   if (step === 5) {
     return {
       subject: `Re: ${first.subject}`,
-      body: `Hello,\n\nI wanted to check whether the complimentary review idea for ${org.name} would be useful. If it is not a fit, a short no is fine and Larry will stop.\n\nLarry\nSmart Web Advisors`,
+      body: `Hello,
+
+I wanted to check whether the complimentary review idea for ${org.name} would be useful. ${evidenceSentence}
+
+If it is not a fit, a short no is fine and Larry will stop.
+
+Larry
+Smart Web Advisors`,
     };
   }
   return {
     subject: `Final note: ${org.name} review`,
-    body: `Hello,\n\nThis is the final follow-up about the complimentary written review for ${org.name}. Larry will close the task unless you ask for the review. No call is required.\n\nLarry\nSmart Web Advisors`,
+    body: `Hello,
+
+This is the final follow-up about the complimentary written review for ${org.name}. ${evidenceSentence}
+
+Larry will close the task unless you ask for the review. No call is required.
+
+Larry
+Smart Web Advisors`,
   };
 }
 

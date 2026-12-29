@@ -23,6 +23,9 @@ jobs:
       - run: npm test -- --watchAll=false --runInBand
         env:
           CI: 'true'
+      - run: npm run smoke:bizdev
+        env:
+          CI: 'true'
       - run: npm run build
         env:
           CI: 'true'
