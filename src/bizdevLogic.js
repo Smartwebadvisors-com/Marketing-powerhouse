@@ -897,7 +897,7 @@ export function recommendedNext(state, org, now = isoNow()) {
   const score = scoreOrganization(state, org);
   const ev = evidenceFor(state, org.id).map((item) => ({ ...item, insight: evidenceInsights(item) }));
   const supportedEvidence = ev.filter((item) => item.insight.analysis.scoringEligible && prospectSourcesCore.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
-  const freshest = Math.min(...supportedEvidence.map((item) => evidenceAgeDays(item.observedAt || item.retrievedAt, now)), Infinity);
+  const freshest = Math.min(...ev.map((item) => evidenceAgeDays(item.observedAt || item.retrievedAt, now)), Infinity);
   const supportedOpportunity = score.evidenceSufficiency === "supported-opportunity";
   const decision = decideProspectNext({
     reviewRequested: org.reviewRequested,
@@ -908,7 +908,7 @@ export function recommendedNext(state, org, now = isoNow()) {
     hasDraft: state.drafts.some((draft) => draft.organizationId === org.id && draft.status !== "rejected"),
     supportedOpportunity,
     missingEvidence: !supportedOpportunity,
-    evidenceStale: supportedOpportunity && freshest > 90,
+    evidenceStale: ev.length > 0 && freshest > 90,
     conflictingEvidence: evidenceConflicts(ev).length > 0,
     score: score.total,
     humanReviewed: Boolean(org.evidenceReviewedAt || org.evidenceReviewedByOperatorAt),

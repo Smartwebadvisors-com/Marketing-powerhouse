@@ -463,8 +463,8 @@ export function analyzeFleetCandidateEvidence(candidate) {
   if (!supported.length) reasons.push("no supported reportable evidence remains");
   score = Math.max(0, Math.min(100, score));
   const supportedOpportunity = supported.some((item) => prospectSourcesCore.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
-  const evidenceAges = supported.map((item) => Number.isFinite(Number(item.observedDaysAgo)) ? Number(item.observedDaysAgo) : prospectQualification.evidenceAgeDays(item.observedAt));
-  const stale = supported.length > 0 && Math.min(...evidenceAges, Infinity) > 90;
+  const evidenceAges = evidence.map((item) => Number.isFinite(Number(item.observedDaysAgo)) ? Number(item.observedDaysAgo) : prospectQualification.evidenceAgeDays(item.observedAt));
+  const stale = evidence.length > 0 && Math.min(...evidenceAges, Infinity) > 90;
   const decision = prospectQualification.decideProspectNext({
     referralPartner: candidate.referralPartner,
     supportedOpportunity,

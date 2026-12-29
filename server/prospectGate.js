@@ -34,7 +34,7 @@ function evidenceGateInput(workspace, org, now = new Date().toISOString()) {
   const evidence = (workspace.evidence || []).filter((item) => item.organizationId === org.id);
   const supportedEvidence = evidence.filter((item) => (item.extractionStatus || "observed") === "observed" && item.fact && item.sourceUrl && core.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
   const supportedOpportunity = supportedEvidence.length > 0;
-  const ages = supportedEvidence.map((item) => qualification.evidenceAgeDays(item.observedAt || item.retrievedAt, now)).filter(Number.isFinite);
+  const ages = evidence.map((item) => qualification.evidenceAgeDays(item.observedAt || item.retrievedAt, now)).filter(Number.isFinite);
   const stale = evidence.length > 0 && Math.min(...ages, Infinity) > 90;
   return {
     reviewRequested: org.reviewRequested,
@@ -45,7 +45,7 @@ function evidenceGateInput(workspace, org, now = new Date().toISOString()) {
     hasDraft: (workspace.drafts || []).some((draft) => draft.organizationId === org.id && draft.status !== "rejected"),
     supportedOpportunity,
     missingEvidence: !supportedOpportunity,
-    evidenceStale: supportedOpportunity && stale,
+    evidenceStale: stale,
     conflictingEvidence: evidenceConflicts(evidence).length > 0,
     score: Number(org.researchPriorityScore) || 0,
     humanReviewed: Boolean(org.evidenceReviewedAt || org.evidenceReviewedByOperatorAt),

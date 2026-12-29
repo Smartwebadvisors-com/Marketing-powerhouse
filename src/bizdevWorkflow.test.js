@@ -88,6 +88,14 @@ test('walkthrough qualification separates research priority from drafts and buye
   expect(() => createOutreachSequence(state, northstar.id, '2026-02-02T15:00:00.000Z')).toThrow(/contact address or score alone never qualifies|Collect evidence/);
 });
 
+test('stale referral evidence routes to refresh before a warm introduction draft', () => {
+  const state = seedDemoState();
+  state.organizations.unshift({ id: "stalereferral", name: "Stale Referral Co", industry: "Professional Services", branch: "Main", serviceArea: "Demo County", domain: "stalereferral.example", status: "referred", referralPartner: "Demo Partner", createdAt: "2025-01-01T12:00:00.000Z", updatedAt: "2025-01-01T12:00:00.000Z" });
+  state.evidence.push({ id: "stalereferralevidence", organizationId: "stalereferral", fact: "The partner previously requested more consultations.", sourceUrl: "manual referral note", observedAt: "2025-01-01T12:00:00.000Z", retrievedAt: "2025-01-01T12:00:00.000Z", extractionStatus: "owner-reported", gaps: "stale unverified referral" });
+  const org = state.organizations.find((item) => item.id === "stalereferral");
+  expect(recommendedNext(state, org, "2026-02-03T14:00:00.000Z")).toMatchObject({ nextActionKey: "refresh-evidence", evidenceGate: "stale" });
+});
+
 test('conflicting imported evidence consistently routes to reconciliation before drafts or outreach', () => {
   const state = seedDemoState();
   state.organizations.unshift({ id: "conflictcase", name: "Conflict Case Services", industry: "Home Services", branch: "Main", serviceArea: "Demo County", domain: "conflictcase.example", status: "new", evidenceReviewedAt: "2026-02-03T12:00:00.000Z", createdAt: "2026-02-03T12:00:00.000Z", updatedAt: "2026-02-03T12:00:00.000Z" });
