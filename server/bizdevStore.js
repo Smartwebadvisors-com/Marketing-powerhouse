@@ -62,6 +62,22 @@ function emptyState() {
     simulatedCrmRecords: [],
     simulatedWebhookEvents: [],
     simulatedBookingEvents: [],
+    discoveryRuns: [],
+    consultations: [],
+    checkoutOrders: [],
+    paymentEvents: [],
+    availability: {
+      timeZone: "America/New_York",
+      slotMinutes: 30,
+      bufferMinutes: 0,
+      windows: [
+        { day: 1, start: "09:00", end: "15:00" },
+        { day: 2, start: "09:00", end: "15:00" },
+        { day: 3, start: "09:00", end: "15:00" },
+        { day: 4, start: "09:00", end: "15:00" },
+        { day: 5, start: "09:00", end: "15:00" },
+      ],
+    },
   };
 }
 
@@ -129,6 +145,16 @@ function sanitizeState(input) {
     simulatedCrmRecords: arr(src.simulatedCrmRecords),
     simulatedWebhookEvents: arr(src.simulatedWebhookEvents),
     simulatedBookingEvents: arr(src.simulatedBookingEvents),
+    discoveryRuns: arr(src.discoveryRuns),
+    consultations: arr(src.consultations),
+    checkoutOrders: arr(src.checkoutOrders),
+    paymentEvents: arr(src.paymentEvents),
+    availability: src.availability && typeof src.availability === "object" ? {
+      timeZone: str(src.availability.timeZone, "America/New_York"),
+      slotMinutes: Math.max(15, Math.min(120, Number(src.availability.slotMinutes) || 30)),
+      bufferMinutes: Math.max(0, Math.min(60, Number(src.availability.bufferMinutes) || 0)),
+      windows: arr(src.availability.windows).slice(0, 21),
+    } : base.availability,
   };
 }
 

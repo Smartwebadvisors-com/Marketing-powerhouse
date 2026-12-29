@@ -86,6 +86,11 @@ describe("business development persistence", () => {
     next.simulatedCrmRecords.push({ id: "crm1", messageId: "outreach1", simulated: true });
     next.simulatedWebhookEvents.push({ id: "hook1", messageId: "outreach1", simulated: true });
     next.simulatedBookingEvents.push({ id: "booking1", messageId: "outreach1", simulated: true });
+    next.discoveryRuns.push({ id: "disc1", simulated: true, liveDiscovery: false });
+    next.consultations.push({ id: "consult1", organizationId: "org1", status: "scheduled", simulated: true, externalWrite: false });
+    next.checkoutOrders.push({ id: "order1", organizationId: "org1", status: "created", livePayment: false, simulated: true });
+    next.paymentEvents.push({ id: "pay1", orderId: "order1", type: "success", idempotencyKey: "pay-key", simulated: true });
+    next.availability.windows = [{ day: 2, start: "10:00", end: "12:00" }];
     const saved = await request(port, "PUT", "/api/bizdev", next, headers);
     expect(saved.status).toBe(200);
     expect(JSON.parse(saved.body).organizations[0].domain).toBe("fictional.example");
@@ -101,6 +106,11 @@ describe("business development persistence", () => {
     expect(persisted.simulatedCrmRecords[0].id).toBe("crm1");
     expect(persisted.simulatedWebhookEvents[0].id).toBe("hook1");
     expect(persisted.simulatedBookingEvents[0].id).toBe("booking1");
+    expect(persisted.discoveryRuns[0].id).toBe("disc1");
+    expect(persisted.consultations[0].id).toBe("consult1");
+    expect(persisted.checkoutOrders[0].id).toBe("order1");
+    expect(persisted.paymentEvents[0].idempotencyKey).toBe("pay-key");
+    expect(persisted.availability.windows[0].start).toBe("10:00");
   });
 
   test("migrates a version zero flat state into the operator workspace", () => {

@@ -340,7 +340,7 @@ function stableRecordKey(item, index) {
   return `key:${[item.organizationId, item.draftId, item.email, item.domain, item.phone, item.type, item.title].filter(Boolean).join("|") || index}`;
 }
 
-const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches", "outreachMessages", "outbox", "outreachEvents", "outreachAudit", "simulatedCrmRecords", "simulatedWebhookEvents", "simulatedBookingEvents"];
+const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches", "outreachMessages", "outbox", "outreachEvents", "outreachAudit", "simulatedCrmRecords", "simulatedWebhookEvents", "simulatedBookingEvents", "discoveryRuns", "consultations", "checkoutOrders", "paymentEvents"];
 const TIMESTAMP_KEYS = new Set(["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"]);
 const ADDITIVE_DISPLAY_KEYS = new Set(["requestedService"]);
 let canonicalSeedCache = null;
@@ -444,6 +444,7 @@ export function mergeWorkspaceStates(serverState, localState) {
     ...older,
     ...newer,
     setup: { ...(settingsSource.setup || {}) },
+    availability: settingsSource.availability || newer.availability || older.availability,
     setupComplete: Boolean(settingsSource.setupComplete),
     mode: settingsSource.mode || newer.mode,
     setupUpdatedAt: settingsSource.setupUpdatedAt || "",
@@ -507,6 +508,22 @@ export function emptyBizdevState() {
     simulatedCrmRecords: [],
     simulatedWebhookEvents: [],
     simulatedBookingEvents: [],
+    discoveryRuns: [],
+    consultations: [],
+    checkoutOrders: [],
+    paymentEvents: [],
+    availability: {
+      timeZone: "America/New_York",
+      slotMinutes: 30,
+      bufferMinutes: 0,
+      windows: [
+        { day: 1, start: "09:00", end: "15:00" },
+        { day: 2, start: "09:00", end: "15:00" },
+        { day: 3, start: "09:00", end: "15:00" },
+        { day: 4, start: "09:00", end: "15:00" },
+        { day: 5, start: "09:00", end: "15:00" },
+      ],
+    },
   };
 }
 
