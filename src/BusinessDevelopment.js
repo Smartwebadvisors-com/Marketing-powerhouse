@@ -28,6 +28,23 @@ import {
   estimateComplimentaryCapacity,
 } from "./bizdevLogic";
 import {
+  fictionalDiscoverySources,
+  previewDiscoveryCandidates,
+  runFictionalDiscovery,
+  pipelineSnapshot,
+  availableConsultationSlots,
+  utcToZoneParts,
+  bookConsultation,
+  rescheduleConsultation,
+  cancelConsultation,
+  completeConsultation,
+  createMockCheckoutOrder,
+  processMockCheckoutEvent,
+  dailyPriorities,
+  operatorOnboarding,
+  releaseReadinessAudit,
+} from "./bizdevWorkflow";
+import {
   approveOutreachMessage,
   createOutreachSequence,
   createSimulatedOutreachAdapters,
@@ -247,14 +264,17 @@ export function mergeAdapterOutputs(content, data) {
 
 const TABS = [
   ["today", "Today"],
+  ["discovery", "Discovery"],
   ["prospects", "Prospects"],
   ["drafts", "Drafts"],
   ["outreach", "Outreach"],
   ["assessments", "Assessments"],
+  ["pipeline", "Pipeline"],
   ["results", "Results"],
   ["setup", "Setup"],
   ["import", "Import"],
   ["inbound", "Inbound"],
+  ["release", "Release"],
 ];
 
 function clone(value) {
@@ -348,6 +368,12 @@ export default function BusinessDevelopment() {
   const [inboundForm, setInboundForm] = useState({ name: "", business: "", service: "", website: "", email: "", mainChallenge: "", marketingConsent: false, companyUrl: "" });
   const [serverSynced, setServerSynced] = useState(false);
   const [saveVersion, setSaveVersion] = useState(0);
+  const [discoveryPreview, setDiscoveryPreview] = useState([]);
+  const [discoverySelected, setDiscoverySelected] = useState({});
+  const [prospectFilter, setProspectFilter] = useState({ text: "", source: "", stage: "" });
+  const [consultForm, setConsultForm] = useState({ organizationId: "", date: "", slot: "", notes: "" });
+  const [consultOutcome, setConsultOutcome] = useState({});
+  const [checkoutForm, setCheckoutForm] = useState({ assessmentId: "", amount: "149", currency: "USD" });
   const stateRef = useRef(null);
   const syncRef = useRef(false);
   const serverRevisionRef = useRef(0);
@@ -585,6 +611,15 @@ export default function BusinessDevelopment() {
     return previewImportRecords(csv.records, mapping, state);
   }, [csv, mapping, state]);
 
+  const consultationSlots = useMemo(() => {
+    if (!state || !consultForm.date) return [];
+    try {
+      return availableConsultationSlots(state, consultForm.date);
+    } catch {
+      return [];
+    }
+  }, [state, consultForm.date]);
+
   if (!state) return <main className="bd-shell"><p>Loading business development demo…</p></main>;
 
   const applyImport = () => {
@@ -696,6 +731,129 @@ export default function BusinessDevelopment() {
 
   const dispatchSimulatedOutreach = () => applyOutreachState((draft) => dispatchOutreach(draft, { now: isoNow(), adapters: createSimulatedOutreachAdapters() }).state, "Simulated outbox dispatch rechecked eligibility and recorded local outcomes only.");
   const reconcileSimulatedOutreach = () => applyOutreachState((draft) => reconcileOutreach(draft, { now: isoNow(), adapters: createSimulatedOutreachAdapters() }).state, "Unknown simulated outcomes reconciled without guessing.");
+
+  const loadDiscoveryPreview = () => {
+    const rows = previewDiscoveryCandidates(state, fictionalDiscoverySources().flatMap((source) => source.candidates.map((candidate) => ({ ...candidate, sourceAdapter: source.id, sourceAdapterLabel: source.label }))));
+    setDiscoveryPreview(rows);
+    setDiscoverySelected(Object.fromEntries(rows.filter((row) => row.importable).map((row) => [row.key, true])));
+    setNotice("Fictional discovery preview loaded. Select rows deliberately; nothing was imported or retrieved live.");
+  };
+
+  const importSelectedDiscoveryRows = () => {
+    const keys = discoveryPreview.filter((row) => discoverySelected[row.key] && row.importable).map((row) => row.key);
+    if (!keys.length) {
+      setNotice("Select at least one valid fictional discovery row first.");
+      return;
+    }
+    const working = clone(state);
+    const result = runFictionalDiscovery(working, fictionalDiscoverySources().map((source) => source.id), isoNow(), keys);
+    working.updatedAt = isoNow();
+    setState(working);
+    setDiscoveryPreview(result.rows);
+    setNotice(`${result.run.imported} fictional candidates imported with source tracking; ${result.run.skippedDuplicates} duplicates, ${result.run.skippedSuppressed} suppressed and ${result.run.skippedInvalid} invalid rows were not imported.`);
+  };
+
+  const saveAvailabilitySettings = (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    update((draft) => {
+      draft.availability = {
+        timeZone: String(form.get("timeZone") || draft.setup.timeZone || "America/New_York"),
+        slotMinutes: Number(form.get("slotMinutes") || 30),
+        bufferMinutes: Number(form.get("bufferMinutes") || 0),
+        windows: [1, 2, 3, 4, 5].map((day) => ({ day, start: String(form.get("start") || "09:00"), end: String(form.get("end") || "15:00") })),
+      };
+      draft.activities.unshift({ id: uid("act"), organizationId: "", type: "availability", note: "Simulated availability settings saved; no external calendar was written", at: isoNow() });
+    }, "Simulated availability saved. No external calendar was written.");
+  };
+
+  const bookSelectedConsultation = () => {
+    if (!consultForm.organizationId || !consultForm.slot) {
+      setNotice("Choose a business and an available simulated slot first.");
+      return;
+    }
+    const slot = consultationSlots.find((item) => item.start === consultForm.slot);
+    if (!slot) {
+      setNotice("Choose an available slot; conflicting or unavailable times are not booked.");
+      return;
+    }
+    try {
+      update((draft) => {
+        bookConsultation(draft, { organizationId: consultForm.organizationId, start: slot.start, end: slot.end, notes: consultForm.notes }, isoNow());
+      }, "Consultation scheduled in the simulated calendar only.");
+      setConsultForm({ ...consultForm, slot: "", notes: "" });
+    } catch (error) {
+      setNotice(error.message);
+    }
+  };
+
+  const moveConsultationToNextSlot = (item) => {
+    try {
+      const local = utcToZoneParts(item.start, item.timeZone || state.setup.timeZone);
+      const slots = availableConsultationSlots(state, local.date).filter((slot) => slot.start !== item.start && Date.parse(slot.start) > Date.parse(item.start));
+      const next = slots.find((slot) => !state.consultations.some((other) => other.id !== item.id && other.status === "scheduled" && Date.parse(other.start) < Date.parse(slot.end) && Date.parse(other.end) > Date.parse(slot.start)));
+      if (!next) {
+        setNotice("No later conflict-free slot is available on that date.");
+        return;
+      }
+      update((draft) => {
+        rescheduleConsultation(draft, item.id, next.start, next.end, isoNow());
+      }, "Consultation moved inside the simulated calendar only.");
+    } catch (error) {
+      setNotice(error.message);
+    }
+  };
+
+  const cancelConsultationItem = (item) => update((draft) => {
+    try {
+      cancelConsultation(draft, item.id, "operator cancelled in simulation", isoNow());
+    } catch (error) {
+      setNotice(error.message);
+    }
+  }, "Consultation cancelled in the simulated calendar only.");
+
+  const completeConsultationItem = (item) => {
+    const entry = consultOutcome[item.id] || {};
+    update((draft) => {
+      try {
+        completeConsultation(draft, item.id, entry.outcome || "open", entry.notes || item.notes || "", isoNow());
+      } catch (error) {
+        setNotice(error.message);
+      }
+    }, "Consultation completed locally. Notes, tasks and outcome dashboard updated.");
+  };
+
+  const createCheckoutForAssessment = () => {
+    const assessment = state.assessments.find((item) => item.id === checkoutForm.assessmentId && item.type === "paid");
+    if (!assessment) {
+      setNotice("Choose a paid assessment before mock checkout.");
+      return;
+    }
+    try {
+      update((draft) => {
+        createMockCheckoutOrder(draft, {
+          organizationId: assessment.organizationId,
+          assessmentId: assessment.id,
+          amount: checkoutForm.amount,
+          currency: checkoutForm.currency,
+          scopeConfirmed: assessment.content?.intake?.scopeConfirmed === true,
+          engagementConfirmed: assessment.content?.intake?.engagementConfirmed === true,
+          goal: assessment.content?.intake?.goal || "",
+        }, isoNow());
+      }, "Mock checkout order created. No real card, payment or pricing commitment exists.");
+    } catch (error) {
+      setNotice(error.message);
+    }
+  };
+
+  const recordCheckoutEvent = (order, type) => update((draft) => {
+    try {
+      const result = processMockCheckoutEvent(draft, { orderId: order.id, type }, isoNow());
+      draft.activities.unshift({ id: uid("act"), organizationId: order.organizationId, type: "mock-checkout-ui", note: result.duplicate ? "Duplicate mock checkout event ignored idempotently" : `Mock checkout ${type} processed locally`, at: isoNow() });
+    } catch (error) {
+      setNotice(error.message);
+    }
+  }, `Mock checkout ${type} processed locally. Duplicate events are ignored idempotently.`);
 
   const integrateAssessmentContent = async (workspace, org, content) => {
     const handoff = buildBgaHandoff(workspace, org, content);
@@ -1035,7 +1193,22 @@ export default function BusinessDevelopment() {
     const active = outreachMessages.some((item) => item.organizationId === org.id && !["failed", "suppressed"].includes(item.status));
     return !score.blocked && !org.interested && !org.reviewRequested && !active && state.contacts.some((contact) => contact.organizationId === org.id && contact.email);
   });
+  const pipeline = pipelineSnapshot(state);
+  const workflowPriorities = dailyPriorities(state, isoNow());
+  const onboarding = operatorOnboarding(state, serverSynced);
+  const releaseAudit = releaseReadinessAudit(state, serverSynced);
+  const pipelineByOrg = Object.fromEntries(pipeline.rows.map((row) => [row.organizationId, row.stage]));
+  const filteredRanked = ranked.filter(({ org }) => {
+    const haystack = `${org.name} ${org.industry} ${org.branch} ${org.firstSource}`.toLowerCase();
+    const textOk = !prospectFilter.text || haystack.includes(prospectFilter.text.toLowerCase());
+    const sourceOk = !prospectFilter.source || org.firstSource === prospectFilter.source;
+    const stageOk = !prospectFilter.stage || pipelineByOrg[org.id] === prospectFilter.stage;
+    return textOk && sourceOk && stageOk;
+  });
   const today = ranked.filter(({ org }) => org.status !== "rejected").slice(0, state.setup.researchCap || 5);
+  const paidAssessments = state.assessments.filter((item) => item.type === "paid");
+  const uniqueSources = [...new Set(state.organizations.map((org) => org.firstSource).filter(Boolean))];
+  const uniqueStages = [...new Set(pipeline.rows.map((row) => row.stage))];
 
   return <main className="bd-shell">
     <header className="bd-hero">
@@ -1048,9 +1221,29 @@ export default function BusinessDevelopment() {
     {!state.setupComplete ? <div className="bd-banner">Setup is incomplete. You can use the demo now, but live discovery stays disabled until territory is approved.</div> : null}
     <nav className="bd-tabs" aria-label="Business development views">{TABS.map(([id, label]) => <button key={id} type="button" className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>)}</nav>
 
-    {tab === "today" ? <section><div className="bd-section-head"><h2>Today</h2><button type="button" onClick={exportAll}>Export CSV</button></div>{today.length ? today.map(renderCard) : <p className="bd-empty">No candidates yet. Add a manual record or import a CSV.</p>}</section> : null}
+    {tab === "today" ? <section><div className="bd-section-head"><h2>Today</h2><button type="button" onClick={exportAll}>Export CSV</button></div>
+      <div className="bd-form"><h3>Daily priorities</h3><p className="bd-muted">Plain-English order for a nontechnical operator: commitments and interested replies first, uncertainty second, evidence gaps third, possible cold drafts last. No quota is filled with weak prospects.</p>
+        {workflowPriorities.length ? workflowPriorities.map((item) => <div className="bd-next" key={item.id}><strong>{item.title}</strong> <span>{item.reason} {item.action}</span></div>) : <p className="bd-empty">No priorities are due. This is a safe empty state, not a reason to create weak outreach.</p>}
+      </div>
+      {today.length ? today.map(renderCard) : <p className="bd-empty">No candidates yet. Add a manual record, import a CSV or run fictional discovery.</p>}</section> : null}
 
-    {tab === "prospects" ? <section><h2>Prospects</h2>{ranked.length ? ranked.map(renderCard) : <p className="bd-empty">No prospects. The empty state is safe: no quota is filled with weak prospects.</p>}</section> : null}
+    {tab === "discovery" ? <section><h2>Fictional prospect discovery</h2>
+      <div className="bd-banner">Simulation only: adapters read built-in .example fixture rows. No live discovery, crawl, provider call or external write is enabled.</div>
+      <div className="bd-form"><h3>Source adapters</h3>{fictionalDiscoverySources().map((source) => <p key={source.id}><strong>{source.label}</strong> — {source.description}</p>)}
+        <div className="bd-actions"><button type="button" onClick={loadDiscoveryPreview} disabled={state.paused}>Preview fictional sources</button><button type="button" onClick={importSelectedDiscoveryRows} disabled={state.paused || !discoveryPreview.length}>Import selected valid rows</button></div>
+      </div>
+      {discoveryPreview.length ? <div className="bd-table-wrap"><table><thead><tr><th>Select</th><th>Business</th><th>Source</th><th>Status</th><th>Explainable ranking and next step</th></tr></thead><tbody>{discoveryPreview.map((row) => <tr key={row.key}>
+        <td><input aria-label={`Select ${row.name}`} type="checkbox" checked={Boolean(discoverySelected[row.key])} disabled={!row.importable} onChange={(event) => setDiscoverySelected({ ...discoverySelected, [row.key]: event.target.checked })} /></td>
+        <td><strong>{row.name}</strong><br />{row.industry} · {row.serviceArea}<br />{row.domain}</td>
+        <td>{row.sourceAdapterLabel}<br />{row.sourceNote}{row.referralPartner ? <><br />Referral: {row.referralPartner}</> : null}</td>
+        <td>{row.duplicate ? `Duplicate of existing record` : row.suppressed ? "Suppressed" : row.excluded ? "Excluded" : row.errors.length ? row.errors.join("; ") : "Ready to import"}</td>
+        <td>{row.rankingReasons.join("; ")}<br /><strong>Next:</strong> {row.nextStep}</td>
+      </tr>)}</tbody></table></div> : <p className="bd-empty">Preview sources before import. Empty discovery is safe; never fill quota with weak prospects.</p>}
+      <h3>Discovery runs</h3>{(state.discoveryRuns || []).length ? state.discoveryRuns.slice(0, 10).map((run) => <p className="bd-muted" key={run.id}>{new Date(run.startedAt).toLocaleString()}: {run.imported}/{run.candidatesSeen} imported; {run.skippedDuplicates} duplicates, {run.skippedSuppressed} suppressed, {run.skippedInvalid} invalid. Live discovery: no.</p>) : <p className="bd-empty">No fictional discovery runs yet.</p>}
+    </section> : null}
+
+    {tab === "prospects" ? <section><div className="bd-section-head"><h2>Prospects</h2><div className="bd-actions"><input aria-label="Filter prospects" placeholder="Filter name, industry or source" value={prospectFilter.text} onChange={(e) => setProspectFilter({ ...prospectFilter, text: e.target.value })} /><select aria-label="Filter by source" value={prospectFilter.source} onChange={(e) => setProspectFilter({ ...prospectFilter, source: e.target.value })}><option value="">All sources</option>{uniqueSources.map((source) => <option key={source} value={source}>{source}</option>)}</select><select aria-label="Filter by pipeline stage" value={prospectFilter.stage} onChange={(e) => setProspectFilter({ ...prospectFilter, stage: e.target.value })}><option value="">All stages</option>{uniqueStages.map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select></div></div>
+      {filteredRanked.length ? filteredRanked.map(renderCard) : <p className="bd-empty">No prospects match these filters. The empty state is safe: no quota is filled with weak prospects.</p>}</section> : null}
 
     {tab === "drafts" ? <section><h2>Drafts</h2>{state.drafts.length ? state.drafts.map((item) => {
       const org = state.organizations.find((o) => o.id === item.organizationId);
@@ -1259,7 +1452,114 @@ export default function BusinessDevelopment() {
       }) : <p className="bd-empty">No reviews yet. Generate one from Today or Prospects.</p>}
     </section> : null}
 
+    {tab === "pipeline" ? <section><h2>Consultation scheduling and sales pipeline</h2>
+      <div className="bd-banner">Simulation only: the calendar, checkout and payment events are local fictional records. No external calendar write, real booking, card data, payment transaction or pricing commitment exists.</div>
+      <div className="bd-grid">
+        <form className="bd-form" onSubmit={saveAvailabilitySettings}>
+          <h3>Simulated availability</h3>
+          <div className="bd-grid">
+            <Field label="Time zone"><input name="timeZone" defaultValue={state.availability?.timeZone || state.setup.timeZone} /></Field>
+            <Field label="Weekday start"><input name="start" type="time" defaultValue={state.availability?.windows?.[0]?.start || "09:00"} /></Field>
+            <Field label="Weekday end"><input name="end" type="time" defaultValue={state.availability?.windows?.[0]?.end || "15:00"} /></Field>
+            <Field label="Slot minutes"><input {...numberInputWheelProps} name="slotMinutes" type="number" min="15" max="120" step="15" defaultValue={state.availability?.slotMinutes || 30} /></Field>
+            <Field label="Buffer minutes"><input {...numberInputWheelProps} name="bufferMinutes" type="number" min="0" max="60" step="5" defaultValue={state.availability?.bufferMinutes || 0} /></Field>
+          </div>
+          <button type="submit">Save simulated availability</button>
+        </form>
+        <div className="bd-form">
+          <h3>Book simulated consultation</h3>
+          <div className="bd-grid">
+            <Field label="Business"><select value={consultForm.organizationId} onChange={(e) => setConsultForm({ ...consultForm, organizationId: e.target.value })}><option value="">Choose business</option>{state.organizations.filter((org) => org.interested || org.reviewRequested || state.assessments.some((assessment) => assessment.organizationId === org.id)).map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select></Field>
+            <Field label="Date"><input type="date" value={consultForm.date} onChange={(e) => setConsultForm({ ...consultForm, date: e.target.value, slot: "" })} /></Field>
+            <Field label="Available slot"><select value={consultForm.slot} onChange={(e) => setConsultForm({ ...consultForm, slot: e.target.value })}><option value="">Choose slot</option>{consultationSlots.map((slot) => <option key={slot.start} value={slot.start}>{slot.localTime} {slot.timeZone}</option>)}</select></Field>
+          </div>
+          <Field label="Preparation notes"><textarea rows={3} value={consultForm.notes} onChange={(e) => setConsultForm({ ...consultForm, notes: e.target.value })} /></Field>
+          <button type="button" onClick={bookSelectedConsultation} disabled={state.paused}>Book in simulated calendar</button>
+          <p className="bd-muted">Slots come from the local availability rules and conflict check. No invite is sent.</p>
+        </div>
+      </div>
+      <h3>Pipeline outcome dashboard</h3>
+      <div className="bd-metrics">{Object.entries(pipeline.counts).map(([stage, count]) => <div key={stage}><strong>{count}</strong><span>{stage}</span></div>)}</div>
+      <div className="bd-table-wrap"><table><thead><tr><th>Business</th><th>Stage</th><th>Research priority</th><th>Next action</th></tr></thead><tbody>{pipeline.rows.map((row) => {
+        const org = state.organizations.find((item) => item.id === row.organizationId);
+        const next = org ? recommendedNext(state, org) : null;
+        return <tr key={row.organizationId}><td>{row.name}</td><td>{row.stage}</td><td>{row.score.blocked ? "Blocked" : `${row.score.total}/100`}</td><td>{next ? next.step : "None"}</td></tr>;
+      })}</tbody></table></div>
+      <h3>Consultations, notes and next actions</h3>
+      {(state.consultations || []).length ? state.consultations.map((item) => {
+        const org = state.organizations.find((candidate) => candidate.id === item.organizationId);
+        const localStart = utcToZoneParts(item.start, item.timeZone || state.setup.timeZone);
+        const outcomeDraft = consultOutcome[item.id] || {};
+        return <article className="bd-card" key={item.id}>
+          <h3>{org?.name || "Unknown business"} — {item.type}</h3>
+          <p>{localStart.date} at {localStart.time} {item.timeZone} · status {item.status} · simulated calendar only</p>
+          <Field label="Notes"><textarea rows={3} value={item.status === "scheduled" ? (outcomeDraft.notes ?? item.notes ?? "") : item.notes || ""} readOnly={item.status !== "scheduled"} onChange={(e) => setConsultOutcome({ ...consultOutcome, [item.id]: { ...outcomeDraft, notes: e.target.value } })} /></Field>
+          {item.status === "scheduled" ? <div className="bd-grid"><Field label="Outcome"><select value={outcomeDraft.outcome || "open"} onChange={(e) => setConsultOutcome({ ...consultOutcome, [item.id]: { ...outcomeDraft, outcome: e.target.value } })}><option value="open">Open</option><option value="won">Won</option><option value="lost">Lost</option></select></Field><div className="bd-actions"><button type="button" onClick={() => completeConsultationItem(item)}>Mark completed</button><button type="button" className="secondary" onClick={() => moveConsultationToNextSlot(item)}>Move to next open slot</button><button type="button" className="danger" onClick={() => cancelConsultationItem(item)}>Cancel</button></div></div> : null}
+          {item.outcome ? <p className="bd-muted">Outcome: {item.outcome}. Cancellation reason: {item.cancellationReason || "none"}.</p> : null}
+        </article>;
+      }) : <p className="bd-empty">No simulated consultations yet.</p>}
+      <h3>Mock checkout and paid delivery</h3>
+      <div className="bd-form">
+        <div className="bd-grid">
+          <Field label="Paid assessment"><select value={checkoutForm.assessmentId} onChange={(e) => setCheckoutForm({ ...checkoutForm, assessmentId: e.target.value })}><option value="">Choose paid draft</option>{paidAssessments.map((item) => {
+            const org = state.organizations.find((candidate) => candidate.id === item.organizationId);
+            return <option key={item.id} value={item.id}>{org?.name || "Unknown"} — {new Date(item.createdAt).toLocaleDateString()} — {item.status}</option>;
+          })}</select></Field>
+          <Field label="Editable fictional price"><input {...numberInputWheelProps} type="number" min="0" step="0.01" value={checkoutForm.amount} onChange={(e) => setCheckoutForm({ ...checkoutForm, amount: e.target.value })} /></Field>
+          <Field label="Currency"><input value={checkoutForm.currency} onChange={(e) => setCheckoutForm({ ...checkoutForm, currency: e.target.value })} /></Field>
+        </div>
+        <button type="button" onClick={createCheckoutForAssessment}>Create mock checkout order</button>
+        <p className="bd-muted">The amount is editable practice pricing only. It is not a live price quote or commitment.</p>
+      </div>
+      {(state.checkoutOrders || []).length ? state.checkoutOrders.map((order) => {
+        const org = state.organizations.find((candidate) => candidate.id === order.organizationId);
+        const duplicateCount = (state.paymentEvents || []).filter((event) => event.orderId === order.id).length;
+        return <article className="bd-card" key={order.id}>
+          <h3>{org?.name || "Unknown business"} — {order.currency} {(order.amountCents / 100).toFixed(2)}</h3>
+          <p>Status {order.status} · checkout {order.checkoutStatus} · simulated, live payment false · events recorded {duplicateCount}</p>
+          <p className="bd-muted">Scope confirmed {order.intakeSnapshot?.scopeConfirmed ? "yes" : "no"}; engagement confirmed {order.intakeSnapshot?.engagementConfirmed ? "yes" : "no"}. Success is blocked until both are true.</p>
+          <div className="bd-actions">{["success", "failure", "cancel", "refund"].map((type) => <button key={type} type="button" className={type === "failure" || type === "cancel" ? "secondary" : type === "refund" ? "danger" : ""} onClick={() => recordCheckoutEvent(order, type)}>Simulate {type}</button>)}</div>
+        </article>;
+      }) : <p className="bd-empty">No mock checkout orders yet.</p>}
+    </section> : null}
+
     {tab === "results" ? <Results state={state} /> : null}
+
+    {tab === "release" ? <section><h2>Private release candidate</h2>
+      <div className="bd-banner">This is a local private release candidate, not a deployed product. Every external-looking integration here is simulated, labeled and disabled server-side.</div>
+      <div className="bd-grid">
+        <div className="bd-form"><h3>Operator onboarding</h3>{onboarding.steps.map((step) => <p key={step.key}><strong>{step.done ? "Done" : "Next"}:</strong> {step.title}<br /><span className="bd-muted">{step.detail}</span></p>)}<p><strong>{onboarding.complete ? "Onboarding complete for the fictional workflow." : "Finish the remaining onboarding steps before local verification."}</strong></p></div>
+        <div className="bd-form"><h3>Authorization, privacy and recovery audit</h3>
+          <p><strong>Authorization:</strong> {releaseAudit.authorization.finding}</p>
+          <p><strong>Privacy:</strong> {releaseAudit.privacy.finding}</p>
+          <p><strong>Persistence:</strong> {releaseAudit.persistence.finding} Backup behavior: {releaseAudit.persistence.backupBehavior}.</p>
+          <p><strong>Accessibility:</strong> {releaseAudit.accessibility.finding}</p>
+        </div>
+      </div>
+      <div className="bd-form"><h3>Concise operator guide</h3>
+        <ol>
+          <li>Open Today and handle requested reviews, consultations, due tasks and uncertain outcomes first.</li>
+          <li>Use Discovery only with fictional adapters or deliberate manual/CSV import; read source, dedupe and ranking explanations before selecting records.</li>
+          <li>Review evidence in Prospects. Create a draft only when the fit is explainable; approval never sends anything.</li>
+          <li>Generate the complimentary assessment, edit the client document if needed, and verify the branded preview before Word/PDF export.</li>
+          <li>Practice Outreach only as simulation. Replies, opt-outs, bounces, bookings, complaints and conversion stop follow-up; suppression persists through reimport.</li>
+          <li>Use Pipeline for simulated consultations, notes, outcomes and mock checkout. Do not enter real card data.</li>
+          <li>Use Release to check onboarding, privacy, backups, live dependencies and rollback before any future launch decision.</li>
+        </ol>
+      </div>
+      <div className="bd-grid">
+        <div className="bd-form"><h3>Launch gate — unresolved live dependencies</h3>{releaseAudit.unresolvedLiveDependencies.map((item) => <p key={item}>• {item}</p>)}</div>
+        <div className="bd-form"><h3>Rollback checklist</h3>{releaseAudit.rollbackChecklist.map((item, index) => <p key={item}>{index + 1}. {item}</p>)}</div>
+      </div>
+      <div className="bd-form"><h3>Reproducible local start and test</h3>
+        <p><code>npm install</code></p>
+        <p><code>npm test -- --runInBand --watchAll=false</code></p>
+        <p><code>npm run build</code></p>
+        <p><code>node scripts/bizdev-e2e-smoke.cjs</code></p>
+        <p><code>PILOT_ROOT=/tmp/swa-pilot MP_PLUGIN_PATH=&lt;authorized-local-path&gt; BGA_RUNTIME_PATH=&lt;authorized-local-path&gt; node scripts/pilot-check.cjs</code></p>
+        <p><code>npm start</code>, sign in locally, open Business Development, then run the fictional discovery → assessment → simulated outreach → consultation → mock checkout smoke path.</p>
+      </div>
+    </section> : null}
 
     {tab === "setup" ? <section><h2>Setup wizard</h2><form className="bd-form" onSubmit={saveSetup}>
       <Field label="SWA brand"><input name="brand" defaultValue={state.setup.brand} /></Field>

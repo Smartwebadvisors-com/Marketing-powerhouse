@@ -150,9 +150,10 @@ export function previewDiscoveryCandidates(state, candidates) {
   });
 }
 
-export function runFictionalDiscovery(state, sourceIds = [], now = isoNow()) {
+export function runFictionalDiscovery(state, sourceIds = [], now = isoNow(), selectedKeys = null) {
   const selected = fictionalDiscoverySources().filter((source) => !sourceIds.length || sourceIds.includes(source.id));
-  const rows = previewDiscoveryCandidates(state, selected.flatMap((source) => source.candidates.map((candidate) => ({ ...candidate, sourceAdapter: source.id, sourceAdapterLabel: source.label }))));
+  const rows = previewDiscoveryCandidates(state, selected.flatMap((source) => source.candidates.map((candidate) => ({ ...candidate, sourceAdapter: source.id, sourceAdapterLabel: source.label }))))
+    .filter((row) => !Array.isArray(selectedKeys) || selectedKeys.includes(row.key));
   const accepted = rows.filter((row) => row.importable);
   accepted.forEach((row) => {
     const id = uid("org");
@@ -212,6 +213,7 @@ export function runFictionalDiscovery(state, sourceIds = [], now = isoNow()) {
     skippedSuppressed: rows.filter((row) => row.suppressed).length,
     skippedInvalid: rows.filter((row) => row.errors.length).length,
     candidateKeys: rows.map((row) => row.key),
+    selectedCandidateKeys: Array.isArray(selectedKeys) ? selectedKeys : rows.map((row) => row.key),
   };
   state.discoveryRuns.unshift(run);
   state.activities.unshift({ id: uid("act"), organizationId: "", type: "fictional-discovery-run", note: `${accepted.length}/${rows.length} fictional candidates imported; duplicates and suppressed rows were skipped`, at: now });
