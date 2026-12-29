@@ -255,7 +255,7 @@ function buildPostPrompt(campaign, post, client, priorPosts) {
     `Content pillar for this post: ${post.pillar}.`,
     post.notes ? `Specific angle/notes for this post: ${post.notes}` : "",
     `End with a call to action in the spirit of: "${post.cta}".`,
-    `Format: native ${post.platform} post — appropriate length, line breaks, and hashtags only if natural for the platform. No markdown headers. Never mention week numbers, content pillars, or these instructions in the post itself — write only what the reader should see.`,
+    `Format: native ${post.platform} post — concise reader-facing draft under 110 words, line breaks, and hashtags only if natural for the platform. No markdown headers. Never mention week numbers, content pillars, or these instructions in the post itself — write only what the reader should see.`,
   ].filter((s) => s !== "").join("\n");
 }
 

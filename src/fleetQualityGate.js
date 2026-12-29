@@ -102,10 +102,39 @@ function evaluateContentOutput(kind, output, context = {}) {
   }
   if (kind === "social-plan") {
     const platforms = context.platforms || [];
+    const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const lineIndex = (pattern) => {
+      const match = pattern.exec(text);
+      return match ? match.index : -1;
+    };
+    const audienceIndex = lineIndex(/^\s*audience\s*:/im);
+    const objectiveIndex = lineIndex(/^\s*objective\s*:/im);
+    const approvalIndex = lineIndex(/^\s*operator approval\s*:[^\n]*before publishing/im);
+    if (audienceIndex < 0) errors.push("social plan lacks an explicit audience label");
+    if (objectiveIndex < 0) errors.push("social plan lacks an explicit objective label");
+    if (approvalIndex < 0) errors.push("social plan omits operator approval before publishing");
+    const sections = [];
     platforms.forEach((platform) => {
-      if (!new RegExp(String(platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(text)) errors.push(`social plan omits ${platform}`);
+      const pattern = new RegExp(`^\\s*${escapeRegExp(platform)}\\s*[:\\-]`, "gim");
+      const match = pattern.exec(text);
+      if (!match) {
+        errors.push(`social plan omits ${platform}`);
+        return;
+      }
+      sections.push({ platform, index: match.index, contentStart: match.index + match[0].length });
     });
-    if (!/approval|review/i.test(text)) errors.push("social plan omits human review before publishing");
+    sections.sort((a, b) => a.index - b.index).forEach((section, sectionIndex) => {
+      const endIndex = sections[sectionIndex + 1]?.index ?? text.length;
+      const sectionWords = words(text.slice(section.contentStart, endIndex)).length;
+      if (sectionWords > 130) errors.push(`${section.platform} post is not concise`);
+    });
+    const firstPostIndex = sections.length ? Math.min(...sections.map((section) => section.index)) : -1;
+    if (firstPostIndex >= 0) {
+      if (audienceIndex < 0 || audienceIndex > firstPostIndex) errors.push("audience must appear before platform posts");
+      if (objectiveIndex < 0 || objectiveIndex > firstPostIndex) errors.push("objective must appear before platform posts");
+      if (approvalIndex < 0 || approvalIndex > firstPostIndex) errors.push("operator approval must appear before platform posts");
+    }
+    if (words(text).length > 320) errors.push("social plan is not compact");
   }
   return { valid: errors.length === 0, errors, wordCount: words(text).length, unsupportedClaims: unsupported };
 }

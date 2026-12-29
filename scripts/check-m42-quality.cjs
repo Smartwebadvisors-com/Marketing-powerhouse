@@ -32,7 +32,8 @@ const contractedDenial = `${approvedBrief}\nWe can't double leads; measure the b
 const labeledTargetAfterPilot = `${approvedBrief}\nWe will run an email pilot. Target: double leads.`;
 const leadBudgetPlan = `${approvedBrief}\nWe will double the budget for leads.`;
 const long = `# Example Remodeling Co Fictional Guide\n${"Useful grounded guidance for Example Co homeowners at example.test. ".repeat(95)}\n## Evidence\n## Options\n## Next steps\nMeasure baseline results before changing anything.`;
-const social = "Facebook: fictional post for homeowners in Demo County. LinkedIn: fictional post for homeowners in Demo County. All items require operator approval and review before publishing.";
+const social = "Brand: Example Remodeling Co\nAudience: homeowners in Demo County\nObjective: qualified estimate requests\nOperator approval: required before publishing; draft only.\nFacebook: concise fictional post for homeowners in Demo County about requesting an estimate.\nLinkedIn: concise fictional post for homeowners in Demo County about planning a remodeling estimate.";
+const missingUpfrontSocial = "Facebook: fictional post. LinkedIn: fictional post. All items require operator approval and review before publishing.";
 const structured = { insight: "Test submit-first/photos-later for example.test", evidenceRef: "ev-solid-funnel", confidence: "low" };
 const consulting = "ev-solid-funnel: 30 mobile visitors started and 9 submitted. ev-solid-calls: eight calls cannot be linked to website sessions, so attribution is uncertain. Hypothesis: required photos may interrupt completion. Measure unique qualified appointments by channel against the baseline with deduplication; do not add unlike groups.";
 
@@ -52,7 +53,8 @@ const results = [
   check("labeled target after unrelated sentence passes", evaluateContentOutput("content-brief", labeledTargetAfterPilot, context).valid),
   check("lead budget plan passes", evaluateContentOutput("content-brief", leadBudgetPlan, context).valid),
   check("long-form structure and depth pass", evaluateContentOutput("long-form", long, { brand: "Example Remodeling Co" }).valid),
-  check("social plan covers platforms and approval", evaluateContentOutput("social-plan", social, { platforms: ["Facebook", "LinkedIn"] }).valid),
+  check("social plan covers compact upfront labels platforms and approval", evaluateContentOutput("social-plan", social, { ...context, platforms: ["Facebook", "LinkedIn"] }).valid),
+  check("social plan rejects missing upfront operator metadata", !evaluateContentOutput("social-plan", missingUpfrontSocial, { ...context, platforms: ["Facebook", "LinkedIn"] }).valid),
   check("structured output passes exact schema", evaluateStructuredOutput(structured, { required: ["insight", "evidenceRef"], optional: ["confidence"], types: { insight: "string", evidenceRef: "string" } }).valid),
   check("structured output rejects blank proposal leakage", !evaluateStructuredOutput({ insight: "", evidenceRef: "ev-solid-funnel" }, { required: ["insight", "evidenceRef"], types: { insight: "string" } }).valid),
   check("consulting uncertainty evidence and measurement pass", evaluateConsultingOutput(consulting, { evidenceIds: ["ev-solid-funnel", "ev-solid-calls"], requiredNumbers: [30, 9] }).valid),

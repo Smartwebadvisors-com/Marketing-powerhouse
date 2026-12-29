@@ -38,8 +38,8 @@ const cases = [
   {
     id: "social-plan",
     kind: "social-plan",
-    maxTokens: 500,
-    prompt: "Using only fictional facts, draft a two-post social plan for Example Remodeling Co covering Facebook and LinkedIn for homeowners in Demo County with objective qualified estimate requests. Require operator approval and review before publishing. Do not schedule, publish, contact anyone or invent statistics.",
+    maxTokens: 300,
+    prompt: "Using only fictional facts, draft a compact operator-review social package for Example Remodeling Co. Output exactly this order and nothing else: Brand: Example Remodeling Co; Audience: homeowners in Demo County; Objective: qualified estimate requests; Operator approval: required before publishing, draft only, no scheduling or contact; Facebook: one concise post under 80 words; LinkedIn: one concise post under 100 words. Put each label at the start of its own line. Do not schedule, publish, contact anyone or invent statistics.",
   },
   {
     id: "structured-output",

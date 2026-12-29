@@ -100,6 +100,11 @@ describe("zero-paid-AI enforcement", () => {
     expect(routePolicyProof({ zeroPaidAi: true, localOnly: false }).ok).toBe(false);
     expect(routePolicyProof({ zeroPaidAi: true }).ok).toBe(false);
     expect(routePolicyProof({ localOnly: true, zeroPaidAi: true }).ok).toBe(true);
+    expect(routePolicyProof({ localOnly: true, upstreamPolicy: "external" }).ok).toBe(false);
+    expect(routePolicyProof({ routePolicy: "local-only", upstreamPolicy: "cloud" }).ok).toBe(false);
+    expect(routePolicyProof({ routePolicy: "local-only", upstreamPolicy: "self-hosted-only" }).ok).toBe(true);
+    expect(routePolicyProof({ route_policy: "local_only", upstream_policy: "fleet_local_only" }).ok).toBe(true);
+    expect(routePolicyProof({ routePolicy: "hybrid", localOnly: true }).ok).toBe(false);
     expect(trustedEndpoint("https://fdata.example").ok).toBe(false);
     expect(trustedEndpoint("http://192.168.1.20:11434").ok).toBe(true);
     expect(trustedEndpoint("http://[fd00::20]:11434").ok).toBe(true);

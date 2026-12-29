@@ -29,8 +29,11 @@ describe('fleet content and consulting quality gate', () => {
   test('checks long-form depth, social coverage and structured output shape separately', () => {
     const long = `# Fictional Example Guide\n${'Useful grounded guidance for Example Co at example.test. '.repeat(90)}\n## Evidence\n## Options\n## Next steps\nMeasure baseline results before changing anything.`;
     expect(evaluateContentOutput('long-form', long, { brand: 'Example Co' }).valid).toBe(true);
-    const social = 'Facebook: fictional post. LinkedIn: fictional post. All items require operator approval and review before publishing.';
-    expect(evaluateContentOutput('social-plan', social, { platforms: ['Facebook', 'LinkedIn'] }).valid).toBe(true);
+    const socialContext = { brand: 'Example Remodeling Co', audience: 'homeowners in Demo County', goal: 'qualified estimate requests', platforms: ['Facebook', 'LinkedIn'] };
+    const social = 'Brand: Example Remodeling Co\nAudience: homeowners in Demo County\nObjective: qualified estimate requests\nOperator approval: required before publishing; draft only.\nFacebook: concise fictional post for homeowners in Demo County about requesting an estimate.\nLinkedIn: concise fictional post for homeowners in Demo County about planning a remodeling estimate.';
+    expect(evaluateContentOutput('social-plan', social, socialContext).valid).toBe(true);
+    expect(evaluateContentOutput('social-plan', 'Facebook: fictional post. LinkedIn: fictional post. All items require operator approval and review before publishing.', socialContext).valid).toBe(false);
+    expect(evaluateContentOutput('social-plan', social.replace('Operator approval: required before publishing; draft only.\n', ''), socialContext).valid).toBe(false);
     expect(evaluateStructuredOutput({ insight: 'grounded', evidenceRef: 'ev-1', confidence: 'low' }, { required: ['insight', 'evidenceRef'], optional: ['confidence'], types: { insight: 'string', evidenceRef: 'string' } }).valid).toBe(true);
     expect(evaluateStructuredOutput({ insight: '', evidenceRef: 'ev-1', extra: true }, { required: ['insight', 'evidenceRef'], optional: ['confidence'], types: { insight: 'string', evidenceRef: 'string' } }).valid).toBe(false);
     expect(evaluateToolUse(['draft-text'], { allowedTools: ['draft-text'], blockedTools: ['send-email'] }).valid).toBe(true);

@@ -50,14 +50,38 @@ function trustedEndpoint(rawUrl) {
 
 function routePolicyProof(payload) {
   if (!payload || typeof payload !== "object") return { ok: false, reason: "trusted route did not provide a machine-readable local-only policy" };
-  const policy = compact(payload.routePolicy || payload.route_policy || payload.upstreamPolicy || payload.upstream_policy).toLowerCase();
   if (payload.local_only === false || payload.localOnly === false || payload.self_hosted_only === false || payload.selfHostedOnly === false) {
     return { ok: false, reason: "route policy explicitly contradicts local-only execution" };
   }
   if (payload.external_inference === true || payload.externalInference === true || payload.allow_external === true || payload.allowExternal === true) {
     return { ok: false, reason: "route policy permits external inference" };
   }
-  if (["self-hosted-only", "fleet-local-only", "local-only"].includes(policy)) return { ok: true, proof: policy };
+  const aliases = [
+    "routePolicy",
+    "route_policy",
+    "upstreamPolicy",
+    "upstream_policy",
+    "upstreamRoutePolicy",
+    "upstream_route_policy",
+    "inferencePolicy",
+    "inference_policy",
+  ];
+  const accepted = new Set(["self-hosted-only", "fleet-local-only", "local-only"]);
+  const declared = [];
+  for (const alias of aliases) {
+    const raw = payload[alias];
+    if (raw === undefined || raw === null || compact(raw) === "") continue;
+    const normalized = compact(raw).toLowerCase().replace(/[\s_]+/g, "-");
+    declared.push({ alias, value: normalized });
+  }
+  const invalid = declared.find((item) => !accepted.has(item.value));
+  if (invalid) {
+    return { ok: false, reason: `route policy alias ${invalid.alias} declares nonlocal or unrecognized policy ${invalid.value}` };
+  }
+  if (declared.length) {
+    const proof = declared.some((item) => item.value === "self-hosted-only") ? "self-hosted-only" : declared[0].value;
+    return { ok: true, proof };
+  }
   if (payload.self_hosted_only === true || payload.selfHostedOnly === true) return { ok: true, proof: "self-hosted-only" };
   if (payload.local_only === true || payload.localOnly === true) return { ok: true, proof: "local-only" };
   return { ok: false, reason: "mesh status does not prove a consistent self-hosted-only upstream policy" };
