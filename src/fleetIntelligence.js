@@ -66,15 +66,19 @@ export function fleetAutomationDefaults() {
     overlapProtection: true,
     simulatedOnly: true,
     externalRouting: false,
+    updatedAt: "",
   };
 }
 
 export function updateFleetDiscoveryAutomation(state, input = {}) {
   ensureFleetIntelligenceState(state);
   const current = { ...fleetAutomationDefaults(), ...state.fleetDiscoveryAutomation };
+  const settingKeys = ["enabled", "paused", "industry", "geography", "timeZone", "dailyCap", "intervalMinutes", "parallelism", "retryLimit", "timeoutMs"];
+  const settingsChanged = settingKeys.some((key) => input[key] !== undefined && input[key] !== current[key]);
   const next = {
     ...current,
     ...input,
+    updatedAt: settingsChanged ? isoNow() : current.updatedAt || "",
     enabled: input.enabled === undefined ? current.enabled : input.enabled === true,
     paused: input.paused === undefined ? current.paused : input.paused === true,
     industry: compact(input.industry || current.industry),
@@ -298,15 +302,13 @@ function fixtureEvidence(id, kind, sourceUrl, daysAgo, fact, implication, ownerQ
 }
 
 export function fictionalFleetProspectFixtures(config = {}, now = isoNow()) {
-  const geography = compact(config.geography) || "Demo County";
-  const industry = compact(config.industry) || "Home Services";
   return [
     {
       key: "cedarmountainplumbing",
       name: "Cedar Mountain Plumbing",
-      industry,
+      industry: "Home Services",
       branch: "Main",
-      serviceArea: geography,
+      serviceArea: "Demo County",
       website: "https://cedarmountainplumbing.example",
       domain: "cedarmountainplumbing.example",
       email: "owner@cedarmountainplumbing.example",
@@ -321,9 +323,9 @@ export function fictionalFleetProspectFixtures(config = {}, now = isoNow()) {
     {
       key: "bluehillroofing",
       name: "Blue Hill Roofing",
-      industry,
+      industry: "Home Services",
       branch: "Main",
-      serviceArea: geography,
+      serviceArea: "Demo County",
       website: "https://bluehillroofing.example",
       domain: "bluehillroofing.example",
       email: "owner@bluehillroofing.example",
@@ -338,9 +340,9 @@ export function fictionalFleetProspectFixtures(config = {}, now = isoNow()) {
     {
       key: "conflictingheating",
       name: "Conflicting Heating Example",
-      industry,
+      industry: "Home Services",
       branch: "Main",
-      serviceArea: geography,
+      serviceArea: "Demo County",
       website: "https://conflictingheating.example",
       domain: "conflictingheating.example",
       email: "owner@conflictingheating.example",
@@ -355,9 +357,9 @@ export function fictionalFleetProspectFixtures(config = {}, now = isoNow()) {
     {
       key: "unsupportedgrowth",
       name: "Unsupported Growth Example",
-      industry,
+      industry: "Home Services",
       branch: "Main",
-      serviceArea: geography,
+      serviceArea: "Demo County",
       website: "https://unsupportedgrowth.example",
       domain: "unsupportedgrowth.example",
       email: "owner@unsupportedgrowth.example",
@@ -373,7 +375,7 @@ export function fictionalFleetProspectFixtures(config = {}, now = isoNow()) {
       name: "Maple Opt-Out Shop",
       industry: "Retail",
       branch: "Main",
-      serviceArea: geography,
+      serviceArea: "Demo County",
       website: "https://mapleoptout.example",
       domain: "mapleoptout.example",
       email: "owner@mapleoptout.example",
@@ -512,12 +514,14 @@ export function previewFleetCandidates(state, candidates) {
     if (!compact(candidate.name)) hardErrors.push("missing business name");
     if (!analysis.supportedEvidenceCount) hardErrors.push("no supported evidence remains after unsupported claims are excluded");
     if (!industryOrGeographyMatch(enriched)) hardErrors.push("outside configured industry or geography");
+    if (analysis.conflicts.length) hardErrors.push("conflicting evidence requires reconciliation before import or outreach");
     return {
       ...candidate,
       analysis,
       duplicate: Boolean(existing || duplicateInBatch || poolMatch?.reviewStatus === "imported"),
       duplicateOf: existing?.id || poolMatch?.organizationId || "",
       duplicateInBatch,
+      alreadyInFleetPool: Boolean(poolMatch),
       suppressed,
       excluded,
       hardErrors,
@@ -573,11 +577,18 @@ export function runFleetDiscovery(state, options = {}) {
   const jobs = fixtures.map((candidate) => ({ id: candidate.key, type: "research", outcomeSequence: candidate.outcomeSequence }));
   const routing = simulateFleetRouting(snapshot, jobs, { now, parallelism: automation.parallelism, retryLimit: automation.retryLimit, timeoutMs: automation.timeoutMs });
   const resultByJob = Object.fromEntries(routing.results.map((result) => [result.jobId, result]));
-  const usable = fixtures.filter((candidate) => {
-    const result = resultByJob[candidate.key];
-    return ["success", "offline-fallback"].includes(result?.status);
-  }).slice(0, remainingCap);
-  const rows = previewFleetCandidates(state, usable).map((row) => ({ ...row, routing: resultByJob[row.key] || null }));
+  const previewed = previewFleetCandidates(state, fixtures);
+  const selectionRank = (row) => {
+    if (row.suppressed || row.excluded || row.hardErrors.length) return 1;
+    if (row.duplicate) return 3;
+    if (row.reviewStatus !== "new") return 2;
+    return 0;
+  };
+  const usable = previewed.filter((row) => {
+    const result = resultByJob[row.key];
+    return !row.alreadyInFleetPool && ["success", "offline-fallback"].includes(result?.status);
+  }).sort((a, b) => selectionRank(a) - selectionRank(b)).slice(0, remainingCap);
+  const rows = usable.map((row) => ({ ...row, routing: resultByJob[row.key] || null }));
   rows.forEach((row) => upsertCandidate(state, row, now));
   const run = {
     id: uid("fleetrun"),
@@ -614,6 +625,12 @@ export function runFleetDiscovery(state, options = {}) {
   return { skipped: false, run, rows, routing };
 }
 
+function recurringRunKey(automation, now) {
+  const intervalMs = Math.max(60, Number(automation.intervalMinutes) || 1440) * 60000;
+  const slot = Math.floor(Date.parse(now) / intervalMs);
+  return `recurring:${dayKeyInTimeZone(now, automation.timeZone)}:${slot}`;
+}
+
 export function runDueRecurringFleetDiscovery(state, options = {}) {
   ensureFleetIntelligenceState(state);
   const automation = { ...fleetAutomationDefaults(), ...state.fleetDiscoveryAutomation };
@@ -622,7 +639,7 @@ export function runDueRecurringFleetDiscovery(state, options = {}) {
   if (automation.paused) return { skipped: true, reason: "paused", run: null, rows: [] };
   const last = Date.parse(automation.lastRunAt || "");
   if (Number.isFinite(last) && Date.parse(now) - last < automation.intervalMinutes * 60000) return { skipped: true, reason: "not-due", run: null, rows: [] };
-  return runFleetDiscovery(state, { ...options, mode: "recurring", now, runKey: options.runKey || `recurring:${dayKeyInTimeZone(now, automation.timeZone)}` });
+  return runFleetDiscovery(state, { ...options, mode: "recurring", now, runKey: options.runKey || recurringRunKey(automation, now) });
 }
 
 export function approveFleetCandidate(state, key, now = isoNow()) {

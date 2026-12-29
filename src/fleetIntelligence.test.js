@@ -160,3 +160,51 @@ test('evidence analyzer excludes unsupported causal claims rather than treating 
   expect(analysis.supportedEvidenceCount).toBe(0);
   expect(analysis.nextAction).toMatch(/Collect supported evidence/);
 });
+
+test('fixture filters do not relabel canonical businesses into unrelated industries or geographies', () => {
+  const state = seedDemoState();
+  updateFleetDiscoveryAutomation(state, { industry: 'Dentistry', geography: 'Boston', dailyCap: 5 });
+  const result = runFleetDiscovery(state, { now: NOW, scenario: 'healthy' });
+  const cedar = result.rows.find((row) => row.key === 'cedarmountainplumbing');
+  expect(cedar.industry).toBe('Home Services');
+  expect(cedar.serviceArea).toBe('Demo County');
+  expect(cedar.hardErrors).toContain('outside configured industry or geography');
+  expect(cedar.importable).toBe(false);
+  expect(() => approveFleetCandidate(state, cedar.key, NOW)).toThrow(/outside configured industry or geography/);
+});
+
+test('hourly recurring runs can run again on the same local date while restart keys remain slot-specific', () => {
+  const state = configuredState();
+  updateFleetDiscoveryAutomation(state, { enabled: true, dailyCap: 10, intervalMinutes: 60, timeZone: 'America/New_York' });
+  const first = runDueRecurringFleetDiscovery(state, { now: NOW, scenario: 'healthy' });
+  expect(first.run.mode).toBe('recurring');
+  const second = runDueRecurringFleetDiscovery(state, { now: '2026-02-03T15:05:00.000Z', scenario: 'healthy' });
+  expect(second.reason).not.toBe('not-due');
+  expect(second.reason).not.toBe('restart-duplicate');
+  expect(second.run.mode).toBe('recurring');
+  expect(second.run.runKey).not.toBe(first.run.runKey);
+  expect(second.run.candidatesSeen).toBe(0);
+});
+
+test('previously imported prospects do not consume the next day low-cap review allowance', () => {
+  const state = configuredState();
+  updateFleetDiscoveryAutomation(state, { dailyCap: 1 });
+  const first = runFleetDiscovery(state, { now: NOW, scenario: 'healthy' });
+  expect(first.rows[0].key).toBe('cedarmountainplumbing');
+  approveFleetCandidate(state, 'cedarmountainplumbing', NOW);
+  const imported = importApprovedFleetCandidates(state, ['cedarmountainplumbing'], NOW);
+  expect(imported.imported).toHaveLength(1);
+  const second = runFleetDiscovery(state, { now: '2026-02-04T14:00:00.000Z', scenario: 'healthy' });
+  expect(second.rows[0].key).toBe('bluehillroofing');
+  expect(second.rows[0].duplicate).toBe(false);
+});
+
+test('conflicting fleet evidence cannot be approved or imported into outreach copy', () => {
+  const state = configuredState();
+  runFleetDiscovery(state, { now: NOW, scenario: 'healthy', config: { dailyCap: 5 } });
+  const conflict = state.fleetCandidates.find((row) => row.key === 'conflictingheating');
+  expect(conflict.analysis.conflicts.length).toBeGreaterThan(0);
+  expect(() => approveFleetCandidate(state, conflict.key, NOW)).toThrow(/conflicting evidence requires reconciliation/);
+  const result = importApprovedFleetCandidates(state, [conflict.key], NOW);
+  expect(result.imported).toHaveLength(0);
+});
