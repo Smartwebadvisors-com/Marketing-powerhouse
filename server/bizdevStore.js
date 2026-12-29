@@ -188,7 +188,7 @@ function sanitizeState(input) {
       dailyCap: Math.max(1, Math.min(10, Number(src.fleetDiscoveryAutomation.dailyCap) || 5)),
       intervalMinutes: Math.max(60, Math.min(10080, Number(src.fleetDiscoveryAutomation.intervalMinutes) || 1440)),
       parallelism: Math.max(1, Math.min(4, Number(src.fleetDiscoveryAutomation.parallelism) || 2)),
-      retryLimit: Math.max(0, Math.min(3, Number(src.fleetDiscoveryAutomation.retryLimit) || 1)),
+      retryLimit: Math.max(0, Math.min(3, Number(src.fleetDiscoveryAutomation.retryLimit ?? 1))),
       timeoutMs: Math.max(100, Math.min(10000, Number(src.fleetDiscoveryAutomation.timeoutMs) || 1200)),
       lastRunAt: str(src.fleetDiscoveryAutomation.lastRunAt),
       activeRunId: str(src.fleetDiscoveryAutomation.activeRunId),

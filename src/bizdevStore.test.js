@@ -7,7 +7,7 @@ const os = require("os");
 const path = require("path");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
-const { mountBizdev, emptyState, migrateStore } = require("../server/bizdevStore");
+const { mountBizdev, emptyState, migrateStore, sanitizeState } = require("../server/bizdevStore");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -134,4 +134,10 @@ describe("business development persistence", () => {
     expect(migrated.version).toBe(1);
     expect(migrated.workspaces.operator.organizations[0].id).toBe("old");
   });
+});
+
+test('server sanitization preserves zero fleet retry limit for auto-check equality', () => {
+  const state = emptyState();
+  state.fleetDiscoveryAutomation.retryLimit = 0;
+  expect(sanitizeState(state).fleetDiscoveryAutomation.retryLimit).toBe(0);
 });
