@@ -57,7 +57,7 @@ FLEET_AI_WORKER_TOKEN=<operator-provided-secret>
 FLEET_AI_WORKER_ID=windows-qwen
 ```
 
-The worker supports Ollama `/api/generate` and OpenAI-compatible `/chat/completions`, performs read-only capability detection (`/api/tags` or `/models`), and accepts only loopback/private control and model endpoints. It never downloads models and never assumes the server localhost is Larry's Windows machine.
+The worker supports Ollama `/api/generate` and OpenAI-compatible `/chat/completions`, performs read-only capability detection (`/api/tags` or `/models`), accepts loopback/private control endpoints or the authenticated HTTPS Fleet application control plane, and accepts only loopback/private model endpoints. It never downloads models, never opens a public inference listener and never assumes the server localhost is Larry's Windows machine.
 
 ## Quality gates and benchmarks
 

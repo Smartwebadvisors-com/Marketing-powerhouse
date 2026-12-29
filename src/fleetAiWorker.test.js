@@ -8,8 +8,9 @@ function json(data, ok = true, status = 200) {
 }
 
 describe("private fleet AI worker", () => {
-  test("rejects public server and model endpoints", () => {
-    expect(config({ MP_SERVER_URL: "https://public.example", MP_MODEL_ENDPOINT: "http://127.0.0.1:11434/api/generate", FLEET_AI_WORKER_TOKEN: "token" }).serverUrl).toBeNull();
+  test("accepts authenticated HTTPS control but rejects insecure control and public model endpoints", () => {
+    expect(config({ MP_SERVER_URL: "https://larry-powerhouse.p2psites.com", MP_MODEL_ENDPOINT: "http://127.0.0.1:11434/api/generate", FLEET_AI_WORKER_TOKEN: "token" }).serverUrl).toMatch(/^https:\/\/larry-powerhouse\.p2psites\.com/);
+    expect(config({ MP_SERVER_URL: "http://public.example", MP_MODEL_ENDPOINT: "http://127.0.0.1:11434/api/generate", FLEET_AI_WORKER_TOKEN: "token" }).serverUrl).toBeNull();
     expect(config({ MP_SERVER_URL: "http://127.0.0.1:3003", MP_MODEL_ENDPOINT: "https://public.example/api/generate", FLEET_AI_WORKER_TOKEN: "token" }).endpoint).toBeNull();
   });
 

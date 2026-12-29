@@ -18,8 +18,24 @@ function loopbackOrPrivate(urlText) {
   }
 }
 
+
+function workerServerUrl(urlText) {
+  try {
+    const url = new URL(urlText || "");
+    if (url.username || url.password) return null;
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const localOrPrivate = ["localhost", "127.0.0.1", "::1"].includes(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    if (localOrPrivate && ["http:", "https:"].includes(url.protocol)) return url.toString().replace(/\/+$/, "");
+    // The control plane may be the authenticated public Fleet app; inference itself must remain local/private.
+    if (!localOrPrivate && url.protocol === "https:") return url.toString().replace(/\/+$/, "");
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function config(env = process.env) {
-  const serverUrl = loopbackOrPrivate(env.MP_FLEET_SERVER_URL || env.MP_SERVER_URL || "http://127.0.0.1:3003");
+  const serverUrl = workerServerUrl(env.MP_FLEET_SERVER_URL || env.MP_SERVER_URL || "http://127.0.0.1:3003");
   const endpoint = loopbackOrPrivate(env.MP_MODEL_ENDPOINT || "http://127.0.0.1:11434/api/generate");
   return {
     serverUrl,
@@ -109,7 +125,7 @@ async function executeLocal(job, cfg, fetchImpl = fetch) {
 
 async function pollOnce(env = process.env, fetchImpl = fetch) {
   const cfg = config(env);
-  if (!cfg.serverUrl) return { ok: false, error: "MP_FLEET_SERVER_URL must be loopback or private-network; public worker control endpoints are not allowed." };
+  if (!cfg.serverUrl) return { ok: false, error: "MP_FLEET_SERVER_URL must be loopback/private or authenticated HTTPS; insecure public worker control endpoints are not allowed." };
   if (!cfg.endpoint) return { ok: false, error: "MP_MODEL_ENDPOINT must be loopback or private-network; public Ollama/OpenAI endpoints are not allowed." };
   if (!cfg.token) return { ok: false, error: "FLEET_AI_WORKER_TOKEN is required." };
   let detected;
@@ -183,4 +199,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { config, loopbackOrPrivate, detectCapabilities, executeLocal, pollOnce, chatPrompt };
+module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, pollOnce, chatPrompt };
