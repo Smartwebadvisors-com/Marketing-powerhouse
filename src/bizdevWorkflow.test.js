@@ -101,7 +101,7 @@ test('mock checkout supports success failure cancel refund and duplicate event h
   expect(state.paymentEvents.filter((event) => event.idempotencyKey === 'evt-success-1').length).toBe(1);
   processMockCheckoutEvent(state, { orderId: order.id, type: 'refund', idempotencyKey: 'evt-refund-1' });
   expect(order.status).toBe('refunded');
-  expect(pipelineSnapshot(state).rows.find((row) => row.organizationId === org.id).stage).toBe('purchased');
+  expect(pipelineSnapshot(state).rows.find((row) => row.organizationId === org.id).stage).toBe('refunded');
 });
 
 test('mock checkout blocks success when scope or engagement confirmation is missing', () => {
@@ -177,4 +177,97 @@ test('refund after a successful mock checkout does not regress onboarding comple
   expect(orderState.paymentEvents.filter((event) => event.type === 'success')).toHaveLength(1);
   const step = operatorOnboarding(orderState, true).steps.find((item) => item.key === 'checkout');
   expect(step.done).toBe(true);
+});
+
+function seedPaidCheckout(scopeConfirmed = true, engagementConfirmed = true) {
+  const state = seedDemoState();
+  const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+  state.assessments.unshift({ id: 'assess-checkout-regression', organizationId: org.id, type: 'paid', status: 'draft', content: {}, createdAt: '2026-02-01T12:00:00.000Z', updatedAt: '2026-02-01T12:00:00.000Z' });
+  const order = createMockCheckoutOrder(state, { organizationId: org.id, assessmentId: 'assess-checkout-regression', amount: 149, currency: 'USD', scopeConfirmed, engagementConfirmed, goal: 'fictional regression' }, '2026-02-02T12:00:00.000Z');
+  return { state, org, order };
+}
+
+function deliveryTasksFor(state, order) {
+  return state.tasks.filter((task) => task.kind === 'paid-delivery' && (task.orderId === order.id || (!task.orderId && task.relatedId === order.assessmentId)));
+}
+
+test('refund cancels pending fulfillment without deleting history or onboarding credit', () => {
+  const { state, order } = seedPaidCheckout();
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'success' }, '2026-02-02T12:05:00.000Z');
+  expect(deliveryTasksFor(state, order).filter((task) => task.status === 'open')).toHaveLength(1);
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'refund' }, '2026-02-02T12:10:00.000Z');
+  expect(order.status).toBe('refunded');
+  const tasks = deliveryTasksFor(state, order);
+  expect(tasks).toHaveLength(1);
+  expect(tasks[0].status).toBe('cancelled');
+  expect(tasks[0].cancellationReason).toBe('mock-refund');
+  expect(state.tasks.some((task) => task.kind === 'paid-delivery' && task.status === 'open')).toBe(false);
+  expect(dailyPriorities(state, '2026-02-02T12:11:00.000Z').some((item) => /Deliver paid assessment/.test(item.title))).toBe(false);
+  expect(pipelineSnapshot(state).rows.find((row) => row.organizationId === order.organizationId).stage).toBe('refunded');
+  expect(operatorOnboarding(state, true).steps.find((step) => step.key === 'checkout').done).toBe(true);
+});
+
+test('distinct repeated success notifications do not create duplicate active handoffs and refund affects only this order', () => {
+  const { state, order } = seedPaidCheckout();
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'success', idempotencyKey: 'success-a' }, '2026-02-02T12:05:00.000Z');
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'success', idempotencyKey: 'success-b' }, '2026-02-02T12:06:00.000Z');
+  expect(state.paymentEvents.filter((event) => event.orderId === order.id && event.type === 'success')).toHaveLength(2);
+  expect(deliveryTasksFor(state, order).filter((task) => task.status === 'open')).toHaveLength(1);
+
+  const otherOrg = state.organizations.find((item) => item.id !== order.organizationId && !item.archived);
+  state.assessments.unshift({ id: 'assess-other-order', organizationId: otherOrg.id, type: 'paid', status: 'draft', content: {}, createdAt: '2026-02-01T12:00:00.000Z', updatedAt: '2026-02-01T12:00:00.000Z' });
+  const otherOrder = createMockCheckoutOrder(state, { organizationId: otherOrg.id, assessmentId: 'assess-other-order', amount: 149, currency: 'USD', scopeConfirmed: true, engagementConfirmed: true }, '2026-02-02T12:06:30.000Z');
+  processMockCheckoutEvent(state, { orderId: otherOrder.id, type: 'success', idempotencyKey: 'other-success' }, '2026-02-02T12:07:00.000Z');
+  const otherTaskBefore = state.tasks.find((task) => task.kind === 'paid-delivery' && task.orderId === otherOrder.id && task.status === 'open');
+  expect(otherTaskBefore).toBeTruthy();
+
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'refund', idempotencyKey: 'refund-a' }, '2026-02-02T12:10:00.000Z');
+  expect(deliveryTasksFor(state, order).every((task) => task.status !== 'open')).toBe(true);
+  const otherTaskAfter = state.tasks.find((task) => task.id === otherTaskBefore.id);
+  expect(otherTaskAfter.status).toBe('open');
+  expect(state.paymentEvents.filter((event) => event.orderId === order.id)).toHaveLength(3);
+});
+
+test('invalid mock checkout transitions are rejected without mutating order or payment history', () => {
+  const { state, order } = seedPaidCheckout();
+  expect(() => processMockCheckoutEvent(state, { orderId: order.id, type: 'refund' })).toThrow(/only after a successful mock payment/);
+  expect(order.status).toBe('created');
+  expect(state.paymentEvents).toHaveLength(0);
+
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'success', idempotencyKey: 'valid-success' });
+  expect(() => processMockCheckoutEvent(state, { orderId: order.id, type: 'failure', idempotencyKey: 'late-failure' })).toThrow(/after payment/);
+  expect(() => processMockCheckoutEvent(state, { orderId: order.id, type: 'cancel', idempotencyKey: 'late-cancel' })).toThrow(/after payment/);
+  expect(order.status).toBe('paid');
+  expect(state.paymentEvents.map((event) => event.type)).toEqual(['success']);
+});
+
+test('failure retry re-purchase duplicate keys blocked success and reload-shaped state stay consistent', () => {
+  const { state, order } = seedPaidCheckout();
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'failure', idempotencyKey: 'failure-first' }, '2026-02-02T12:01:00.000Z');
+  expect(order.status).toBe('failed');
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'success', idempotencyKey: 'success-retry' }, '2026-02-02T12:02:00.000Z');
+  expect(order.status).toBe('paid');
+  expect(deliveryTasksFor(state, order).filter((task) => task.status === 'open')).toHaveLength(1);
+  const duplicate = processMockCheckoutEvent(state, { orderId: order.id, type: 'success', idempotencyKey: 'success-retry' }, '2026-02-02T12:03:00.000Z');
+  expect(duplicate.duplicate).toBe(true);
+  expect(state.paymentEvents.filter((event) => event.idempotencyKey === 'success-retry')).toHaveLength(1);
+  expect(deliveryTasksFor(state, order).filter((task) => task.status === 'open')).toHaveLength(1);
+
+  processMockCheckoutEvent(state, { orderId: order.id, type: 'refund', idempotencyKey: 'refund-first' }, '2026-02-02T12:04:00.000Z');
+  expect(deliveryTasksFor(state, order).every((task) => task.status !== 'open')).toBe(true);
+  const repurchase = createMockCheckoutOrder(state, { organizationId: order.organizationId, assessmentId: order.assessmentId, amount: 149, currency: 'USD', scopeConfirmed: true, engagementConfirmed: true }, '2026-02-02T12:05:00.000Z');
+  expect(repurchase.id).not.toBe(order.id);
+  processMockCheckoutEvent(state, { orderId: repurchase.id, type: 'success', idempotencyKey: 'repurchase-success' }, '2026-02-02T12:06:00.000Z');
+  expect(state.tasks.filter((task) => task.kind === 'paid-delivery' && task.orderId === repurchase.id && task.status === 'open')).toHaveLength(1);
+  expect(pipelineSnapshot(state).rows.find((row) => row.organizationId === order.organizationId).stage).toBe('purchased');
+
+  const reloaded = clone(state);
+  expect(reloaded.tasks.filter((task) => task.kind === 'paid-delivery' && task.status === 'open')).toHaveLength(1);
+  expect(reloaded.paymentEvents.filter((event) => event.orderId === order.id).length).toBe(state.paymentEvents.filter((event) => event.orderId === order.id).length);
+  expect(operatorOnboarding(reloaded, true).steps.find((step) => step.key === 'checkout').done).toBe(true);
+
+  const blocked = seedPaidCheckout(false, true);
+  processMockCheckoutEvent(blocked.state, { orderId: blocked.order.id, type: 'success', idempotencyKey: 'blocked-success' });
+  expect(blocked.order.status).toBe('blocked');
+  expect(operatorOnboarding(blocked.state, true).steps.find((step) => step.key === 'checkout').done).toBe(false);
 });

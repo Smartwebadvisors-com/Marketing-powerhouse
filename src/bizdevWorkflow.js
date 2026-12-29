@@ -224,7 +224,8 @@ export function pipelineSnapshot(state) {
   const statusOf = (org) => {
     if (isSuppressed(state, org)) return "suppressed";
     if (org.status === "rejected") return "rejected";
-    if (state.checkoutOrders?.some((order) => order.organizationId === org.id && ["paid", "refunded"].includes(order.status))) return "purchased";
+    if (state.checkoutOrders?.some((order) => order.organizationId === org.id && order.status === "paid")) return "purchased";
+    if (state.checkoutOrders?.some((order) => order.organizationId === org.id && order.status === "refunded")) return "refunded";
     if (state.consultations?.some((item) => item.organizationId === org.id && item.status === "completed")) return "consulted";
     if (state.consultations?.some((item) => item.organizationId === org.id && item.status === "scheduled")) return "consultation-scheduled";
     if (state.assessments?.some((item) => item.organizationId === org.id && item.type === "complimentary")) return "assessment-ready";
@@ -383,7 +384,7 @@ export function createMockCheckoutOrder(state, input, now = isoNow()) {
   if (!org) throw new Error("Choose a fictional business before creating a mock checkout order.");
   const assessment = state.assessments.find((item) => item.id === input.assessmentId && item.organizationId === org.id && item.type === "paid");
   if (!assessment) throw new Error("Create the paid assessment draft before mock checkout.");
-  const duplicateOpen = state.checkoutOrders.find((order) => order.organizationId === org.id && order.assessmentId === assessment.id && !["failed", "cancelled", "refunded"].includes(order.status));
+  const duplicateOpen = state.checkoutOrders.find((order) => order.organizationId === org.id && order.assessmentId === assessment.id && !["failed", "cancelled", "refunded", "blocked"].includes(order.status));
   if (duplicateOpen) return duplicateOpen;
   const amountCents = cents(input.amount, 14900);
   const order = {
@@ -412,6 +413,65 @@ export function createMockCheckoutOrder(state, input, now = isoNow()) {
   return order;
 }
 
+function fulfillmentTasksForOrder(state, order) {
+  return (state.tasks || []).filter((task) => task.kind === "paid-delivery" && task.organizationId === order.organizationId && (
+    task.orderId === order.id || (!task.orderId && task.relatedId === order.assessmentId)
+  ));
+}
+
+function ensureFulfillmentHandoff(state, order, now) {
+  const candidates = fulfillmentTasksForOrder(state, order);
+  let primary = candidates.find((task) => task.id === order.fulfillmentTaskId);
+  if (!primary || primary.status === "cancelled") primary = candidates.find((task) => task.status === "open");
+  if (!primary || primary.status === "cancelled") {
+    primary = {
+      id: uid("task"),
+      organizationId: order.organizationId,
+      kind: "paid-delivery",
+      title: "Deliver paid assessment walkthrough",
+      owner: "Larry",
+      dueDate: now.slice(0, 10),
+      status: "open",
+      relatedId: order.assessmentId,
+      orderId: order.id,
+      createdAt: now,
+    };
+    state.tasks.unshift(primary);
+  }
+  order.fulfillmentTaskId = primary.id;
+  const duplicateOpenIds = new Set(candidates.filter((task) => task.status === "open" && task.id !== primary.id).map((task) => task.id));
+  if (duplicateOpenIds.size) {
+    state.tasks = state.tasks.map((task) => duplicateOpenIds.has(task.id) ? { ...task, status: "cancelled", cancelledAt: now, cancellationReason: "duplicate-fulfillment-handoff" } : task);
+  }
+  return primary;
+}
+
+function cancelFulfillmentHandoff(state, order, now) {
+  const candidateIds = new Set(fulfillmentTasksForOrder(state, order).map((task) => task.id));
+  if (!candidateIds.size) return;
+  state.tasks = state.tasks.map((task) => candidateIds.has(task.id) && task.status === "open" ? {
+    ...task,
+    status: "cancelled",
+    cancelledAt: now,
+    cancellationReason: "mock-refund",
+  } : task);
+}
+
+function assertMockCheckoutTransition(order, type) {
+  if (type === "success") {
+    if (["cancelled", "refunded"].includes(order.status)) throw new Error(`Cannot record success after ${order.status}; create a new mock checkout order for a repurchase.`);
+    return;
+  }
+  if (type === "refund") {
+    if (order.status !== "paid") throw new Error("Refund is valid only after a successful mock payment.");
+    return;
+  }
+  if (!["created", "failed"].includes(order.status)) {
+    if (order.status === "paid") throw new Error(`Cannot record ${type} after payment; use refund for a paid simulated order.`);
+    throw new Error(`Cannot record ${type} while the mock checkout order is ${order.status}.`);
+  }
+}
+
 export function processMockCheckoutEvent(state, input, now = isoNow()) {
   const order = state.checkoutOrders.find((item) => item.id === input.orderId);
   if (!order) throw new Error("Mock checkout order not found.");
@@ -420,6 +480,7 @@ export function processMockCheckoutEvent(state, input, now = isoNow()) {
   const key = compact(input.idempotencyKey) || `${order.id}:${type}`;
   const existing = (state.paymentEvents || []).find((event) => event.idempotencyKey === key);
   if (existing) return { order, event: existing, duplicate: true };
+  assertMockCheckoutTransition(order, type);
   const event = {
     id: uid("payevent"),
     orderId: order.id,
@@ -430,6 +491,7 @@ export function processMockCheckoutEvent(state, input, now = isoNow()) {
     cardDataProcessed: false,
     livePayment: false,
     detail: compact(input.detail),
+    effect: "recorded",
     at: now,
   };
   state.paymentEvents.unshift(event);
@@ -439,22 +501,28 @@ export function processMockCheckoutEvent(state, input, now = isoNow()) {
     if (!order.intakeSnapshot.scopeConfirmed || !order.intakeSnapshot.engagementConfirmed) {
       order.status = "blocked";
       order.checkoutStatus = "intake-incomplete";
+      event.effect = "blocked-intake";
     } else {
       order.status = "paid";
       order.checkoutStatus = "success";
-      order.paidAt = now;
-      state.tasks.unshift({ id: uid("task"), organizationId: order.organizationId, kind: "paid-delivery", title: "Deliver paid assessment walkthrough", owner: "Larry", dueDate: now.slice(0, 10), status: "open", relatedId: order.assessmentId, createdAt: now });
+      if (!order.paidAt) order.paidAt = now;
+      event.effect = priorStatus === "paid" ? "duplicate-success" : "paid";
+      ensureFulfillmentHandoff(state, order, now);
     }
   } else if (type === "failure") {
     order.status = "failed";
     order.checkoutStatus = "failure";
+    event.effect = priorStatus === "failed" ? "duplicate-failure" : "failed";
   } else if (type === "cancel") {
     order.status = "cancelled";
     order.checkoutStatus = "cancelled";
+    event.effect = "cancelled";
   } else if (type === "refund") {
     order.status = "refunded";
     order.checkoutStatus = "refunded";
     order.refundedAt = now;
+    event.effect = "refunded";
+    cancelFulfillmentHandoff(state, order, now);
   }
   order.updatedAt = now;
   state.activities.unshift({ id: uid("act"), organizationId: order.organizationId, type: `mock-checkout-${type}`, note: `Mock checkout ${type}; prior status ${priorStatus}; duplicate events are idempotent`, at: now });
@@ -498,7 +566,7 @@ export function operatorOnboarding(state, serverSynced) {
     { key: "review", title: "Prepare a complimentary review", done: state.assessments.some((item) => item.type === "complimentary"), detail: "Use evidence-backed findings; valid AI abstention is honest and is never forced." },
     { key: "outreach", title: "Practice supervised simulated outreach", done: (state.outreachMessages || []).length > 0, detail: "Approval never sends; stop conditions and suppression are enforced throughout." },
     { key: "pipeline", title: "Schedule and complete a simulated consultation", done: (state.consultations || []).some((item) => item.status === "completed"), detail: "Availability, conflicts, time zones, notes and outcomes stay local." },
-    { key: "checkout", title: "Test mock checkout and paid delivery", done: (state.checkoutOrders || []).some((item) => item.status === "paid") || (state.paymentEvents || []).some((item) => item.type === "success"), detail: "Success/failure/cancel/refund paths are idempotent and process no card data." },
+    { key: "checkout", title: "Test mock checkout and paid delivery", done: (state.checkoutOrders || []).some((item) => item.status === "paid" || Boolean(item.paidAt)), detail: "Success/failure/cancel/refund paths are idempotent and process no card data." },
     { key: "persistence", title: "Confirm persistence and recovery", done: serverSynced === true, detail: "Connected server writes create timestamped backups before overwrite; offline changes use local recovery storage." },
   ];
   return { steps, complete: steps.every((step) => step.done) };

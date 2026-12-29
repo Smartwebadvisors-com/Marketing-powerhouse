@@ -88,8 +88,9 @@ describe("business development persistence", () => {
     next.simulatedBookingEvents.push({ id: "booking1", messageId: "outreach1", simulated: true });
     next.discoveryRuns.push({ id: "disc1", simulated: true, liveDiscovery: false });
     next.consultations.push({ id: "consult1", organizationId: "org1", status: "scheduled", simulated: true, externalWrite: false });
-    next.checkoutOrders.push({ id: "order1", organizationId: "org1", status: "created", livePayment: false, simulated: true });
-    next.paymentEvents.push({ id: "pay1", orderId: "order1", type: "success", idempotencyKey: "pay-key", simulated: true });
+    next.checkoutOrders.push({ id: "order1", organizationId: "org1", status: "refunded", paidAt: "2026-02-02T12:05:00.000Z", refundedAt: "2026-02-02T12:10:00.000Z", fulfillmentTaskId: "fulfill1", livePayment: false, simulated: true });
+    next.paymentEvents.push({ id: "pay1", orderId: "order1", type: "success", idempotencyKey: "pay-key", effect: "paid", simulated: true });
+    next.tasks.push({ id: "fulfill1", organizationId: "org1", kind: "paid-delivery", status: "cancelled", cancellationReason: "mock-refund", orderId: "order1", relatedId: "assess1" });
     next.availability.windows = [{ day: 2, start: "10:00", end: "12:00" }];
     const saved = await request(port, "PUT", "/api/bizdev", next, headers);
     expect(saved.status).toBe(200);
@@ -110,6 +111,10 @@ describe("business development persistence", () => {
     expect(persisted.consultations[0].id).toBe("consult1");
     expect(persisted.checkoutOrders[0].id).toBe("order1");
     expect(persisted.paymentEvents[0].idempotencyKey).toBe("pay-key");
+    expect(persisted.paymentEvents[0].effect).toBe("paid");
+    expect(persisted.checkoutOrders[0].fulfillmentTaskId).toBe("fulfill1");
+    expect(persisted.tasks[0].orderId).toBe("order1");
+    expect(persisted.tasks[0].cancellationReason).toBe("mock-refund");
     expect(persisted.availability.windows[0].start).toBe("10:00");
   });
 

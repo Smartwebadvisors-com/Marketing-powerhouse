@@ -29,6 +29,10 @@ function check(name, condition, detail = "") {
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
+function throwsMatching(fn, pattern) {
+  try { fn(); } catch (error) { return pattern.test(error.message); }
+  return false;
+}
 function msg(state, step) {
   return state.outreachMessages.find((item) => item.step === step);
 }
@@ -87,19 +91,25 @@ check("paid report includes current funnel numbers and action plan", paid.funnel
 const order = workflow.createMockCheckoutOrder(state, { organizationId: lead.id, assessmentId: "smoke-paid", amount: 249, currency: "usd", scopeConfirmed: true, engagementConfirmed: true, goal: paid.intake.goal }, NOW);
 check("mock checkout uses editable fictional pricing without card data", order.amountCents === 24900 && order.livePayment === false && order.simulated === true, `${order.currency} ${(order.amountCents / 100).toFixed(2)}`);
 const success = workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "success", idempotencyKey: "smoke-success" }, NOW);
+const repeated = workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "success", idempotencyKey: "smoke-success-distinct" }, NOW);
+check("distinct repeated success does not duplicate fulfillment", repeated.duplicate === false && state.paymentEvents.filter((event) => event.orderId === order.id && event.type === "success").length === 2 && state.tasks.filter((task) => task.kind === "paid-delivery" && task.orderId === order.id && task.status === "open").length === 1, "one active handoff");
 const duplicate = workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "success", idempotencyKey: "smoke-success" }, NOW);
 check("mock success creates paid delivery handoff", success.order.status === "paid" && state.tasks.some((task) => task.kind === "paid-delivery"), success.order.status);
 check("duplicate payment event is idempotent", duplicate.duplicate === true && state.paymentEvents.filter((event) => event.idempotencyKey === "smoke-success").length === 1, "one event");
+check("late failure after payment is rejected", throwsMatching(() => workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "failure", idempotencyKey: "smoke-late-failure" }, NOW), /after payment/) && order.status === "paid" && !state.paymentEvents.some((event) => event.idempotencyKey === "smoke-late-failure"), order.status);
 workflow.processMockCheckoutEvent(state, { orderId: order.id, type: "refund", idempotencyKey: "smoke-refund" }, NOW);
 check("mock refund path is recorded", order.status === "refunded", order.status);
+check("refund cancels pending fulfillment without deleting history", state.tasks.some((task) => task.kind === "paid-delivery" && task.orderId === order.id && task.status === "cancelled" && task.cancellationReason === "mock-refund") && !state.tasks.some((task) => task.kind === "paid-delivery" && task.orderId === order.id && task.status === "open"), "fulfillment cancelled");
 check("checkout success remains onboarding evidence after refund", workflow.operatorOnboarding(state, true).steps.find((step) => step.key === "checkout").done === true, "onboarding");
 
 state.assessments.unshift({ id: "smoke-paid-negative", organizationId: lead.id, type: "paid", status: "draft", content: paid, createdAt: NOW, updatedAt: NOW });
 const negativeOrder = workflow.createMockCheckoutOrder(state, { organizationId: lead.id, assessmentId: "smoke-paid-negative", amount: 149, currency: "USD", scopeConfirmed: false, engagementConfirmed: true }, NOW);
 workflow.processMockCheckoutEvent(state, { orderId: negativeOrder.id, type: "success", idempotencyKey: "smoke-negative-success" }, NOW);
 check("incomplete intake blocks mock payment success", negativeOrder.status === "blocked" && negativeOrder.checkoutStatus === "intake-incomplete", negativeOrder.checkoutStatus);
-workflow.processMockCheckoutEvent(state, { orderId: negativeOrder.id, type: "failure", idempotencyKey: "smoke-failure" }, NOW);
-check("mock failure path is recorded", negativeOrder.status === "failed", negativeOrder.status);
+const failureOrder = workflow.createMockCheckoutOrder(state, { organizationId: lead.id, assessmentId: "smoke-paid-negative", amount: 149, currency: "USD", scopeConfirmed: true, engagementConfirmed: true }, NOW);
+check("refund before payment is rejected", throwsMatching(() => workflow.processMockCheckoutEvent(state, { orderId: failureOrder.id, type: "refund", idempotencyKey: "smoke-invalid-refund" }, NOW), /only after a successful mock payment/) && failureOrder.status === "created", failureOrder.status);
+workflow.processMockCheckoutEvent(state, { orderId: failureOrder.id, type: "failure", idempotencyKey: "smoke-failure" }, NOW);
+check("mock failure path is recorded", failureOrder.status === "failed", failureOrder.status);
 const cancelOrder = workflow.createMockCheckoutOrder(state, { organizationId: lead.id, assessmentId: "smoke-paid-negative", amount: 149, currency: "USD", scopeConfirmed: true, engagementConfirmed: true }, NOW);
 workflow.processMockCheckoutEvent(state, { orderId: cancelOrder.id, type: "cancel", idempotencyKey: "smoke-cancel" }, NOW);
 check("mock cancel path is recorded", cancelOrder.status === "cancelled", cancelOrder.status);
@@ -111,7 +121,9 @@ const priorities = workflow.dailyPriorities(state, NOW);
 check("daily priorities are explainable", priorities.length > 0 && priorities.every((item) => item.reason && item.action), `${priorities.length} priorities`);
 const audit = workflow.releaseReadinessAudit(state, false);
 check("release audit keeps live operations disabled", audit.authorization.liveOutreachEnabled === false && audit.authorization.externalProviderWrites === false && audit.unresolvedLiveDependencies.length >= 5, "simulation boundary");
-check("pipeline covers final purchased/refunded stage", workflow.pipelineSnapshot(state).rows.some((row) => row.organizationId === lead.id && row.stage === "purchased"), workflow.pipelineSnapshot(state).rows.find((row) => row.organizationId === lead.id)?.stage || "missing");
+check("pipeline reflects refunded status until re-purchase", workflow.pipelineSnapshot(state).rows.some((row) => row.organizationId === lead.id && row.stage === "refunded"), workflow.pipelineSnapshot(state).rows.find((row) => row.organizationId === lead.id)?.stage || "missing");
+const reloadedCheckout = clone(state);
+check("checkout fulfillment state survives reload-shaped persistence", reloadedCheckout.tasks.some((task) => task.kind === "paid-delivery" && task.orderId === order.id && task.status === "cancelled" && task.cancellationReason === "mock-refund") && reloadedCheckout.paymentEvents.filter((event) => event.orderId === order.id && event.type === "success").length === 2, "reload preserved");
 
 if (failures.length) {
   console.error(`\n${failures.length} smoke checks failed:`);
