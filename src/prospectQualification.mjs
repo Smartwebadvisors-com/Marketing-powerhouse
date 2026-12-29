@@ -44,8 +44,15 @@ function evidenceConflicts(evidence = []) {
   const positive = /\b(available|visible|active|working|works|clear|visible|strong|publishes|explains)\b/i;
   const negative = /\b(unavailable|not available|missing|offline|broken|not visible|unclear|no longer|contradicts)\b/i;
   const groups = new Map();
+  const topicFor = (item) => {
+    const text = `${item.fact || ""} ${item.implication || ""}`.toLowerCase();
+    if (/\b(call|phone|contact|request|quote|form|booking|consultation)\b/.test(text)) return "customer-action";
+    if (/\b(event|workshop|class|seminar)\b/.test(text)) return "events";
+    if (/\b(hour|open|closing|closed)\b/.test(text)) return "hours";
+    return compact(item.kind || item.evidenceClass || item.extractionStatus || "general", 80) || "general";
+  };
   (Array.isArray(evidence) ? evidence : []).forEach((item) => {
-    const kind = compact(item.kind || item.evidenceClass || item.extractionStatus || "general", 80) || "general";
+    const kind = topicFor(item);
     if (!groups.has(kind)) groups.set(kind, []);
     groups.get(kind).push(item);
   });

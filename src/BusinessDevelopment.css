@@ -44,6 +44,8 @@ button:disabled { opacity: .38; filter: grayscale(.55); cursor: not-allowed; box
 .bd-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .bd-muted { color: #8fa0bd; }
 .bd-table-wrap { overflow-x: auto; }
+.bd-table-wrap input[type="checkbox"] { width: 24px; height: 24px; min-height: 24px; accent-color: #00d4b0; }
+
 .bd-table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .bd-table-wrap th, .bd-table-wrap td { border-bottom: 1px solid #1b2942; text-align: left; padding: 8px; }
 .bd-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 16px 0; }
