@@ -397,6 +397,7 @@ export default function BusinessDevelopment() {
   const serverRevisionRef = useRef(0);
   const fleetAutoOwnerRef = useRef(`fleet-auto-${Math.random().toString(36).slice(2)}-${Date.now()}`);
   const fleetAutoInFlightRef = useRef(false);
+  const workspaceMutationRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -556,6 +557,7 @@ export default function BusinessDevelopment() {
     if (!fleetAutoWanted) return undefined;
     const attempt = async () => {
       if (fleetAutoInFlightRef.current) return;
+      const mutationToken = workspaceMutationRef.current;
       fleetAutoInFlightRef.current = true;
       try {
         let current = await synchronizeWorkspaceForAutoCheck();
@@ -569,6 +571,7 @@ export default function BusinessDevelopment() {
         automation = { ...fleetAutomationDefaults(), ...(current.fleetDiscoveryAutomation || {}) };
         now = isoNow();
         if (!shouldRunFleetAutoCheck(automation, now)) return;
+        if (workspaceMutationRef.current !== mutationToken) return;
         const next = clone(current);
         const result = runDueRecurringFleetDiscovery(next, { now, scenario: fleetScenario });
         if (result && !result.skipped) {
@@ -599,6 +602,7 @@ export default function BusinessDevelopment() {
   }, [state]);
 
   const update = (fn, message = "") => {
+    workspaceMutationRef.current += 1;
     setState((current) => {
       const next = clone(current);
       fn(next);
