@@ -612,3 +612,26 @@ test('workspace merge dedupes recurring fleet slots by runKey while preserving l
   expect(merged.fleetDiscoveryRuns.some((run) => run.runKey === 'recurring:2026-02-03:491703')).toBe(true);
   expect(merged.fleetDiscoveryAutomation.runHistory.filter((run) => run.runKey === shared.runKey)).toHaveLength(1);
 });
+
+test('workspace merge dedupes fleet candidates by fixture key and preserves imported review state', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  const shared = {
+    key: 'cedarmountainplumbing', name: 'Cedar Mountain Plumbing', industry: 'Home Services', serviceArea: 'Demo County',
+    website: 'https://cedarmountainplumbing.example', domain: 'cedarmountainplumbing.example', email: 'owner@cedarmountainplumbing.example', phone: '5550148',
+    discoveredAt: '2026-12-29T14:00:00.000Z', lastSeenAt: '2026-12-29T14:00:00.000Z', reviewStatus: 'new', simulated: true, fixture: true,
+  };
+  server.fleetCandidates = [{ ...shared, reviewStatus: 'imported', organizationId: 'org-imported', reviewedAt: '2026-12-29T17:05:00.000Z', importedAt: '2026-12-29T17:05:20.000Z' }];
+  local.fleetCandidates = [{ ...shared }];
+  const merged = mergeWorkspaceStates(server, local);
+  expect(merged.fleetCandidates.filter((candidate) => candidate.key === shared.key)).toHaveLength(1);
+  expect(merged.fleetCandidates[0].reviewStatus).toBe('imported');
+  expect(merged.fleetCandidates[0].organizationId).toBe('org-imported');
+  const laterStaleLocal = { ...local, fleetCandidates: [{ ...shared, lastSeenAt: '2026-12-29T18:00:00.000Z' }] };
+  const importedStillWins = mergeWorkspaceStates(server, laterStaleLocal);
+  expect(importedStillWins.fleetCandidates[0].reviewStatus).toBe('imported');
+
+  const corruptedServer = { ...server, fleetCandidates: [...server.fleetCandidates, { ...shared }] };
+  const repaired = mergeWorkspaceStates(corruptedServer, corruptedServer);
+  expect(repaired.fleetCandidates.filter((candidate) => candidate.key === shared.key)).toHaveLength(1);
+});

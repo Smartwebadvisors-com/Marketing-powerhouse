@@ -331,12 +331,13 @@ function timeValue(value) {
 
 function recordTime(item) {
   if (!item || typeof item !== "object") return 0;
-  return Math.max(...["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"].map((key) => timeValue(item[key])));
+  return Math.max(...["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt", "reviewedAt", "importedAt", "lastSeenAt"].map((key) => timeValue(item[key])));
 }
 
 function stableRecordKey(item, index, collection = "") {
   if (!item || typeof item !== "object") return `row:${index}`;
   if (collection === "fleetDiscoveryRuns" && item.runKey) return `fleet-run-key:${item.runKey}`;
+  if (collection === "fleetCandidates" && (item.key || item.domain || item.email || item.phone)) return `fleet-candidate:${item.key || normalizeDomain(item.domain || item.website) || normalizeEmail(item.email) || normalizePhone(item.phone)}`;
   if (item.id) return `id:${item.id}`;
   return `key:${[item.organizationId, item.draftId, item.email, item.domain, item.phone, item.type, item.title].filter(Boolean).join("|") || index}`;
 }
@@ -401,6 +402,15 @@ function mergeRecordLists(collection, serverList, localList) {
     if (!nextCanonical && existingCanonical) {
       merged[position] = item;
       return;
+    }
+    if (collection === "fleetCandidates") {
+      const rank = { new: 1, skipped: 2, suppressed: 2, approved: 3, imported: 4 };
+      const existingRank = rank[existing.reviewStatus || "new"] || 0;
+      const nextRank = rank[item.reviewStatus || "new"] || 0;
+      if (nextRank !== existingRank) {
+        if (nextRank > existingRank) merged[position] = item;
+        return;
+      }
     }
     const existingTime = recordTime(existing);
     const nextTime = recordTime(item);
