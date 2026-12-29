@@ -22,7 +22,18 @@ import {
   clientTextRepeat,
   dedupeGeneratedClientDocument,
   estimateComplimentaryCapacity,
+  normalizeClientDocument,
 } from './bizdevLogic';
+
+
+test('legacy generated form-field owner question is qualified only at the exact legacy wording', () => {
+  const legacy = normalizeClientDocument({ title: 'Legacy', type: 'complimentary', preparedFor: 'Fixture', blocks: [
+    { kind: 'bullet', text: 'Owner question: Which form fields do homeowners complete before deciding to call?' },
+    { kind: 'bullet', text: 'Owner question: Which form fields do visitors complete before calling?' },
+  ] });
+  expect(legacy.blocks[0].text).toBe('Owner question: If a form exists, which fields do homeowners complete?');
+  expect(legacy.blocks[1].text).toBe('Owner question: Which form fields do visitors complete before calling?');
+});
 
 test('demo seed uses fictional example domains and puts inbound review first', () => {
   const state = seedDemoState();
