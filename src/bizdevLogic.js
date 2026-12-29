@@ -404,11 +404,11 @@ function mergeRecordLists(collection, serverList, localList) {
       return;
     }
     if (collection === "fleetCandidates") {
-      const rank = { new: 1, skipped: 2, suppressed: 2, approved: 3, imported: 4 };
-      const existingRank = rank[existing.reviewStatus || "new"] || 0;
-      const nextRank = rank[item.reviewStatus || "new"] || 0;
-      if (nextRank !== existingRank) {
-        if (nextRank > existingRank) merged[position] = item;
+      const protectedStatus = (status) => status === "imported" || status === "suppressed";
+      const existingProtected = protectedStatus(existing.reviewStatus || "new");
+      const nextProtected = protectedStatus(item.reviewStatus || "new");
+      if (nextProtected !== existingProtected) {
+        if (nextProtected) merged[position] = item;
         return;
       }
     }

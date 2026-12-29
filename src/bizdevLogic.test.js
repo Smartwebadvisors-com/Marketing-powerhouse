@@ -635,3 +635,19 @@ test('workspace merge dedupes fleet candidates by fixture key and preserves impo
   const repaired = mergeWorkspaceStates(corruptedServer, corruptedServer);
   expect(repaired.fleetCandidates.filter((candidate) => candidate.key === shared.key)).toHaveLength(1);
 });
+
+
+test('newer fleet candidate skips and suppressions beat stale approvals in workspace merge', () => {
+  const server = seedDemoState();
+  const local = seedDemoState();
+  const shared = { key: 'cedarmountainplumbing', name: 'Cedar Mountain Plumbing', domain: 'cedarmountainplumbing.example', email: 'owner@cedarmountainplumbing.example' };
+  server.fleetCandidates = [{ ...shared, reviewStatus: 'approved', reviewedAt: '2026-02-03T14:00:00.000Z' }];
+  local.fleetCandidates = [{ ...shared, reviewStatus: 'skipped', reviewedAt: '2026-02-03T14:05:00.000Z' }];
+  const skipped = mergeWorkspaceStates(server, local);
+  expect(skipped.fleetCandidates).toHaveLength(1);
+  expect(skipped.fleetCandidates[0].reviewStatus).toBe('skipped');
+
+  local.fleetCandidates = [{ ...shared, reviewStatus: 'suppressed', reviewedAt: '2026-02-03T14:01:00.000Z' }];
+  const suppressed = mergeWorkspaceStates(server, local);
+  expect(suppressed.fleetCandidates[0].reviewStatus).toBe('suppressed');
+});
