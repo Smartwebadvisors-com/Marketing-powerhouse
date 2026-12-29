@@ -8,9 +8,17 @@ export function shouldRunFleetAutoCheck(automation, now = new Date().toISOString
 }
 
 
+function stableWorkspaceValue(value) {
+  if (Array.isArray(value)) return value.map(stableWorkspaceValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableWorkspaceValue(value[key])]));
+  }
+  return value;
+}
+
 export function workspacesMateriallyEqual(left, right) {
   if (!left || !right) return false;
-  const normalize = (workspace) => ({ ...workspace, updatedAt: "", revision: 0 });
+  const normalize = (workspace) => stableWorkspaceValue({ ...workspace, updatedAt: "", revision: 0 });
   return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
 }
 

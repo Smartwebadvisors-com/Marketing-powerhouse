@@ -92,6 +92,9 @@ test('automatic workspace synchronization treats removals and pending imports as
   sameButNewerSave.updatedAt = '2026-02-03T14:00:00.000Z';
   sameButNewerSave.revision = 9;
   expect(workspacesMateriallyEqual(base, sameButNewerSave)).toBe(true);
+  const reordered = JSON.parse(JSON.stringify(base));
+  reordered.setup = Object.fromEntries(Object.keys(reordered.setup).reverse().map((key) => [key, reordered.setup[key]]));
+  expect(workspacesMateriallyEqual(base, reordered)).toBe(true);
 
   const undone = JSON.parse(JSON.stringify(base));
   undone.organizations = undone.organizations.filter((org) => !/Inbound Review Request Co/i.test(org.name));
