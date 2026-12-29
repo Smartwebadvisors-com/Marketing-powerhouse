@@ -898,8 +898,8 @@ export default function BusinessDevelopment() {
   const loadDiscoveryPreview = () => {
     const rows = previewDiscoveryCandidates(state, fictionalDiscoverySources().flatMap((source) => source.candidates.map((candidate) => ({ ...candidate, sourceAdapter: source.id, sourceAdapterLabel: source.label }))));
     setDiscoveryPreview(rows);
-    setDiscoverySelected(Object.fromEntries(rows.filter((row) => row.importable).map((row) => [row.key, true])));
-    setNotice("Fictional discovery preview loaded. Select rows deliberately; nothing was imported or retrieved live.");
+    setDiscoverySelected({});
+    setNotice("Fictional discovery preview loaded. Rows start unselected; choose rows deliberately. Nothing was imported or retrieved live.");
   };
 
   const importSelectedDiscoveryRows = () => {

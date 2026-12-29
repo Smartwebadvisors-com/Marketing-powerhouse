@@ -184,6 +184,10 @@ function enqueueJob(store, input = {}, now = new Date().toISOString()) {
   const matching = store.jobs.filter((job) => job.idempotencyKey === idempotencyKey || job.idempotencyKey.startsWith(`${idempotencyKey}:retry:`));
   const existing = matching.find((job) => ACTIVE_STATUSES.has(job.status)) || matching.find((job) => job.status === "succeeded");
   if (existing) return { job: existing, duplicate: true };
+  if (input.reuseTerminalFailure === true) {
+    const terminal = matching.find((job) => ["failed", "cancelled"].includes(job.status));
+    if (terminal) return { job: terminal, duplicate: true, terminalFailure: true };
+  }
   let effectiveKey = idempotencyKey;
   if (matching.some((job) => ["failed", "cancelled"].includes(job.status))) {
     effectiveKey = `${idempotencyKey}:retry:${matching.length + 1}`;

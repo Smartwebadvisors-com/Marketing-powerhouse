@@ -288,6 +288,7 @@ function enqueueSourceJob(source, config, now = new Date().toISOString()) {
     priority: 30,
     maxAttempts: 2,
     fictional: true,
+    reuseTerminalFailure: true,
     idempotencyKey: `prospect-source:${stableSourceKey(source, config)}:${String(now).slice(0, 10)}`,
   }, now);
 }
@@ -300,6 +301,7 @@ function enqueueWebsiteJob(url, candidateKey, now = new Date().toISOString()) {
     priority: 25,
     maxAttempts: 2,
     fictional: true,
+    reuseTerminalFailure: true,
     idempotencyKey: `prospect-website:${crypto.createHash("sha256").update(`${core.normalizeUrl(url)}:${compact(candidateKey, 120)}`).digest("hex").slice(0, 24)}:${String(now).slice(0, 10)}`,
   }, now);
 }
