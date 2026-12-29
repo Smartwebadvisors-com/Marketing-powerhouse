@@ -587,8 +587,10 @@ export function runFleetDiscovery(state, options = {}) {
   const usable = previewed.filter((row) => {
     const result = resultByJob[row.key];
     return !row.alreadyInFleetPool && ["success", "offline-fallback"].includes(result?.status);
-  }).sort((a, b) => selectionRank(a) - selectionRank(b)).slice(0, remainingCap);
-  const rows = usable.map((row) => ({ ...row, routing: resultByJob[row.key] || null }));
+  }).sort((a, b) => selectionRank(a) - selectionRank(b));
+  const outOfScope = (row) => row.hardErrors.includes("outside configured industry or geography");
+  const cappedInScope = usable.filter((row) => !outOfScope(row)).slice(0, remainingCap);
+  const rows = cappedInScope.concat(usable.filter(outOfScope)).map((row) => ({ ...row, routing: resultByJob[row.key] || null }));
   rows.forEach((row) => upsertCandidate(state, row, now));
   const run = {
     id: uid("fleetrun"),
@@ -601,7 +603,8 @@ export function runFleetDiscovery(state, options = {}) {
     filters: { industry: automation.industry, geography: automation.geography },
     startedAt: now,
     finishedAt: now,
-    candidatesSeen: rows.length,
+    candidatesSeen: cappedInScope.length,
+    candidatesEvaluated: rows.length,
     candidatesNew: rows.filter((row) => row.reviewStatus === "new").length,
     skippedDuplicates: rows.filter((row) => row.duplicate).length,
     skippedSuppressed: rows.filter((row) => row.suppressed).length,

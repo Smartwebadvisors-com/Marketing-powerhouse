@@ -122,7 +122,8 @@ test('daily cap restart duplicate overlap pause resume and recurring timezone be
   expect(duplicate.reason).toBe('restart-duplicate');
   const capped = runFleetDiscovery(state, { now: '2026-02-03T14:05:00.000Z', scenario: 'healthy' });
   expect(capped.reason).toBe('daily-cap');
-  expect(state.fleetCandidates.filter((item) => item.discoveredAt)).toHaveLength(1);
+  expect(state.fleetCandidates.filter((item) => item.discoveredAt && !item.hardErrors?.includes("outside configured industry or geography"))).toHaveLength(1);
+  expect(first.run.candidatesSeen).toBe(1);
 
   const notDue = runDueRecurringFleetDiscovery(state, { now: '2026-02-03T14:30:00.000Z', scenario: 'healthy' });
   expect(notDue.reason).toBe('not-due');
@@ -207,4 +208,18 @@ test('conflicting fleet evidence cannot be approved or imported into outreach co
   expect(() => approveFleetCandidate(state, conflict.key, NOW)).toThrow(/conflicting evidence requires reconciliation/);
   const result = importApprovedFleetCandidates(state, [conflict.key], NOW);
   expect(result.imported).toHaveLength(0);
+});
+
+test('out-of-scope rows do not exhaust the daily cap when filters are corrected', () => {
+  const state = seedDemoState();
+  updateFleetDiscoveryAutomation(state, { industry: 'Dentistry', geography: 'Boston', dailyCap: 1 });
+  const wrong = runFleetDiscovery(state, { now: NOW, scenario: 'healthy' });
+  expect(wrong.run.candidatesSeen).toBe(0);
+  expect(wrong.run.candidatesEvaluated).toBeGreaterThan(0);
+  expect(wrong.rows.every((row) => row.hardErrors.includes('outside configured industry or geography'))).toBe(true);
+  updateFleetDiscoveryAutomation(state, { industry: 'Home Services', geography: 'Demo County', dailyCap: 1 });
+  const correctedRows = previewFleetCandidates(state, state.fleetCandidates);
+  expect(correctedRows.find((row) => row.key === 'cedarmountainplumbing').importable).toBe(true);
+  const corrected = runFleetDiscovery(state, { now: '2026-02-03T14:10:00.000Z', scenario: 'healthy' });
+  expect(corrected.reason).not.toBe('daily-cap');
 });

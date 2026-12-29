@@ -48,7 +48,7 @@ check("degraded fleet routing handles retries partial failure and fallback", deg
 const offlineRouting = fleet.simulateFleetRouting(fleet.fictionalFleetStatusFixture("offline", NOW), ["a", "b"].map((id) => ({ id, type: "research" })), { now: NOW, parallelism: 2, retryLimit: 1, timeoutMs: 1200 });
 check("offline fleet routing is deterministic fallback only", offlineRouting.status === "offline-fallback" && offlineRouting.results.every((item) => item.status === "offline-fallback" && item.externalCalls === 0), offlineRouting.status);
 const fleetRun = fleet.runFleetDiscovery(state, { now: NOW, scenario: "healthy", mode: "manual", runKey: "smoke-fleet-manual" });
-check("manual fleet discovery persists run and candidate review state", fleetRun.run.candidatesSeen > 0 && state.fleetCandidates.length === fleetRun.run.candidatesSeen && state.fleetDiscoveryRuns.length === 1, `${fleetRun.run.candidatesSeen} candidates`);
+check("manual fleet discovery persists run and candidate review state", fleetRun.run.candidatesSeen > 0 && state.fleetCandidates.length === fleetRun.run.candidatesEvaluated && state.fleetDiscoveryRuns.length === 1, `${fleetRun.run.candidatesSeen} candidates`);
 check("fleet daily cap is enforced", fleetRun.run.candidatesSeen <= state.fleetDiscoveryAutomation.dailyCap, `${fleetRun.run.candidatesSeen}/${state.fleetDiscoveryAutomation.dailyCap}`);
 const restartDuplicate = fleet.runFleetDiscovery(state, { now: NOW, scenario: "healthy", mode: "manual", runKey: "smoke-fleet-manual" });
 check("restart-shaped duplicate fleet run is skipped", restartDuplicate.skipped === true && restartDuplicate.reason === "restart-duplicate" && state.fleetDiscoveryRuns.length === 1, restartDuplicate.reason || "not skipped");
@@ -66,7 +66,7 @@ check("approved fleet candidate connects to complimentary assessment", fleetRevi
 const fleetDraft = logic.makeDraft(fleetLead, fleetEvidence[0]);
 check("approved fleet candidate connects to editable unsent draft", Boolean(fleetDraft.subject && fleetDraft.body && !fleetDraft.sentAt), fleetDraft.subject);
 state = clone(state);
-check("fleet candidates and runs survive restart-shaped persistence", clone(state).fleetCandidates.length === fleetRun.run.candidatesSeen && clone(state).fleetDiscoveryRuns.length === 1, "JSON round trip");
+check("fleet candidates and runs survive restart-shaped persistence", clone(state).fleetCandidates.length === fleetRun.run.candidatesEvaluated && clone(state).fleetDiscoveryRuns.length === 1, "JSON round trip");
 const discovery = workflow.runFictionalDiscovery(state, workflow.fictionalDiscoverySources().map((source) => source.id), NOW);
 state = discovery.state;
 check("fictional discovery imports selected sources", discovery.run.imported >= 3 && discovery.run.liveDiscovery === false, `${discovery.run.imported} imported`);
