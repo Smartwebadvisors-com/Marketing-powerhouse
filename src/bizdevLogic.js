@@ -340,7 +340,7 @@ function stableRecordKey(item, index) {
   return `key:${[item.organizationId, item.draftId, item.email, item.domain, item.phone, item.type, item.title].filter(Boolean).join("|") || index}`;
 }
 
-const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches", "outreachMessages", "outbox", "outreachEvents", "outreachAudit", "simulatedCrmRecords", "simulatedWebhookEvents", "simulatedBookingEvents", "discoveryRuns", "consultations", "checkoutOrders", "paymentEvents"];
+const MERGE_COLLECTIONS = ["organizations", "contacts", "evidence", "activities", "drafts", "approvals", "tasks", "suppressions", "assessments", "outcomes", "importBatches", "outreachMessages", "outbox", "outreachEvents", "outreachAudit", "simulatedCrmRecords", "simulatedWebhookEvents", "simulatedBookingEvents", "discoveryRuns", "consultations", "checkoutOrders", "paymentEvents", "fleetCandidates", "fleetDiscoveryRuns", "fleetRoutingSnapshots"];
 const TIMESTAMP_KEYS = new Set(["updatedAt", "approvedAt", "createdAt", "at", "retrievedAt", "observedAt"]);
 const ADDITIVE_DISPLAY_KEYS = new Set(["requestedService"]);
 let canonicalSeedCache = null;
@@ -445,6 +445,7 @@ export function mergeWorkspaceStates(serverState, localState) {
     ...newer,
     setup: { ...(settingsSource.setup || {}) },
     availability: settingsSource.availability || newer.availability || older.availability,
+    fleetDiscoveryAutomation: settingsSource.fleetDiscoveryAutomation || newer.fleetDiscoveryAutomation || older.fleetDiscoveryAutomation,
     setupComplete: Boolean(settingsSource.setupComplete),
     mode: settingsSource.mode || newer.mode,
     setupUpdatedAt: settingsSource.setupUpdatedAt || "",
@@ -509,6 +510,28 @@ export function emptyBizdevState() {
     simulatedWebhookEvents: [],
     simulatedBookingEvents: [],
     discoveryRuns: [],
+    fleetCandidates: [],
+    fleetDiscoveryRuns: [],
+    fleetRoutingSnapshots: [],
+    fleetDiscoveryAutomation: {
+      enabled: false,
+      paused: false,
+      status: "disabled",
+      industry: "Home Services",
+      geography: "Demo County",
+      timeZone: "America/New_York",
+      dailyCap: 5,
+      intervalMinutes: 1440,
+      parallelism: 2,
+      retryLimit: 1,
+      timeoutMs: 1200,
+      lastRunAt: "",
+      activeRunId: "",
+      runHistory: [],
+      overlapProtection: true,
+      simulatedOnly: true,
+      externalRouting: false,
+    },
     consultations: [],
     checkoutOrders: [],
     paymentEvents: [],

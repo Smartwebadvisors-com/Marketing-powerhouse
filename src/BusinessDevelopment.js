@@ -46,6 +46,19 @@ import {
   releaseReadinessAudit,
 } from "./bizdevWorkflow";
 import {
+  approveFleetCandidate,
+  fictionalFleetStatusFixture,
+  fleetAutomationDefaults,
+  fleetDailyDashboard,
+  fleetRoutingView,
+  importApprovedFleetCandidates,
+  previewFleetCandidates,
+  runDueRecurringFleetDiscovery,
+  runFleetDiscovery,
+  skipFleetCandidate,
+  updateFleetDiscoveryAutomation,
+} from "./fleetIntelligence";
+import {
   approveOutreachMessage,
   createOutreachSequence,
   createSimulatedOutreachAdapters,
@@ -266,6 +279,7 @@ export function mergeAdapterOutputs(content, data) {
 const TABS = [
   ["today", "Today"],
   ["discovery", "Discovery"],
+  ["fleet", "Fleet intelligence"],
   ["prospects", "Prospects"],
   ["drafts", "Drafts"],
   ["outreach", "Outreach"],
@@ -375,6 +389,8 @@ export default function BusinessDevelopment() {
   const [consultForm, setConsultForm] = useState({ organizationId: "", date: "", slot: "", notes: "" });
   const [consultOutcome, setConsultOutcome] = useState({});
   const [checkoutForm, setCheckoutForm] = useState({ assessmentId: "", amount: "149", currency: "USD" });
+  const [fleetScenario, setFleetScenario] = useState("healthy");
+  const [fleetServerStatus, setFleetServerStatus] = useState(null);
   const stateRef = useRef(null);
   const syncRef = useRef(false);
   const serverRevisionRef = useRef(0);
@@ -635,6 +651,13 @@ export default function BusinessDevelopment() {
     }
   }, [state, consultForm.date]);
 
+  const fleetRows = useMemo(() => (state ? previewFleetCandidates(state, state.fleetCandidates || []) : []), [state]);
+  const fleetDashboard = useMemo(() => (state ? fleetDailyDashboard(state, isoNow()) : null), [state]);
+  const fleetView = useMemo(() => {
+    const snapshot = state?.fleetRoutingSnapshots?.[0]?.snapshot || fictionalFleetStatusFixture(fleetScenario, isoNow());
+    return fleetRoutingView(snapshot, isoNow());
+  }, [state, fleetScenario]);
+
   if (!state) return <main className="bd-shell"><p>Loading business development demo…</p></main>;
 
   const applyImport = () => {
@@ -766,6 +789,65 @@ export default function BusinessDevelopment() {
     setState(working);
     setDiscoveryPreview(result.rows);
     setNotice(`${result.run.imported} fictional candidates imported with source tracking; ${result.run.skippedDuplicates} duplicates, ${result.run.skippedSuppressed} suppressed and ${result.run.skippedInvalid} invalid rows were not imported.`);
+  };
+
+  const loadFleetStatus = async () => {
+    if (!serverSynced) {
+      setNotice("Fleet status uses the authenticated server adapter; no probe was attempted in offline mode.");
+      return;
+    }
+    setFleetServerStatus({ status: "loading", source: { label: "Checking server adapter configuration" }, capabilities: {} });
+    try {
+      const res = await fetch("/api/bizdev/fleet-status");
+      const data = await res.json();
+      setFleetServerStatus(data);
+      setNotice(data.enabled ? `Server fleet status adapter is ${data.status}; read-only status only, no routing occurred.` : "Fleet status adapter is disabled by default. No network probe or external routing occurred.");
+    } catch (error) {
+      setFleetServerStatus({ status: "unknown", source: { label: "Server adapter unavailable", adapter: "error" }, capabilities: {}, errors: [error.message] });
+      setNotice(`Fleet status could not be read safely. ${error.message}`);
+    }
+  };
+
+  const saveFleetAutomation = (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    mutateWorkspace((draft) => updateFleetDiscoveryAutomation(draft, {
+      enabled: form.get("enabled") === "on",
+      industry: form.get("industry"),
+      geography: form.get("geography"),
+      timeZone: form.get("timeZone"),
+      dailyCap: form.get("dailyCap"),
+      intervalMinutes: form.get("intervalMinutes"),
+      parallelism: form.get("parallelism"),
+      retryLimit: form.get("retryLimit"),
+      timeoutMs: form.get("timeoutMs"),
+    }), "Fictional fleet discovery settings saved. Recurrence is simulated and never runs externally or in the background.");
+  };
+
+  const setFleetPaused = (paused) => mutateWorkspace((draft) => updateFleetDiscoveryAutomation(draft, { paused }), paused ? "Fictional recurring discovery paused; manual review remains available." : "Fictional recurring discovery resumed for operator-run simulations only.");
+
+  const runFleetManual = () => {
+    const result = mutateWorkspace((draft) => runFleetDiscovery(draft, { now: isoNow(), scenario: fleetScenario, mode: "manual" }));
+    if (!result) return;
+    if (result.skipped) setNotice(`Fictional fleet discovery skipped: ${result.reason}. No external routing occurred.`);
+    else setNotice(`${result.run.candidatesSeen} fictional fleet candidates analyzed for review. Routing ${result.run.routingStatus}; no external calls or import occurred.`);
+  };
+
+  const runFleetRecurring = () => {
+    const result = mutateWorkspace((draft) => runDueRecurringFleetDiscovery(draft, { now: isoNow(), scenario: fleetScenario }));
+    if (!result) return;
+    if (result.skipped) setNotice(`Recurring fictional discovery did not run: ${result.reason}. This recurrence is operator-run simulation only.`);
+    else setNotice(`Recurring fictional discovery simulation analyzed ${result.run.candidatesSeen} candidates for explicit review.`);
+  };
+
+  const approveFleetRow = (key) => mutateWorkspace((draft) => approveFleetCandidate(draft, key, isoNow()), "Fictional candidate approved for import review. Nothing was imported, sent or routed externally.");
+
+  const skipFleetRow = (key) => mutateWorkspace((draft) => skipFleetCandidate(draft, key, "operator skipped in fleet review", isoNow()), "Fictional candidate skipped. It will not be imported.");
+
+  const importFleetRows = () => {
+    const result = mutateWorkspace((draft) => importApprovedFleetCandidates(draft, [], isoNow()));
+    if (!result) return;
+    setNotice(`${result.imported.length} approved fictional candidates imported; ${result.skipped.length} rows stayed unimported. Existing pipeline, dedupe and suppression rules were enforced.`);
   };
 
   const saveAvailabilitySettings = (event) => {
@@ -1206,6 +1288,7 @@ export default function BusinessDevelopment() {
   const paidAssessments = state.assessments.filter((item) => item.type === "paid");
   const uniqueSources = [...new Set(state.organizations.map((org) => org.firstSource).filter(Boolean))];
   const uniqueStages = [...new Set(pipeline.rows.map((row) => row.stage))];
+  const fleetAutomation = { ...fleetAutomationDefaults(), ...(state.fleetDiscoveryAutomation || {}) };
 
   return <main className="bd-shell">
     <header className="bd-hero">
@@ -1237,6 +1320,79 @@ export default function BusinessDevelopment() {
         <td>{row.rankingReasons.join("; ")}<br /><strong>Next:</strong> {row.nextStep}</td>
       </tr>)}</tbody></table></div> : <p className="bd-empty">Preview sources before import. Empty discovery is safe; never fill quota with weak prospects.</p>}
       <h3>Discovery runs</h3>{(state.discoveryRuns || []).length ? state.discoveryRuns.slice(0, 10).map((run) => <p className="bd-muted" key={run.id}>{new Date(run.startedAt).toLocaleString()}: {run.imported}/{run.candidatesSeen} imported; {run.skippedDuplicates} duplicates, {run.skippedSuppressed} suppressed, {run.skippedInvalid} invalid. Live discovery: no.</p>) : <p className="bd-empty">No fictional discovery runs yet.</p>}
+    </section> : null}
+
+    {tab === "fleet" ? <section><h2>Fleet-assisted prospecting and lead intelligence</h2>
+      <div className="bd-banner">Simulation only: fleet routing, recurring discovery, prospect rows and competitor evidence use fictional .example fixtures or a disabled-by-default read-only status adapter. No external routing, Jina, OpenRouter, live discovery, crawl, inference, outreach or provider write occurs.</div>
+
+      <div className="bd-grid">
+        <div className="bd-form"><h3>Fleet health and routing</h3>
+          <div className="bd-actions">
+            <Field label="Simulation scenario"><select value={fleetScenario} onChange={(event) => setFleetScenario(event.target.value)}><option value="healthy">healthy</option><option value="degraded">degraded</option><option value="offline">offline</option></select></Field>
+            <button type="button" className="secondary" onClick={loadFleetStatus} disabled={!serverSynced}>Read server status adapter</button>
+          </div>
+          <p className="bd-muted">Server adapter: {fleetServerStatus ? `${fleetServerStatus.status || "unknown"} — ${fleetServerStatus.source?.label || "unknown source"}; endpoints read ${fleetServerStatus.endpointsRead || 0}; rejected ${fleetServerStatus.endpointsRejected || 0}` : "not checked"}. It is server-only, read-only, allowlisted and disabled by default. Logical worker reports never establish physical computer availability.</p>
+          {fleetServerStatus?.errors?.length ? <p className="bd-warning">Adapter issues: {fleetServerStatus.errors.join("; ")}</p> : null}
+          <div className="bd-table-wrap"><table><thead><tr><th>Capability</th><th>Status</th><th>Capacity</th><th>Timestamp/source</th><th>Fallback reason</th></tr></thead><tbody>{fleetView.rows.map((row) => <tr key={row.key}>
+            <td>{row.label}</td><td>{row.status}{row.stale ? " · stale" : ""}</td><td>{row.capacity} usable / {row.healthyNodes} healthy of {row.totalNodes}</td><td>{row.timestamp}<br />{row.source}</td><td>{row.fallbackReason}</td>
+          </tr>)}</tbody></table></div>
+          <p className="bd-muted">Simulation routes only across healthy simulated capacity, with bounded parallelism, retry limits and deterministic offline fallback. External calls in simulation: 0.</p>
+        </div>
+
+        <form className="bd-form" onSubmit={saveFleetAutomation} key={`${fleetAutomation.enabled}-${fleetAutomation.paused}-${fleetAutomation.industry}-${fleetAutomation.geography}-${fleetAutomation.dailyCap}`}>
+          <h3>Manual and recurring fictional discovery</h3>
+          <label className="bd-check"><input name="enabled" type="checkbox" defaultChecked={fleetAutomation.enabled} /> Enable recurring simulation</label>
+          <div className="bd-grid">
+            <Field label="Industry"><input name="industry" defaultValue={fleetAutomation.industry} /></Field>
+            <Field label="Geography"><input name="geography" defaultValue={fleetAutomation.geography} /></Field>
+            <Field label="Time zone"><input name="timeZone" defaultValue={fleetAutomation.timeZone} /></Field>
+            <Field label="Candidates per day cap"><input {...numberInputWheelProps} name="dailyCap" type="number" min="1" max="10" defaultValue={fleetAutomation.dailyCap} /></Field>
+            <Field label="Recurring interval minutes"><input {...numberInputWheelProps} name="intervalMinutes" type="number" min="60" max="10080" defaultValue={fleetAutomation.intervalMinutes} /></Field>
+            <Field label="Parallel workers"><input {...numberInputWheelProps} name="parallelism" type="number" min="1" max="4" defaultValue={fleetAutomation.parallelism} /></Field>
+            <Field label="Retry limit"><input {...numberInputWheelProps} name="retryLimit" type="number" min="0" max="3" defaultValue={fleetAutomation.retryLimit} /></Field>
+            <Field label="Timeout ms"><input {...numberInputWheelProps} name="timeoutMs" type="number" min="100" max="10000" step="100" defaultValue={fleetAutomation.timeoutMs} /></Field>
+          </div>
+          <div className="bd-actions">
+            <button type="submit">Save fleet discovery settings</button>
+            <button type="button" className="secondary" onClick={() => setFleetPaused(!fleetAutomation.paused)}>{fleetAutomation.paused ? "Resume fictional recurrence" : "Pause fictional recurrence"}</button>
+            <button type="button" onClick={runFleetManual} disabled={state.paused}>Run manual discovery simulation</button>
+            <button type="button" className="secondary" onClick={runFleetRecurring} disabled={state.paused || !fleetAutomation.enabled}>Run due recurring simulation</button>
+          </div>
+          <p className="bd-muted">Status: {fleetAutomation.status}; last run {fleetAutomation.lastRunAt ? new Date(fleetAutomation.lastRunAt).toLocaleString() : "never"}. Recurring means the operator explicitly runs due simulated recurrence here; there is no background scheduler, network probe or live retrieval.</p>
+        </form>
+      </div>
+
+      <div className="bd-form"><h3>Daily prospecting dashboard — {fleetDashboard?.day} {fleetDashboard?.timeZone}</h3>
+        <div className="bd-metrics">
+          <div><strong>{fleetDashboard?.newCount || 0}</strong><span>new review</span></div>
+          <div><strong>{fleetDashboard?.researchQualifiedCount || 0}</strong><span>research-qualified</span></div>
+          <div><strong>{fleetDashboard?.skippedCount || 0}</strong><span>skipped</span></div>
+          <div><strong>{fleetDashboard?.suppressedCount || 0}</strong><span>suppressed</span></div>
+          <div><strong>{fleetDashboard?.importedCount || 0}</strong><span>imported</span></div>
+        </div>
+        <p className="bd-muted">{fleetDashboard?.qualificationNote}</p>
+      </div>
+
+      <div className="bd-section-head"><h3>Review before import</h3><button type="button" onClick={importFleetRows} disabled={state.paused || !fleetRows.some((row) => row.reviewStatus === "approved")}>Import approved candidates</button></div>
+      {fleetRows.length ? <div className="bd-table-wrap"><table><thead><tr><th>Business</th><th>Evidence analysis</th><th>Status</th><th>Ranking and next action</th><th>Actions</th></tr></thead><tbody>{fleetRows.map((row) => {
+        const org = state.organizations.find((candidate) => candidate.id === row.organizationId);
+        return <tr key={row.key}>
+          <td><strong>{row.name}</strong><br />{row.industry} · {row.serviceArea}<br />{row.domain}<br />{row.sourceNote}</td>
+          <td>{row.analysis.evidence.map((item) => <p key={`${row.key}-${item.id}`}><strong>{item.kind}</strong> · {item.sourceUrl} · {item.observedAt ? new Date(item.observedAt).toLocaleDateString() : "date missing"}<br />{item.fact}{item.unsupported ? <><br /><em>Unsupported claim excluded.</em></> : null}</p>)}
+            {row.analysis.conflicts.map((item) => <p className="bd-warning" key={`${row.key}-${item}`}>{item}</p>)}
+            {row.analysis.gaps.map((item) => <p className="bd-muted" key={`${row.key}-${item}`}>{item}</p>)}
+          </td>
+          <td>{row.reviewStatus}{row.suppressed ? " · suppressed" : ""}{row.duplicate ? " · duplicate" : ""}{row.hardErrors.length ? ` · ${row.hardErrors.join("; ")}` : ""}<br />{row.routing ? `${row.routing.status}; attempts ${row.routing.attempts}; node ${row.routing.nodeId}` : "not routed"}</td>
+          <td><strong>{row.analysis.researchPriorityScore}/100 research priority</strong><br />{row.analysis.rankingReasons.join("; ")}<br /><em>{row.analysis.qualificationNote}</em><br /><strong>Next:</strong> {row.analysis.nextAction}</td>
+          <td><div className="bd-actions">
+            {row.reviewStatus === "new" ? <><button type="button" onClick={() => approveFleetRow(row.key)} disabled={state.paused || !row.importable}>Approve</button><button type="button" className="secondary" onClick={() => skipFleetRow(row.key)}>Skip</button></> : null}
+            {org ? <><button type="button" className="secondary" onClick={() => generateReview(org)} disabled={state.paused}>Generate review</button><button type="button" className="secondary" onClick={() => createDraft(org)} disabled={state.paused}>Create editable draft</button></> : null}
+          </div></td>
+        </tr>;
+      })}</tbody></table></div> : <p className="bd-empty">No fleet candidates yet. Run a manual or due recurring simulation. Empty discovery is safe; no quota is filled with weak prospects.</p>}
+
+      <h3>Persisted run history</h3>
+      {(state.fleetDiscoveryRuns || []).length ? <div className="bd-table-wrap"><table><thead><tr><th>Started</th><th>Mode/status</th><th>Filters</th><th>Candidates</th><th>Routing</th></tr></thead><tbody>{state.fleetDiscoveryRuns.slice(0, 20).map((run) => <tr key={run.id}><td>{new Date(run.startedAt).toLocaleString()}</td><td>{run.mode} · {run.status}{run.reason ? ` · ${run.reason}` : ""}</td><td>{run.filters?.industry || "unknown"} · {run.filters?.geography || "unknown"} · {run.timeZone}</td><td>{run.candidatesSeen} seen · {run.skippedDuplicates || 0} duplicate · {run.skippedSuppressed || 0} suppressed · {run.skippedOutOfScope || 0} out of scope</td><td>{run.routingStatus}; external calls {run.externalCalls ?? 0}</td></tr>)}</tbody></table></div> : <p className="bd-empty">No fleet discovery runs yet.</p>}
     </section> : null}
 
     {tab === "prospects" ? <section><div className="bd-section-head"><h2>Prospects</h2><div className="bd-actions"><input aria-label="Filter prospects" placeholder="Filter name, industry or source" value={prospectFilter.text} onChange={(e) => setProspectFilter({ ...prospectFilter, text: e.target.value })} /><select aria-label="Filter by source" value={prospectFilter.source} onChange={(e) => setProspectFilter({ ...prospectFilter, source: e.target.value })}><option value="">All sources</option>{uniqueSources.map((source) => <option key={source} value={source}>{source}</option>)}</select><select aria-label="Filter by pipeline stage" value={prospectFilter.stage} onChange={(e) => setProspectFilter({ ...prospectFilter, stage: e.target.value })}><option value="">All stages</option>{uniqueStages.map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select></div></div>

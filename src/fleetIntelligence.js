@@ -396,7 +396,13 @@ export function fictionalFleetProspectFixtures(config = {}, now = isoNow()) {
       outcomeSequence: ["success"],
       evidence: [fixtureEvidence("oa-web-1", "website", "https://outsidearea.example", 6, "The fictional row is outside the configured industry and geography.", "It should not be treated as a fit.", "", "scope-control")],
     },
-  ].map((candidate) => ({ ...candidate, simulated: true, fixture: true, discoveredAt: now }));
+  ].map((candidate) => ({
+    ...candidate,
+    evidence: candidate.evidence.map((item) => ({ ...item, observedAt: item.observedAt || new Date(Date.parse(now) - (Number(item.observedDaysAgo) || 0) * 86400000).toISOString() })),
+    simulated: true,
+    fixture: true,
+    discoveredAt: now,
+  }));
 }
 
 function evidenceAnalysisItem(item) {

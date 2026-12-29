@@ -37,6 +37,7 @@ function loadEsModule(file) {
 }
 
 const logic = loadEsModule(path.join(SRC, "bizdevLogic.js"));
+const fleet = loadEsModule(path.join(SRC, "fleetIntelligence.js"));
 const { mergeAdapterOutputs, previewImportRecords, addImportRows } = loadEsModule(path.join(SRC, "BusinessDevelopment.js"));
 
 function listen(app) {
@@ -129,10 +130,20 @@ async function main() {
     const login = await request(port, "POST", "/api/login", { password: process.env.STUDIO_PASSWORD });
     const headers = { Cookie: cookiePair(login) };
     check("operator-login", login.status === 200 && Boolean(headers.Cookie), `login returned HTTP ${login.status}`);
+    const anonymousFleet = await request(port, "GET", "/api/bizdev/fleet-status");
+    const fleetStatus = json(await request(port, "GET", "/api/bizdev/fleet-status", null, headers));
+    check("fleet-status-adapter-disabled", anonymousFleet.status === 401 && fleetStatus.enabled === false && fleetStatus.status === "disabled" && fleetStatus.endpointsRead === 0 && fleetStatus.endpointsRejected === 0 && !JSON.stringify(fleetStatus).match(/https?:\/\//), `anonymous HTTP ${anonymousFleet.status}; authenticated adapter ${fleetStatus.status}`);
 
     let workspace = logic.seedDemoState();
     workspace = await saveWorkspace(port, workspace, headers);
     check("demo-seed", workspace.mode === "demo" && workspace.organizations.length >= 8, `${workspace.organizations.length} fictional organizations in demo mode`);
+
+    const fleetRun = fleet.runFleetDiscovery(workspace, { now: new Date().toISOString(), scenario: "healthy", mode: "manual", runKey: "pilot-fleet-manual" });
+    const cedar = workspace.fleetCandidates.find((item) => item.key === "cedarmountainplumbing");
+    fleet.approveFleetCandidate(workspace, cedar.key, new Date().toISOString());
+    const fleetImport = fleet.importApprovedFleetCandidates(workspace, [cedar.key], new Date().toISOString());
+    workspace = await saveWorkspace(port, workspace, headers);
+    check("fleet-discovery-persistence", fleetRun.run.externalCalls === 0 && fleetImport.imported.length === 1 && workspace.fleetCandidates.length >= 1 && workspace.fleetDiscoveryRuns.length === 1 && workspace.organizations.some((org) => org.name === "Cedar Mountain Plumbing"), `${fleetRun.run.candidatesSeen} fictional candidates reviewed; ${fleetImport.imported.length} approved candidate imported after explicit review`);
 
     const inboundBody = {
       name: "Pilot Owner",
@@ -275,7 +286,7 @@ async function main() {
     server = null;
     port = await start();
     workspace = json(await request(port, "GET", "/api/bizdev", null, headers));
-    check("restart-persistence", workspace.assessments.length >= 3 && workspace.organizations.some((org) => org.name === "Pilot Intake Co"), `${workspace.assessments.length} assessments and inbound record survived restart`);
+    check("restart-persistence", workspace.assessments.length >= 3 && workspace.organizations.some((org) => org.name === "Pilot Intake Co") && workspace.fleetCandidates.length >= 1 && workspace.fleetDiscoveryRuns.length >= 1, `${workspace.assessments.length} assessments and inbound record survived restart`);
 
     const backups = fs.readdirSync(root).filter((name) => name.startsWith("business-development.json.backup-")).sort();
     check("backups-created", backups.length > 0, `${backups.length} backup files created before writes`);

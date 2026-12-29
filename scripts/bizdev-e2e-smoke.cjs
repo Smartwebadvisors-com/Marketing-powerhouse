@@ -20,6 +20,7 @@ const root = path.join(__dirname, "..");
 const logic = load(path.join(root, "src/bizdevLogic.js"));
 const outreach = load(path.join(root, "src/bizdevOutreach.js"));
 const workflow = load(path.join(root, "src/bizdevWorkflow.js"));
+const fleet = load(path.join(root, "src/fleetIntelligence.js"));
 
 const failures = [];
 function check(name, condition, detail = "") {
@@ -39,6 +40,33 @@ function msg(state, step) {
 
 const NOW = "2026-02-01T12:00:00.000Z";
 let state = logic.seedDemoState();
+
+const healthyRouting = fleet.simulateFleetRouting(fleet.fictionalFleetStatusFixture("healthy", NOW), ["a", "b", "c", "d"].map((id) => ({ id, type: "research" })), { now: NOW, parallelism: 2, retryLimit: 1, timeoutMs: 1200 });
+check("healthy fleet routing is bounded and simulated", healthyRouting.status === "success" && healthyRouting.parallelism <= 2 && healthyRouting.externalCalls === 0 && healthyRouting.externalRouting === false, `${healthyRouting.results.length} results`);
+const degradedRouting = fleet.simulateFleetRouting(fleet.fictionalFleetStatusFixture("degraded", NOW), ["a", "b", "c", "d", "e", "f"].map((id, index) => ({ id, type: "research", outcomeSequence: index % 3 === 0 ? ["timeout", "success"] : index % 3 === 1 ? ["failure"] : ["success"] })), { now: NOW, parallelism: 3, retryLimit: 1, timeoutMs: 1200 });
+check("degraded fleet routing handles retries partial failure and fallback", degradedRouting.results.some((item) => item.retriesUsed > 0) && degradedRouting.results.some((item) => item.status === "failed") && degradedRouting.externalCalls === 0, degradedRouting.status);
+const offlineRouting = fleet.simulateFleetRouting(fleet.fictionalFleetStatusFixture("offline", NOW), ["a", "b"].map((id) => ({ id, type: "research" })), { now: NOW, parallelism: 2, retryLimit: 1, timeoutMs: 1200 });
+check("offline fleet routing is deterministic fallback only", offlineRouting.status === "offline-fallback" && offlineRouting.results.every((item) => item.status === "offline-fallback" && item.externalCalls === 0), offlineRouting.status);
+const fleetRun = fleet.runFleetDiscovery(state, { now: NOW, scenario: "healthy", mode: "manual", runKey: "smoke-fleet-manual" });
+check("manual fleet discovery persists run and candidate review state", fleetRun.run.candidatesSeen > 0 && state.fleetCandidates.length === fleetRun.run.candidatesSeen && state.fleetDiscoveryRuns.length === 1, `${fleetRun.run.candidatesSeen} candidates`);
+check("fleet daily cap is enforced", fleetRun.run.candidatesSeen <= state.fleetDiscoveryAutomation.dailyCap, `${fleetRun.run.candidatesSeen}/${state.fleetDiscoveryAutomation.dailyCap}`);
+const restartDuplicate = fleet.runFleetDiscovery(state, { now: NOW, scenario: "healthy", mode: "manual", runKey: "smoke-fleet-manual" });
+check("restart-shaped duplicate fleet run is skipped", restartDuplicate.skipped === true && restartDuplicate.reason === "restart-duplicate" && state.fleetDiscoveryRuns.length === 1, restartDuplicate.reason || "not skipped");
+const dashboard = fleet.fleetDailyDashboard(state, NOW);
+check("fleet dashboard separates review research skipped and suppressed", dashboard.newCount > 0 && dashboard.suppressedCount > 0 && /not verified interest or sales qualification/.test(dashboard.qualificationNote), `${dashboard.newCount} new/${dashboard.suppressedCount} suppressed`);
+const fleetCedar = state.fleetCandidates.find((item) => item.key === "cedarmountainplumbing");
+fleet.approveFleetCandidate(state, fleetCedar.key, NOW);
+const fleetImport = fleet.importApprovedFleetCandidates(state, [fleetCedar.key], NOW);
+const fleetLead = state.organizations.find((org) => org.name === "Cedar Mountain Plumbing");
+check("explicit approval imports fictional fleet candidate once", fleetImport.imported.length === 1 && Boolean(fleetLead) && fleetImport.skipped.length === 0, `${fleetImport.imported.length} imported`);
+check("fleet import deduplicates and does not import suppressed rows", fleetImport.imported.every((item) => item.key === fleetCedar.key) && !fleetImport.imported.some((item) => /maple/.test(item.key)), "suppression enforced");
+const fleetEvidence = state.evidence.filter((item) => item.organizationId === fleetLead.id);
+const fleetReview = logic.complimentaryReview(state, fleetLead);
+check("approved fleet candidate connects to complimentary assessment", fleetReview.type === "complimentary" && fleetReview.clientDocument.blocks.length > 5 && fleetEvidence.length >= 2, `${fleetReview.clientDocument.blocks.length} blocks`);
+const fleetDraft = logic.makeDraft(fleetLead, fleetEvidence[0]);
+check("approved fleet candidate connects to editable unsent draft", Boolean(fleetDraft.subject && fleetDraft.body && !fleetDraft.sentAt), fleetDraft.subject);
+state = clone(state);
+check("fleet candidates and runs survive restart-shaped persistence", clone(state).fleetCandidates.length === fleetRun.run.candidatesSeen && clone(state).fleetDiscoveryRuns.length === 1, "JSON round trip");
 const discovery = workflow.runFictionalDiscovery(state, workflow.fictionalDiscoverySources().map((source) => source.id), NOW);
 state = discovery.state;
 check("fictional discovery imports selected sources", discovery.run.imported >= 3 && discovery.run.liveDiscovery === false, `${discovery.run.imported} imported`);
