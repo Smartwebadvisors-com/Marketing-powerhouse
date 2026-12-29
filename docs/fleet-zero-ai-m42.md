@@ -103,7 +103,7 @@ npm run benchmark:m42:qwen -- --report=m42-qwen-report.json
 npm run benchmark:m42:content -- --report=m42-content-report.json
 ```
 
-The consulting benchmark defaults to `qwen2.5:7b-instruct,qwen2.5:14b-instruct` and runs the existing two-run-per-business, sparse/rich fixed-seed assessment benchmark for each model. The content benchmark runs two fixed-seed fictional content brief, social plan and structured-output cases per model and reports validity, unsupported claims, abstention, formatting, speed and repeatability separately. Override `MP_BENCHMARK_MODELS` only with already-installed local models. Valid abstention remains acceptable; invalid output and missing loopback execution fail. Decision-insight prompts and validators now use concise per-field report budgets, explicit whether/if/which or comparison discriminators, and materially different if/otherwise next actions. These benchmarks do not download models or send private evidence externally.
+The consulting benchmark defaults to `qwen2.5:7b-instruct,qwen2.5:14b-instruct` and runs the existing two-run-per-business, sparse/rich fixed-seed assessment benchmark for each model. The content benchmark runs two fixed-seed fictional content brief, social plan and structured-output cases per model and reports validity, unsupported claims, abstention, formatting, speed and repeatability separately. Override `MP_BENCHMARK_MODELS` only with already-installed local models. Valid abstention remains acceptable; invalid output and missing loopback execution fail. Decision-insight generation is constrained: the server derives short evidence-grounded decision cards with exact IDs, the local model chooses one coherent card or a supplied abstention reason, and the server validates the IDs before rendering concise prose. Model-authored prose, invented or mismatched IDs, rejection and deterministic fallback remain distinct. These benchmarks do not download models or send private evidence externally.
 
 
 ## Repository inventory
@@ -138,7 +138,7 @@ Milestones 1-4.1 then add the Business Development workflow, MP/BGA adapters, ev
 
 ## Inference telemetry semantics
 
-Assessment diagnostics separate `inferenceAttempted`, confirmed `executedInference`, `outputValidated`, `contributionUsed`, explicit `abstention`, and deterministic `fallbackUsed`. A rejected or abstaining model response can therefore prove loopback execution without being counted as accepted advice or hidden as “no inference.” Retry guidance is field-targeted for missing discriminator tests, uncertain/distinct hypotheses and answer-dependent actions, while strict evidence gates still permit a grounded abstention rather than forcing acceptance.
+Assessment diagnostics separate `inferenceAttempted`, confirmed `executedInference`, `outputValidated`, `contributionUsed`, explicit `abstention`, and deterministic `fallbackUsed`. A rejected or abstaining model response can therefore prove loopback execution without being counted as accepted advice or hidden as “no inference.” Retry guidance targets exact constrained-choice failures such as unknown, mixed or mismatched IDs and authored prose, while strict evidence gates still permit a validated abstention rather than forcing acceptance. Benchmark summaries count an abstention only when it is both validated and semantically valid.
 
 ## Simulated versus verified
 

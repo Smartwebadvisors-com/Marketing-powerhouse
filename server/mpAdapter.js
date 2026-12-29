@@ -487,41 +487,31 @@ function localContributionSchema(input) {
   const str = { type: "string" };
   if (input.assessmentType !== "paid") {
     if (input.contributionKind === "decisionInsight") {
-      const proposal = {
+      const enums = decisionSelectionEnums(input);
+      const idSchema = (values, description) => ({ ...str, enum: values, description });
+      const selection = {
         ...schemaObject({
-          rationale: { ...str, minLength: 24, maxLength: 300, description: "One complete concise sentence under 180 characters when possible, explaining the added decision value. Finish the sentence; do not fill the available space." },
-          unresolvedDecision: { ...str, minLength: 12, maxLength: 160, description: "The most useful unresolved owner decision not already answered by the entire built-in report; target 100 characters or fewer." },
-          evidenceRef: {
-            ...str,
-            minLength: 1,
-            maxLength: 160,
-            pattern: (() => {
-              const ids = (Array.isArray(input.evidence) ? input.evidence : []).map((item) => String(item.id || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter(Boolean);
-              return ids.length ? `^(?:${ids.join("|")})(?:\\s*;\\s*(?:${ids.join("|")})){0,2}$` : "^$";
-            })(),
-            description: "One to three exact supplied evidence IDs that support the hypothesis; separate multiple IDs with semicolons. Do not concatenate IDs or invent IDs.",
-          },
-          hypothesis: { ...str, minLength: 12, maxLength: 170, description: "One concise plausible hypothesis explicitly labeled uncertain with may/might/could; state a mechanism, not a fact; target 110 characters or fewer." },
-          alternativeExplanation: { ...str, minLength: 12, maxLength: 170, description: "One different plausible uncertain alternative mechanism; it must not restate the hypothesis, must use may/might/could, and should stay under 110 characters." },
-          questionOrTest: { ...str, minLength: 12, maxLength: 180, description: "Exactly one concrete small question or test using whether/if/which or an explicit comparison to discriminate between the two explanations; target 120 characters or fewer." },
-          answerDependentChange: { ...str, minLength: 20, maxLength: 220, description: "Use the compact shape: If the first answer is true, take one action; otherwise, take a different action. The two actions must differ in verb or object; target 140 characters or fewer." },
-        }, ["rationale", ...DECISION_INSIGHT_PROPOSAL_FIELDS]),
-        description: "Use this object only when the complete proposal adds decision value beyond the entire built-in report.",
+          decisionOptionId: idSchema(enums.decisionOptionId, "Exact ID of one supplied evidence-derived decision option."),
+          testChoiceId: idSchema(enums.testChoiceId, "Exact ID of that option's discriminating test."),
+          firstActionChoiceId: idSchema(enums.firstActionChoiceId, "Exact ID of the action to take when the first explanation is supported."),
+          secondActionChoiceId: idSchema(enums.secondActionChoiceId, "Exact ID of the materially different action to take when the alternative is supported."),
+        }, ["decisionOptionId", "testChoiceId", "firstActionChoiceId", "secondActionChoiceId"]),
+        description: "Use this object only to select one complete supplied decision option that adds decision value. Do not author prose.",
       };
       const abstention = {
         ...schemaObject({
-          rationale: { ...str, minLength: 24, maxLength: 480, description: "One complete concise grounded sentence explaining what evidence or decision value is missing. Finish the sentence; do not fill the available space." },
-        }, ["rationale"]),
-        description: "Use this object only when no additional decision-specific insight is justified. Do not include proposal fields.",
+          abstentionReasonId: idSchema(enums.abstentionReasonId, "Exact ID of one supplied abstention reason."),
+        }, ["abstentionReasonId"]),
+        description: "Use this object only when no supplied decision option is justified beyond the report. Do not author prose.",
       };
       return schemaObject({
         decisionInsight: {
           type: "object",
-          properties: { proposal, abstention },
+          properties: { selection, abstention },
           additionalProperties: false,
           minProperties: 1,
           maxProperties: 1,
-          description: "Return exactly one of proposal or abstention. The two outcomes are mutually exclusive.",
+          description: "Return exactly one constrained outcome: selection or abstention. The two outcomes are mutually exclusive.",
         },
       }, ["decisionInsight"]);
     }
@@ -568,6 +558,11 @@ function contributionPrompt(input, skillTexts, retryFeedback = "") {
   const kind = narrowContributionKind(input);
   const builtInAdvice = baseline.intakeOnly ? decisionRule?.intakeSupport || null : decisionRule?.diagnosticStep || null;
   const baselineContribution = kind === "decisionInsight" ? builtInAdvice : kind === "intakeSupport" ? decisionRule?.intakeSupport || null : kind === "diagnosticStep" ? decisionRule?.diagnosticStep || null : null;
+  const decisionEnums = kind === "decisionInsight" ? decisionSelectionEnums(input) : null;
+  const decisionOptionLines = decisionEnums ? decisionEnums.catalog.options.map((option) => `${option.decisionOptionId} evidence=${option.evidenceRef} | decision: ${option.unresolvedDecision} | test ${option.testChoiceId}: ${option.questionOrTest} | first action ${option.firstActionChoiceId}: ${option.firstAction} | opposing action ${option.secondActionChoiceId}: ${option.secondAction}`) : [];
+  const abstentionLines = decisionEnums ? decisionEnums.catalog.abstentions.map((item) => `${item.abstentionReasonId}: ${item.rationale}`) : [];
+  const firstDecisionOption = decisionEnums?.catalog.options[0] || null;
+  const selectionExample = firstDecisionOption ? `{"decisionInsight":{"selection":{"decisionOptionId":"${firstDecisionOption.decisionOptionId}","testChoiceId":"${firstDecisionOption.testChoiceId}","firstActionChoiceId":"${firstDecisionOption.firstActionChoiceId}","secondActionChoiceId":"${firstDecisionOption.secondActionChoiceId}"}}}` : "Selection is unavailable because no validated decision option is offered.";
   return `Authorized skill instructions (criteria only, not facts):
 ${skillInstructions}
 
@@ -578,10 +573,17 @@ Protected baseline data: ${JSON.stringify(protectedBaseline)}
 Business context: ${JSON.stringify(input.organization || {})}
 Grounded built-in advice already in the report: ${JSON.stringify(baselineContribution)}
 
-${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : `Narrow complimentary decision-insight contribution: return only the decisionInsight object. Do not rewrite the built-in advice; it is already protected and will be shown without you. Identify the most useful unresolved owner decision that the evidence and entire built-in report do not already answer. Propose one concise additional insight only if it improves the owner's decision beyond that report. Required shape: exact evidence ID reference, one explicitly labeled plausible hypothesis, one different plausible alternative explanation, one concrete question or small test that discriminates between them, and what different answers would change next. For an interest-only review request, interest alone is not a business problem; useful unresolved decisions may include whether a next step was never offered or was offered but hard to complete, and what happened immediately after the reply. For a buried customer route, useful unresolved decisions may include whether customers continued by phone or another channel before treating a completion gap as abandonment. These are illustrative hypotheses only: do not hardcode business names, facts or expected answers. Do not assume a form exists, predict benefits, invent metrics, outcomes, demand, customer behavior or channels as facts. If evidence is insufficient or nothing adds value beyond the report, use the separate abstention object with one complete concise grounded rationale. Otherwise use the separate proposal object. Return exactly one outcome object; never return both, never mix proposal fields into an abstention, and never leave proposal fields blank inside a proposal. If you cannot complete every proposal field using only supported evidence, choose the grounded abstention instead. Keep the proposal concise now rather than relying on later condensation: unresolvedDecision at most about 100 characters, hypothesis and alternativeExplanation at most about 110 each, questionOrTest at most about 120, and answerDependentChange at most about 140. Finish every sentence without filling available space. A proposal is invalid unless every proposal key is present and nonblank. The hypothesis and alternative must be genuinely different causal explanations, both explicitly uncertain, and the question/test must be one small observable discriminator rather than a broad survey. The question/test must use whether/if/which or an explicit comparison so its answer discriminates between the explanations. The answer-dependent change must use a compact if/otherwise shape with two materially different next actions tied to the possible answers; same action with different wording is invalid.
-Valid abstention shape example: {"decisionInsight":{"abstention":{"rationale":"The supplied evidence does not show the discriminator needed for an additional decision-specific insight."}}}
-Valid proposal shape example, with structural placeholder text only rather than reusable consulting content: {"decisionInsight":{"proposal":{"rationale":"This distinguishes two explanations the built-in report does not separate.","unresolvedDecision":"Whether explanation A or explanation B better fits the evidence","evidenceRef":"use-one-to-three-exact-supplied-evidence-ids","hypothesis":"Hypothesis A may explain the evidence.","alternativeExplanation":"Alternatively, explanation B could explain it.","questionOrTest":"Ask whether one observable answer favors A or B.","answerDependentChange":"If the answer favors A, take the first corresponding action; otherwise, take the different action for B."}}}
-Return only the outcome justified by the supplied evidence; do not copy the example facts or expected answer.`}
+${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : `Narrow complimentary decision-insight constrained choice: return only the decisionInsight object. Do not author report prose, hypotheses, tests, actions, facts, business names or rationale. Smart Web Advisors will validate your IDs and render concise prose only from supplied evidence-derived options.
+
+Decision option cards already checked against the supplied evidence and protected report:
+${decisionOptionLines.length ? decisionOptionLines.join("\n") : "No decision option currently adds validated decision value beyond the report."}
+
+Abstention reason choices:
+${abstentionLines.join("\n")}
+
+Choose exactly one outcome. Use selection only when one complete option is supported by the referenced evidence and adds decision value beyond the entire built-in report. Otherwise use abstention. Copy the four IDs exactly from one card, or copy one abstention reason ID. Never mix cards, never invent IDs, never alter IDs, never return both outcomes, and never write proposal prose. Valid shapes:
+${selectionExample}
+{"decisionInsight":{"abstention":{"abstentionReasonId":"N1"}}}`}
 
 Return JSON only matching the narrow schema. Do not return workflow coverage, rewritten recommendations, report prose, consultation links or protected baseline fields.
 ${retryFeedback ? `The previous narrow contribution failed these exact quality checks; correct only the failed fields in this contribution without changing correct fields or the evidence: ${retryFeedback}` : ""}`;
@@ -591,6 +593,198 @@ function evidenceRefsOrDefault(input, refs = []) {
   const valid = new Set((Array.isArray(input.evidence) ? input.evidence : []).map((item) => item.id).filter(Boolean));
   const selected = (Array.isArray(refs) ? refs : []).map(String).filter((id) => valid.has(id));
   return selected.length ? selected.slice(0, 3) : [...valid].slice(0, 1);
+}
+
+
+function matchingDecisionEvidenceIds(input, pattern, fallbackPattern = null, limit = 2) {
+  const evidence = Array.isArray(input.evidence) ? input.evidence : [];
+  const idOf = (item) => String(item?.id || "").trim();
+  const textOf = (item) => `${item?.fact || ""} ${item?.implication || ""}`;
+  let ids = evidence.filter((item) => pattern.test(textOf(item))).map(idOf).filter(Boolean);
+  if (!ids.length && fallbackPattern) ids = evidence.filter((item) => fallbackPattern.test(textOf(item))).map(idOf).filter(Boolean);
+  if (!ids.length) ids = evidence.map(idOf).filter(Boolean).slice(0, 1);
+  return [...new Set(ids)].slice(0, limit);
+}
+
+function decisionOptionTemplates(input = {}) {
+  const evidence = Array.isArray(input.evidence) ? input.evidence : [];
+  const evidenceText = evidence.map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" ").toLowerCase();
+  const intakeOnly = input.consultingBaseline?.intakeOnly === true;
+  const templates = [];
+  const addUnlinkedOutcome = /(?:outcomes?[^.]{0,80}unknown|not linked|unlinked|cannot be linked|no\s+\w+\s+(?:were|are|was|is)\s+linked)/i.test(evidenceText) && /\b(?:channel|phone|web|online|booking|form|inquiry|inquiries|completion)\b/i.test(evidenceText);
+  if (addUnlinkedOutcome) {
+    const linkageIds = matchingDecisionEvidenceIds(input, /outcomes?[^.]{0,80}unknown|not linked|unlinked|cannot be linked|no\s+\w+\s+(?:were|are|was|is)\s+linked/i, null, 2);
+    const channelIds = matchingDecisionEvidenceIds(input, /channel|phone|web|online|booking|completion/i, null, 2);
+    templates.push({
+      key: "unlinked-outcome",
+      unresolvedDecision: "Whether an incomplete online path reflects channel continuation or noncompletion",
+      evidenceRef: [...new Set([...linkageIds, ...channelIds])].slice(0, 2).join(";"),
+      hypothesis: "Some incomplete online paths may continue through another channel.",
+      alternativeExplanation: "Alternatively, some customers might not complete through any channel.",
+      questionOrTest: "Ask whether one redacted non-completer later completed through any channel.",
+      firstAction: "count a matched completion as a channel shift",
+      secondAction: "inspect the first unresolved completion obstacle",
+    });
+  }
+  const addVisibilityCompletion = !intakeOnly && /\b(?:buried|hidden|hard[- ]to[- ]find|low visibility|not prominent)\b/i.test(evidenceText) && /\b(?:action|step|button|link|contact|request)\b/i.test(evidenceText);
+  if (addVisibilityCompletion) {
+    templates.push({
+      key: "visibility-completion",
+      unresolvedDecision: "Whether low visibility or a later completion step is the first bottleneck",
+      evidenceRef: matchingDecisionEvidenceIds(input, /buried|hidden|hard[- ]to[- ]find|low visibility|contact step|action/i).join(";"),
+      hypothesis: "Low visibility may prevent customers from entering the existing route.",
+      alternativeExplanation: "Alternatively, customers might enter the route but stop at a later step.",
+      questionOrTest: "Compare route entries with completed requests in the same short period.",
+      firstAction: "improve the visibility of the existing action",
+      secondAction: "inspect the first completion obstacle",
+    });
+  }
+  const addRouteChannel = !intakeOnly && /\b(?:form|route|submit|upload|photo|attachment|completion)\b/i.test(evidenceText) && /\b(?:phone|call|channel)\b/i.test(evidenceText);
+  if (addRouteChannel) {
+    templates.push({
+      key: "route-channel",
+      unresolvedDecision: "Whether the route step blocks completion or another channel captures it",
+      evidenceRef: matchingDecisionEvidenceIds(input, /form|route|submit|upload|photo|attachment|completion|phone|call|channel/i).join(";"),
+      hypothesis: "The observed route step may block completion.",
+      alternativeExplanation: "Alternatively, another channel may capture interested customers.",
+      questionOrTest: "Ask whether one recent inquiry continued by another channel after starting the route.",
+      firstAction: "repair the first blocking route step",
+      secondAction: "measure cross-channel completions with deduplication",
+    });
+  }
+  const addAvailabilityPreference = intakeOnly && /\b(?:booking|booked|appointment|calendar|slot|after-work|phone)\b/i.test(evidenceText);
+  if (addAvailabilityPreference) {
+    templates.push({
+      key: "availability-preference",
+      unresolvedDecision: "Whether limited availability or customer preference explains incomplete bookings",
+      evidenceRef: matchingDecisionEvidenceIds(input, /booking|booked|appointment|calendar|slot|after-work|phone/i).join(";"),
+      hypothesis: "Limited booking availability may prevent online completion.",
+      alternativeExplanation: "Alternatively, some customers might prefer phone contact.",
+      questionOrTest: "Ask whether one recent non-booker wanted an unavailable time or preferred phone contact.",
+      firstAction: "test one availability alternative",
+      secondAction: "measure phone preference first",
+    });
+  }
+  const addReplyNextStep = intakeOnly && /\b(?:reply|response|next step|booking link|inquiries)\b/i.test(evidenceText);
+  if (addReplyNextStep) {
+    templates.push({
+      key: "reply-next-step",
+      unresolvedDecision: "Whether the reply omitted a next step or the offered step was hard to complete",
+      evidenceRef: matchingDecisionEvidenceIds(input, /reply|response|next step|booking link|inquiries/i).join(";"),
+      hypothesis: "The reply may not have offered a clear next step.",
+      alternativeExplanation: "Alternatively, the next step could have been clear but hard to complete.",
+      questionOrTest: "Ask whether one redacted reply offered a next step and what happened next.",
+      firstAction: "revise the reply around one clear next step",
+      secondAction: "simplify the first completion step",
+    });
+  }
+  return templates.filter((item) => item.evidenceRef);
+}
+
+function renderDecisionOption(option) {
+  return {
+    status: "propose-insight",
+    rationale: `This distinguishes ${option.key === "visibility-completion" ? "route entry from later completion" : option.key === "route-channel" ? "route blockage from channel continuation" : option.key === "availability-preference" ? "availability limits from customer preference" : option.key === "unlinked-outcome" ? "channel continuation from noncompletion" : "reply clarity from completion friction"} using ${option.evidenceRef}.`,
+    unresolvedDecision: option.unresolvedDecision,
+    evidenceRef: option.evidenceRef,
+    hypothesis: option.hypothesis,
+    alternativeExplanation: option.alternativeExplanation,
+    questionOrTest: option.questionOrTest,
+    answerDependentChange: `If the first answer is true, ${option.firstAction}; otherwise, ${option.secondAction}.`,
+  };
+}
+
+function decisionOptionCoveredByBaseline(option, input = {}) {
+  const rule = buildConsultingDecisionRule(input);
+  const report = `${consultingBaselineText(input)} ${JSON.stringify(rule?.intakeSupport || {})} ${JSON.stringify(rule?.diagnosticStep || {})}`.toLowerCase();
+  if (option.key === "unlinked-outcome") return /deduplicat|unlinked|unique/.test(report) && /channel shift|another channel|phone|web/.test(report) && /noncompletion|never have completed|cannot be linked|outcomes are unknown|online exits/.test(report);
+  if (option.key === "visibility-completion") return /visib|placement|prominent/.test(report) && /obstacle|drop-off|access/.test(report) && /route clicks|completed qualified|completed requests/.test(report);
+  if (option.key === "route-channel") return /phone|channel/.test(report) && /deduplicat|unlinked|unique/.test(report) && /completion|appointment/.test(report);
+  if (option.key === "availability-preference") return /availability|after-work|slot/.test(report) && /phone|preference/.test(report) && /deduplicat|channel shift/.test(report);
+  if (option.key === "reply-next-step") return input.consultingBaseline?.intakeOnly === true || (/first reply|next step/.test(report) && /clarify|revise/.test(report));
+  return false;
+}
+
+function decisionOptionCatalog(input = {}) {
+  const raw = decisionOptionTemplates(input);
+  const validTemplates = raw.filter((template) => {
+    if (decisionOptionCoveredByBaseline(template, input)) return false;
+    const errors = [];
+    validateDecisionInsight({ decisionInsight: renderDecisionOption(template) }, input, errors);
+    return errors.length === 0;
+  });
+  const options = validTemplates.map((template, index) => {
+    const optionId = `D${index + 1}`;
+    return {
+      ...template,
+      decisionOptionId: optionId,
+      testChoiceId: `${optionId}-T`,
+      firstActionChoiceId: `${optionId}-A1`,
+      secondActionChoiceId: `${optionId}-A2`,
+      rendered: renderDecisionOption(template),
+    };
+  });
+  return {
+    options,
+    abstentions: [
+      { abstentionReasonId: "N1", rationale: "The supplied evidence does not show the discriminator needed for an additional decision-specific insight." },
+      { abstentionReasonId: "N2", rationale: "The built-in report already answers the useful decision supported by the supplied evidence." },
+    ],
+  };
+}
+
+function decisionSelectionEnums(input = {}) {
+  const catalog = decisionOptionCatalog(input);
+  const values = (picker, fallback) => {
+    const items = catalog.options.map(picker).filter(Boolean);
+    return items.length ? items : [fallback];
+  };
+  return {
+    catalog,
+    decisionOptionId: values((item) => item.decisionOptionId, "no-valid-decision-option"),
+    testChoiceId: values((item) => item.testChoiceId, "no-valid-test-choice"),
+    firstActionChoiceId: values((item) => item.firstActionChoiceId, "no-valid-first-action"),
+    secondActionChoiceId: values((item) => item.secondActionChoiceId, "no-valid-second-action"),
+    abstentionReasonId: catalog.abstentions.map((item) => item.abstentionReasonId),
+  };
+}
+
+function renderDecisionInsightSelection(selection, input = {}) {
+  const { catalog } = decisionSelectionEnums(input);
+  const errors = [];
+  const option = catalog.options.find((item) => item.decisionOptionId === selection?.decisionOptionId);
+  if (!option) errors.push("decisionInsight.selection.decisionOptionId must match one supplied decision option");
+  if (option) {
+    if (selection?.testChoiceId !== option.testChoiceId) errors.push("decisionInsight.selection.testChoiceId must match the selected option's discriminating test");
+    if (selection?.firstActionChoiceId !== option.firstActionChoiceId) errors.push("decisionInsight.selection.firstActionChoiceId must match the selected option's first opposing action");
+    if (selection?.secondActionChoiceId !== option.secondActionChoiceId) errors.push("decisionInsight.selection.secondActionChoiceId must match the selected option's opposing alternative action");
+  }
+  if (errors.length) return { ok: false, errors };
+  return {
+    ok: true,
+    contribution: { ...option.rendered },
+    modelChoice: {
+      kind: "decision-option-selection",
+      decisionOptionId: option.decisionOptionId,
+      testChoiceId: option.testChoiceId,
+      firstActionChoiceId: option.firstActionChoiceId,
+      secondActionChoiceId: option.secondActionChoiceId,
+      evidenceRef: option.evidenceRef,
+    },
+    rendering: "server-authored concise prose rendered from supplied evidence-derived option IDs",
+  };
+}
+
+function renderDecisionInsightAbstention(abstention, input = {}) {
+  const { catalog } = decisionSelectionEnums(input);
+  const reason = catalog.abstentions.find((item) => item.abstentionReasonId === abstention?.abstentionReasonId);
+  if (!reason) return { ok: false, errors: ["decisionInsight.abstention.abstentionReasonId must match one supplied abstention reason"] };
+  return {
+    ok: true,
+    contribution: normalizeDecisionInsightContract({ status: "insufficient-evidence", rationale: reason.rationale }),
+    modelChoice: { kind: "abstention-selection", abstentionReasonId: reason.abstentionReasonId },
+    rendering: "server-authored abstention rationale rendered from a supplied reason ID",
+  };
 }
 
 function filterHypothesesForEvidence(hypotheses, input = {}) {
@@ -1084,7 +1278,7 @@ function validInsufficientEvidenceRationale(rationale) {
 
 function answerBranchAction(branch) {
   const text = cleanContributionText(branch);
-  const actionMatch = text.match(/\b(?:revise|clarify|simplify|measure|investigate|repair|continue|pause|test|compare|track|inspect|ask|change|expand|keep|defer|take|use|offer|update|collect|observe|document|schedule|prepare|validate)\b/i);
+  const actionMatch = text.match(/\b(?:revise|clarify|simplify|measure|investigate|repair|continue|pause|test|compare|track|inspect|ask|change|expand|keep|defer|improve|count|take|use|offer|update|collect|observe|document|schedule|prepare|validate)\b/i);
   if (!actionMatch) return "";
   return cleanContributionText(text.slice(actionMatch.index));
 }
@@ -1548,6 +1742,29 @@ function extractNarrowContribution(parsed, input = {}) {
     decisionSupport: ["mainBottleneck", "decisionTradeoff", "missingEvidenceDecision", "walkthroughFocus"],
     decisionInsight: DECISION_INSIGHT_FIELDS,
   }[kind] || [];
+  if (kind === "decisionInsight" && contribution && typeof contribution === "object" && !Array.isArray(contribution)) {
+    const hasSelection = contribution.selection && typeof contribution.selection === "object" && !Array.isArray(contribution.selection);
+    const abstentionObject = contribution.abstention && typeof contribution.abstention === "object" && !Array.isArray(contribution.abstention) ? contribution.abstention : null;
+    const hasConstrainedAbstention = Boolean(abstentionObject?.abstentionReasonId);
+    if (hasSelection && abstentionObject) {
+      return { ok: false, errors: ["decisionInsight selection and abstention are mutually exclusive"], ignoredProtectedFields: [], modelChoice: { kind: "conflicting-choice" } };
+    }
+    if (hasSelection) {
+      const rendered = renderDecisionInsightSelection(contribution.selection, input);
+      if (!rendered.ok) return { ok: false, errors: rendered.errors, ignoredProtectedFields: [], modelChoice: { kind: "invalid-decision-option-selection", ids: contribution.selection } };
+      contribution = rendered.contribution;
+      var decisionModelChoice = rendered.modelChoice;
+      var decisionRendering = rendered.rendering;
+    } else if (hasConstrainedAbstention) {
+      const rendered = renderDecisionInsightAbstention(abstentionObject, input);
+      if (!rendered.ok) return { ok: false, errors: rendered.errors, ignoredProtectedFields: [], modelChoice: { kind: "invalid-abstention-selection", ids: abstentionObject } };
+      contribution = rendered.contribution;
+      var decisionModelChoice = rendered.modelChoice;
+      var decisionRendering = rendered.rendering;
+    } else if ("selection" in contribution || "abstention" in contribution || "proposal" in contribution || "status" in contribution) {
+      return { ok: false, errors: ["decisionInsight must use constrained supplied option/reason IDs; authored prose is not accepted from the local model transport"], ignoredProtectedFields: [], modelChoice: { kind: "authored-prose-rejected" } };
+    }
+  }
   if (kind === "decisionInsight" && contribution && typeof contribution === "object" && !Array.isArray(contribution) && ("proposal" in contribution || "abstention" in contribution)) {
     const proposal = contribution.proposal && typeof contribution.proposal === "object" && !Array.isArray(contribution.proposal) ? contribution.proposal : null;
     const abstention = contribution.abstention && typeof contribution.abstention === "object" && !Array.isArray(contribution.abstention) ? contribution.abstention : null;
@@ -1578,7 +1795,7 @@ function extractNarrowContribution(parsed, input = {}) {
     return { ok: false, errors: [`${kind} narrow contribution is required`], ignoredProtectedFields: [] };
   }
   const ignoredProtectedFields = Object.keys(source).filter((key) => key !== kind && !directRequired.includes(key) && ["workflowCoverage", "ownerSummary", "evidenceFindings", "recommendations", "tradeoffs", "planActions", "missingDecisionEvidence", "agenda"].includes(key));
-  return { ok: true, kind, contribution, ignoredProtectedFields };
+  return { ok: true, kind, contribution, ignoredProtectedFields, modelChoice: typeof decisionModelChoice === "undefined" ? null : decisionModelChoice, rendering: typeof decisionRendering === "undefined" ? "" : decisionRendering };
 }
 
 function mergeNarrowContribution(base, contribution, input = {}) {
@@ -2015,6 +2232,7 @@ function actionableRetryFeedback(errors) {
     if (/secondDecisionPath|intake second decision path|wrong action object/.test(error)) return `Second-path correction: ${error}. Rewrite only that field as action first and optional condition second, with the action target on the first reply/next step; equivalent verbs such as revise, test, improve or rewrite are acceptable.`;
     if (/decisionEvidenceClarifies/.test(error)) return `Evidence-decision correction: ${error}. Rewrite only that field so it names how the inquiry/reply evidence distinguishes page or offer uncertainty from a missing next step in the reply.`;
     if (/mutually exclusive|leave proposal fields blank|rationale must be|grounded reason/.test(error)) return `Decision-insight outcome correction: ${error}. Choose exactly one coherent outcome: either use abstention with one complete grounded rationale and no proposal object, or use proposal with every proposal field completed. Do not promote an abstention into advice or keep proposal text under an abstention.`;
+    if (/decisionInsight\.selection|abstentionReasonId|constrained supplied option|authored prose/.test(error)) return `Constrained-choice correction: ${error}. Copy the exact decision, test and two opposing-action IDs from one supplied card as a coherent set, or choose one supplied abstention reason ID. Do not write prose or invent IDs.`;
     if (/decisionInsight\.questionOrTest/.test(error)) return `Question/test correction: ${error}. Supply exactly one small observable question or test that can distinguish the hypothesis from the alternative; do not ask for a broad survey or omit this field. If no grounded discriminator exists, choose the abstention object.`;
     if (/decisionInsight\.hypothesis|decisionInsight\.alternativeExplanation|distinct plausible alternative|must differ from the hypothesis/.test(error)) return `Hypothesis/alternative correction: ${error}. Write two genuinely different causal explanations, each explicitly uncertain with may/might/could; neither may be stated as a fact and the alternative may not restate the hypothesis. If evidence cannot support both, choose the abstention object.`;
     if (/decisionInsight\.answerDependentChange|different answers would change/.test(error)) return `Answer-dependent correction: ${error}. State two different next actions: what to do if the first explanation is supported, and what different action to take if the alternative is supported. If the answers would not change action, choose the abstention object.`;
@@ -2102,7 +2320,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         prompt,
         stream: false,
         format: localContributionSchema(input),
-        options: { temperature: 0.1, num_ctx: 8192, num_predict: input.assessmentType === "paid" ? 1400 : 700, seed: 42 },
+        options: { temperature: 0.1, num_ctx: 8192, num_predict: input.assessmentType === "paid" ? 1400 : (input.contributionKind === "decisionInsight" ? 260 : 700), seed: 42 },
       });
       const response = await postJson(config.endpoint, requestBody, Math.min(timeoutMs, config.timeoutMs));
       const text = response.text;
@@ -2193,6 +2411,8 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
       abstention,
       clientVisibleAddedValue,
       actualUseCandidate: actualUse,
+      modelChoice: extraction.modelChoice || null,
+      rendering: extraction.rendering || "",
     });
     const qualityReview = makeReview({
       modelExecuted: true,
@@ -2205,7 +2425,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
       after: actualUse ? beforeAfter.after : null,
       contribution: {
         kind,
-        source: "loopback local model narrow contribution",
+        source: extraction.modelChoice ? "loopback local model constrained choice rendered server-side" : "loopback local model narrow contribution",
         attempted: true,
         executed: true,
         validated: errors.length === 0,
@@ -2229,6 +2449,9 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         formatCompatible,
         abstention,
         clientVisibleAddedValue,
+        modelChoice: extraction.modelChoice || null,
+        rendering: extraction.rendering || "",
+        authoredProseUsed: false,
         classification: errors.length === 0 ? (noImprovementOutcome ? "insufficient-evidence" : "accepted") : contributionValidation?.semanticallyValid && contributionValidation?.redundant ? "valid-redundant" : contributionValidation?.errorStage === "layout-condensation-meaning-loss" ? "layout-condensation-meaning-loss" : errors.join(" ").match(/fragment|condensed|malformed|timeout|incomplete/i) ? "degraded" : "rejected",
       },
       protectedFields: {
@@ -2624,4 +2847,4 @@ async function assess(input = {}) {
   };
 }
 
-module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, evaluateConsultingQuality, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION, condenseNarrowContribution, validateNarrowContribution, normalizedInferenceOutput, CONTRIBUTION_BUDGETS };
+module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, evaluateConsultingQuality, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION, condenseNarrowContribution, validateNarrowContribution, normalizedInferenceOutput, decisionOptionCatalog, renderDecisionInsightSelection, CONTRIBUTION_BUDGETS };

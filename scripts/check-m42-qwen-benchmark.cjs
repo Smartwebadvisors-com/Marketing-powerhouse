@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { countValidAbstentions } = require("./benchmarkMetrics");
 
 const models = (process.env.MP_BENCHMARK_MODELS || "qwen2.5:7b-instruct,qwen2.5:14b-instruct").split(",").map((item) => item.trim()).filter(Boolean);
 const endpoint = process.env.MP_MODEL_ENDPOINT || "http://127.0.0.1:11434/api/generate";
@@ -29,7 +30,7 @@ for (const model of models) {
     formatCompatible: results.filter((item) => item.formatCompatible).length,
     semanticallyValid: results.filter((item) => item.semanticallyValid).length,
     accepted: results.filter((item) => item.actuallyUsed).length,
-    validAbstentions: results.filter((item) => item.abstention && !item.actuallyUsed).length,
+    validAbstentions: countValidAbstentions(results),
     clientVisibleAddedValue: results.filter((item) => item.clientVisibleAddedValue).length,
     deterministicClientValue: results.filter((item) => item.deterministicClientValue).length,
     meanLatencySeconds: results.length ? results.reduce((sum, item) => sum + Number(item.latencySeconds || 0), 0) / results.length : 0,
