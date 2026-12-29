@@ -896,7 +896,6 @@ export function recommendedNext(state, org, now = isoNow()) {
   const { decideProspectNext, evidenceAgeDays } = prospectQualification;
   const score = scoreOrganization(state, org);
   const ev = evidenceFor(state, org.id).map((item) => ({ ...item, insight: evidenceInsights(item) }));
-  const supportedEvidence = ev.filter((item) => item.insight.analysis.scoringEligible && prospectSourcesCore.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
   const freshest = Math.min(...ev.map((item) => evidenceAgeDays(item.observedAt || item.retrievedAt, now)), Infinity);
   const supportedOpportunity = score.evidenceSufficiency === "supported-opportunity";
   const decision = decideProspectNext({

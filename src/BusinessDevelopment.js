@@ -65,6 +65,7 @@ import {
   createSimulatedOutreachAdapters,
   dispatchOutreach,
   editOutreachMessage,
+  outreachEligibleOrganizations,
   outreachFunnelMetrics,
   overrideOutreachMessage,
   queueOutreachMessage,
@@ -912,7 +913,8 @@ export default function BusinessDevelopment() {
     const result = runFictionalDiscovery(working, fictionalDiscoverySources().map((source) => source.id), isoNow(), keys);
     working.updatedAt = isoNow();
     setState(working);
-    setDiscoveryPreview(result.rows);
+    setDiscoveryPreview(previewDiscoveryCandidates(working, fictionalDiscoverySources().flatMap((source) => source.candidates.map((candidate) => ({ ...candidate, sourceAdapter: source.id, sourceAdapterLabel: source.label })))));
+    setDiscoverySelected({});
     setNotice(`${result.run.imported} fictional candidates imported with source tracking; ${result.run.skippedDuplicates} duplicates, ${result.run.skippedSuppressed} suppressed and ${result.run.skippedInvalid} invalid rows were not imported.`);
   };
 
@@ -1528,11 +1530,7 @@ export default function BusinessDevelopment() {
 
   const outreachMetrics = outreachFunnelMetrics(state);
   const outreachMessages = [...(state.outreachMessages || [])].sort((a, b) => String(a.organizationId).localeCompare(String(b.organizationId)) || a.step - b.step);
-  const outreachCandidates = state.organizations.filter((org) => {
-    const score = scoreOrganization(state, org);
-    const active = outreachMessages.some((item) => item.organizationId === org.id && !["failed", "suppressed"].includes(item.status));
-    return !score.blocked && !org.interested && !org.reviewRequested && !active && state.contacts.some((contact) => contact.organizationId === org.id && contact.email);
-  });
+  const outreachCandidates = outreachEligibleOrganizations(state, isoNow());
   const pipeline = pipelineSnapshot(state);
   const workflowPriorities = dailyPriorities(state, isoNow());
   const onboarding = operatorOnboarding(state, serverSynced);

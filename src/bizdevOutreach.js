@@ -1,4 +1,4 @@
-import { isSuppressed, isoNow, makeDraft, normalizeDomain, normalizeEmail, recommendedNext, uid } from "./bizdevLogic";
+import { isSuppressed, isoNow, makeDraft, normalizeDomain, normalizeEmail, recommendedNext, scoreOrganization, uid } from "./bizdevLogic";
 
 export const OUTREACH_STATUSES = ["draft", "approved", "queued", "accepted", "delivered", "failed", "unknown", "suppressed"];
 export const OUTREACH_STOP_EVENTS = new Set(["reply", "optout", "bounce", "complaint", "booking", "conversion"]);
@@ -538,6 +538,17 @@ export function recordOutreachEvent(state, event, now = isoNow()) {
   audit(next, message || { organizationId }, `stop-${type}`, `${type} event recorded; all remaining follow-up is stopped`, now);
   emitLocalAdapters(next, message || { organizationId }, `outreach-${type}`, record.detail, null, now);
   return next;
+}
+
+export function outreachEligibleOrganizations(state, now = isoNow()) {
+  const activeByOrg = new Set((state.outreachMessages || []).filter((item) => !["failed", "suppressed"].includes(item.status)).map((item) => item.organizationId));
+  return (state.organizations || []).filter((org) => {
+    const score = scoreOrganization(state, org);
+    const decision = recommendedNext(state, org, now);
+    const contactReady = (state.contacts || []).some((contact) => contact.organizationId === org.id && contact.email);
+    const laneAllowed = ["warm-introduction", "review-warm-draft", "prepare-assessment", "prepare-requested-review", "review-draft"].includes(decision.nextActionKey);
+    return contactReady && !score.blocked && !org.interested && !org.reviewRequested && !activeByOrg.has(org.id) && laneAllowed;
+  });
 }
 
 export function outreachFunnelMetrics(state) {

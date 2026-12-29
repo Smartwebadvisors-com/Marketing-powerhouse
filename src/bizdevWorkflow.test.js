@@ -1,3 +1,4 @@
+import { outreachEligibleOrganizations } from "./bizdevOutreach";
 import { seedDemoState, complimentaryReview, comprehensiveAssessment, recommendedNext, scoreOrganization, makeDraft } from './bizdevLogic';
 import {
   fictionalDiscoverySources,
@@ -86,6 +87,20 @@ test('walkthrough qualification separates research priority from drafts and buye
   expect(northstarNext.contactQualifiesBuyer).toBe(false);
   expect(northstarNext.scoreQualifiesBuyer).toBe(false);
   expect(() => createOutreachSequence(state, northstar.id, '2026-02-02T15:00:00.000Z')).toThrow(/contact address or score alone never qualifies|Collect evidence/);
+});
+
+test('supervised outreach choices mirror evidence gates instead of offering unreviewed prospects', () => {
+  const state = seedDemoState();
+  const now = "2026-02-03T14:00:00.000Z";
+  runFictionalDiscovery(state, fictionalDiscoverySources().map((source) => source.id), "2026-02-02T14:00:00.000Z");
+  const names = outreachEligibleOrganizations(state, now).map((org) => org.name);
+  expect(names).not.toContain("Northstar Books");
+  const supported = state.organizations.find((org) => org.name === "Riverbend Plumbing");
+  expect(names).not.toContain(supported.name);
+  supported.evidenceReviewedAt = now;
+  supported.evidenceReviewedBy = "operator";
+  const reviewedNames = outreachEligibleOrganizations(state, now).map((org) => org.name);
+  expect(reviewedNames).toContain(supported.name);
 });
 
 test('stale referral evidence routes to refresh before a warm introduction draft', () => {
