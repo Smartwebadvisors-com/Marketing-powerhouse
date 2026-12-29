@@ -694,7 +694,7 @@ export function makeDraft(org, evidence, variant = "standard") {
     ? `Introduction idea for ${org.name}`
     : `A review idea for ${org.name}`;
   const body = variant === "warm"
-    ? `Hello,\n\n${org.referralPartner || "A mutual contact"} thought ${org.name} might be a good fit for a complimentary Smart Web Advisors review. ${firstObservation}\n\nWould you like Larry to prepare a short written review and send it by email? There is no call required.\n\nSmart Web Advisors`
+    ? `Hello ${org.referralPartner || "there"},\n\nWould you be comfortable introducing Larry to the owner of ${org.name}? Your referral is the reason for reaching out; this is not a cold pitch. ${firstObservation}\n\nIf the owner is interested, Larry can prepare a short written complimentary review and send it by email. There is no call required.\n\nLarry\nSmart Web Advisors`
     : `Hello,\n\nI noticed that ${firstObservation}\n\nI prepare a short complimentary review for local businesses. It shows one thing that is already working, up to three supported opportunities, and one practical step to try. Would you like me to send the review by email?\n\nLarry\nSmart Web Advisors`;
   return {
     id: `draft_${org.id}_${variant}`,

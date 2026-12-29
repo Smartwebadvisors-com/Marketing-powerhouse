@@ -804,7 +804,7 @@ export default function BusinessDevelopment() {
     }
     update((draft) => {
     const ev = draft.evidence.find((e) => e.organizationId === org.id);
-    const item = makeDraft(org, ev);
+    const item = makeDraft(org, ev, next.nextActionKey === "warm-introduction" ? "warm" : "standard");
     item.id = uid("draft");
     draft.drafts.unshift(item);
     addActivity(draft, org.id, "draft-created", "Local draft created; it has not been sent");

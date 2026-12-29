@@ -1,4 +1,4 @@
-import { seedDemoState, complimentaryReview, comprehensiveAssessment, recommendedNext, scoreOrganization } from './bizdevLogic';
+import { seedDemoState, complimentaryReview, comprehensiveAssessment, recommendedNext, scoreOrganization, makeDraft } from './bizdevLogic';
 import {
   fictionalDiscoverySources,
   previewDiscoveryCandidates,
@@ -66,6 +66,10 @@ test('walkthrough qualification separates research priority from drafts and buye
   const harborlightNext = recommendedNext(state, harborlight);
   expect(harborlightNext.nextActionKey).toBe('warm-introduction');
   expect(harborlightNext.step).toMatch(/warm introduction/);
+  const warmDraft = makeDraft(harborlight, state.evidence.find((item) => item.organizationId === harborlight.id), 'warm');
+  expect(warmDraft.variant).toBe('warm');
+  expect(warmDraft.body).toMatch(/comfortable introducing Larry/i);
+  expect(warmDraft.body).toMatch(/not a cold pitch/i);
   expect(harborlightNext.buyerIntent).toBe('unverified-referral');
   expect(harborlightNext.step).not.toMatch(/cold pitch|email draft/i);
 
