@@ -1,10 +1,10 @@
-import { recurringRunKey } from "./fleetIntelligence";
+import { recurringFleetSlot } from "./fleetIntelligence";
 
 export function shouldRunFleetAutoCheck(automation, now = new Date().toISOString()) {
   if (!automation?.enabled || !automation?.autoCheck || automation?.paused) return false;
   const last = Date.parse(automation.lastRunAt || "");
   if (!Number.isFinite(last)) return true;
-  return recurringRunKey(automation, new Date(last).toISOString()) !== recurringRunKey(automation, now);
+  return recurringFleetSlot(automation, new Date(last).toISOString()) !== recurringFleetSlot(automation, now);
 }
 
 

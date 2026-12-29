@@ -101,3 +101,10 @@ test('automatic workspace synchronization treats removals and pending imports as
   pendingImport.organizations.unshift({ id: 'org-pending', name: 'Cedar Mountain Plumbing', createdAt: '2026-02-03T14:00:00.000Z' });
   expect(workspacesMateriallyEqual(base, pendingImport)).toBe(false);
 });
+
+
+test('local midnight does not bypass a longer recurring interval slot', () => {
+  const automation = { enabled: true, autoCheck: true, paused: false, intervalMinutes: 10080, timeZone: 'America/New_York', lastRunAt: '2026-02-02T12:00:00.000Z' };
+  expect(shouldRunFleetAutoCheck(automation, '2026-02-03T05:00:00.000Z')).toBe(false);
+  expect(shouldRunFleetAutoCheck(automation, '2026-02-09T12:00:00.000Z')).toBe(true);
+});
