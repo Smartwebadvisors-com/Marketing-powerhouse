@@ -4,6 +4,7 @@
 const express = require("express");
 const http = require("http");
 const { mountPilotSafety } = require("../server/pilotSafety");
+const { mountGhl, clearGhlStatusCache } = require("../server/ghl");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -61,4 +62,33 @@ describe("private pilot external-access safeguards", () => {
     expect(dry.status).toBe(200);
     expect(JSON.parse(dry.body).dryRunAccepted).toBe(true);
   });
+
+  test("pilot dry-run validates GHL payload locally with zero upstream calls", async () => {
+    let upstreamHits = 0;
+    const upstream = http.createServer((req, res) => {
+      upstreamHits += 1;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({}));
+    });
+    await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    process.env.GHL_API_BASE = `http://127.0.0.1:${upstream.address().port}`;
+    process.env.GHL_PRIVATE_INTEGRATION_TOKEN = "pit-fictional";
+    process.env.GHL_LOCATION_ID = "loc-fictional";
+    clearGhlStatusCache();
+    const app = express();
+    mountPilotSafety(app);
+    mountGhl(app);
+    server = await listen(app);
+    const res = await request(server.address().port, "POST", "/api/ghl/publish", { dryRun: true, locationId: "loc-fictional", accountIds: ["dryrun-account"], summary: "fictional dry run" });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body).note).toMatch(/zero GoHighLevel network calls/i);
+    expect(upstreamHits).toBe(0);
+    delete process.env.GHL_API_BASE;
+    delete process.env.GHL_PRIVATE_INTEGRATION_TOKEN;
+    delete process.env.GHL_LOCATION_ID;
+    clearGhlStatusCache();
+    upstream.closeAllConnections?.();
+    await new Promise((resolve) => upstream.close(resolve));
+  });
+
 });

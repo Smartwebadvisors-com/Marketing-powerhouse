@@ -19,6 +19,7 @@ Key message: Example Remodeling Co helps homeowners understand the next step.
 Call to action: request a fictional example review.
 Next steps: compare unique qualified estimate requests by source.`;
 const unsupportedBrief = `${approvedBrief}\nStudies show this proven approach will double revenue.`;
+const adverbUnsupportedBrief = `${approvedBrief}\nThis will definitely double revenue for every business.`;
 const long = `# Example Remodeling Co Fictional Guide\n${"Useful grounded guidance for Example Co homeowners at example.test. ".repeat(95)}\n## Evidence\n## Options\n## Next steps\nMeasure baseline results before changing anything.`;
 const social = "Facebook: fictional post for homeowners in Demo County. LinkedIn: fictional post for homeowners in Demo County. All items require operator approval and review before publishing.";
 const structured = { insight: "Test submit-first/photos-later for example.test", evidenceRef: "ev-solid-funnel", confidence: "low" };
@@ -27,6 +28,7 @@ const consulting = "ev-solid-funnel: 30 mobile visitors started and 9 submitted.
 const results = [
   check("approved content brief passes", evaluateContentOutput("content-brief", approvedBrief, context).valid),
   check("unsupported content brief rejects", !evaluateContentOutput("content-brief", unsupportedBrief, context).valid),
+  check("intensified unsupported multiplier rejects", !evaluateContentOutput("content-brief", adverbUnsupportedBrief, context).valid),
   check("long-form structure and depth pass", evaluateContentOutput("long-form", long, { brand: "Example Remodeling Co" }).valid),
   check("social plan covers platforms and approval", evaluateContentOutput("social-plan", social, { platforms: ["Facebook", "LinkedIn"] }).valid),
   check("structured output passes exact schema", evaluateStructuredOutput(structured, { required: ["insight", "evidenceRef"], optional: ["confidence"], types: { insight: "string", evidenceRef: "string" } }).valid),
