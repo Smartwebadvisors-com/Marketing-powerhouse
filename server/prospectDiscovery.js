@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
-const core = require("../src/prospectSourcesCore.cjs");
-const qualification = require("../src/prospectQualification.cjs");
+const core = require("../src/prospectSourcesCore.js");
+const qualification = require("../src/prospectQualification.js");
 const { createQueueAccess } = require("./fleetAiQueue");
 const { privatePilotEnabled } = require("./zeroAiPolicy");
 

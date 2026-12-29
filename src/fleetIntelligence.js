@@ -7,8 +7,8 @@ import {
   isSuppressed,
   isExcluded,
 } from "./bizdevLogic";
-import prospectQualification from "./prospectQualification.cjs";
-import prospectSourcesCore from "./prospectSourcesCore.cjs";
+const prospectQualification = require("./prospectQualification.js");
+const prospectSourcesCore = require("./prospectSourcesCore.js");
 
 function compact(value) {
   return String(value || "").trim();

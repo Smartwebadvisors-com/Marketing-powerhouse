@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Private Fleet AI worker: outbound polling only; loopback/private local inference only; never downloads models. */
 const { privateIp, cloudBackedModelName } = require("../server/zeroAiPolicy");
-const prospectCore = require("../src/prospectSourcesCore.cjs");
+const prospectCore = require("../src/prospectSourcesCore.js");
 
 function compact(value) {
   return String(value || "").trim();

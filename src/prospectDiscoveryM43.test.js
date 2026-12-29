@@ -7,7 +7,7 @@ const path = require('node:path');
 const prospect = require('../server/prospectDiscovery');
 const { createQueueAccess } = require('../server/fleetAiQueue');
 const { executeProspectRetrieval } = require('../scripts/fleet-ai-worker.cjs');
-const core = require('../src/prospectSourcesCore.cjs');
+const core = require('../src/prospectSourcesCore.js');
 
 function response(text, status = 200, contentType = 'text/plain') {
   return Promise.resolve({
