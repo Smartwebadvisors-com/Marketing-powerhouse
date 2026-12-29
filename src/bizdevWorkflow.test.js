@@ -70,6 +70,7 @@ test('walkthrough qualification separates research priority from drafts and buye
   expect(warmDraft.variant).toBe('warm');
   expect(warmDraft.body).toMatch(/comfortable introducing Larry/i);
   expect(warmDraft.body).toMatch(/not a cold pitch/i);
+  expect(warmDraft.body).toMatch(/unverified referral note/i);
   expect(harborlightNext.buyerIntent).toBe('unverified-referral');
   expect(harborlightNext.step).not.toMatch(/cold pitch|email draft/i);
 

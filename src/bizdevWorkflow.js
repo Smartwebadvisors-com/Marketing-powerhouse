@@ -211,7 +211,7 @@ export function runFictionalDiscovery(state, sourceIds = [], now = isoNow(), sel
       fact: row.fact,
       implication: row.implication || "",
       ownerQuestion: row.ownerQuestion || "",
-      extractionStatus: "observed",
+      extractionStatus: row.referralPartner ? "owner-reported" : "observed",
       confidence: row.referralPartner ? "medium" : "high",
       gaps: row.referralPartner ? "Referral evidence requires confirmation" : "Fictional adapter row; public retrieval not performed",
       evidenceOrigin: "fixture",

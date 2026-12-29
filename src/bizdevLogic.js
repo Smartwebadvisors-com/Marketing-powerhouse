@@ -689,7 +689,8 @@ export function seedDemoState() {
 }
 
 export function makeDraft(org, evidence, variant = "standard") {
-  const firstObservation = evidence?.fact || "I do not yet have a verified observation.";
+  const rawObservation = evidence?.fact || "I do not yet have a verified observation.";
+  const firstObservation = evidence?.extractionStatus === "owner-reported" ? `The unverified referral note says: ${rawObservation}` : rawObservation;
   const subject = variant === "warm"
     ? `Introduction idea for ${org.name}`
     : `A review idea for ${org.name}`;

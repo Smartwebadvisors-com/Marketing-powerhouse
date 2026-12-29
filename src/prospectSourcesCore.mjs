@@ -260,7 +260,9 @@ function extractWebsiteEvidence(html, url, retrievedAt = new Date().toISOString(
 function supportedOpportunityText(text) {
   const lower = String(text || "").toLowerCase();
   if (!lower || /does not show enough evidence|no supported opportunity|insufficient evidence|missing evidence/.test(lower)) return false;
-  return /below several long sections|buried|hidden|hard to find|unclear|difficult|not notice/.test(lower);
+  const obstacle = /below several long sections|buried|hidden|hard to find|unclear|difficult|not notice/.test(lower);
+  const customerAction = /call|contact|request|quote|estimate|booking|consultation|form|button|customer action|next step/.test(lower);
+  return obstacle && customerAction;
 }
 
 

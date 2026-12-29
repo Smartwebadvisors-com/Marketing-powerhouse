@@ -22,7 +22,7 @@ The connector supports four operator-approved input paths:
 3. **Manual CSV or referral rows** — pasted by the operator for a single preview.
 4. **Manual business website URL** — a single operator-supplied URL whose public text is retrieved through a worker for evidence.
 
-Inbound requests and referrals remain first-class. Referral rows produce a warm-introduction next step through the partner rather than a cold pitch.
+Inbound requests and referrals remain first-class. Referral rows produce a warm-introduction next step and partner-directed draft wording rather than a cold pitch.
 
 ## Plain-English setup
 
@@ -40,7 +40,7 @@ In **Business Development → Discovery → Approved-source discovery setup**, c
 - source permission/robots confirmation;
 - explicit source and operator preview approvals.
 
-Nothing runs merely because a URL is present. The operator must save the setup, preview, inspect evidence and select rows before import.
+Nothing runs merely because a URL is present. The operator must save the setup, preview, inspect evidence and select rows before import. Built-in fictional preview rows also start unselected.
 
 ## Retrieval safeguards
 
@@ -54,7 +54,8 @@ The server and worker enforce these controls:
 - robots.txt is read before retrieval and disallowed paths fail closed;
 - fetched text is untrusted: HTML/scripts/styles and instruction-like text are removed or ignored;
 - only minimized facts, short excerpts, source URLs, dates, retrieval status and evidence limits are retained;
-- jobs are idempotent so repeat previews, retries and restarts do not duplicate queue work;
+- jobs use dated idempotency keys so repeat previews, retries and restarts within the same UTC date do not duplicate queue work, while a later date may refresh evidence once;
+- terminal worker failures are reused and surfaced as failures instead of being hidden behind endless retry jobs;
 - offline workers produce an explicit queued/offline state, not fabricated research.
 
 ## Qualification model
@@ -91,7 +92,7 @@ Schedules are opt-in and run only while the app is open. There is no hidden back
 - server-recalculated importability;
 - no duplicate, suppression, exclusion, conflict or out-of-scope row.
 
-Import creates organizations, contacts, dated evidence records, source provenance and pipeline entries only. Import approval is not evidence review: a supported opportunity still needs the explicit operator evidence-review step before a draft invitation or complimentary-assessment lane. Import does not create outreach, send anything, book anything or claim buyer intent.
+Import creates organizations, contacts, dated evidence records, source provenance and pipeline entries only. Import approval is not evidence review: a supported opportunity still needs the explicit operator evidence-review step before a draft invitation or complimentary-assessment lane. New complimentary assessments, drafts and outreach tasks are also gated server-side; weak, stale, conflicting or missing evidence cannot be bypassed by editing browser state. Import does not create outreach, send anything, book anything or claim buyer intent.
 
 ## Future live activation prerequisites
 

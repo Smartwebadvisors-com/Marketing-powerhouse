@@ -362,6 +362,7 @@ else:
     const port = await start();
     const headers = await authHeaders(port);
     const workspace = emptyState();
+    workspace.organizations.push({ id: "org1", name: "Export Demo Co", website: "https://exportdemo.example", domain: "exportdemo.example", branch: "Main", status: "interested", reviewRequested: true, inbound: true });
     workspace.assessments.push({
       id: "assess1",
       organizationId: "org1",
@@ -386,7 +387,8 @@ else:
         privateBriefing: { engagementRecommendation: "PRIVATE SALES STRATEGY" },
       },
     });
-    await request(port, "PUT", "/api/bizdev", workspace, headers);
+    const saved = await request(port, "PUT", "/api/bizdev", workspace, headers);
+    expect(saved.status).toBe(200);
     const denied = await request(port, "GET", "/api/bizdev/assessments/assess1/export.pdf");
     expect(denied.status).toBe(401);
     const pdf = await request(port, "GET", "/api/bizdev/assessments/assess1/export.pdf", null, headers);
