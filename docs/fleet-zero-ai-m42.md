@@ -21,6 +21,36 @@ Before any real release, a separate operator with existing target access must pr
 
 This build does not inspect secret values, probe the host, access production, change DNS/configuration, merge or deploy.
 
+
+## Read-only operator preflight, staging, migration and rollback checklist
+
+This checklist is documentation only; none of it has been performed against the target.
+
+### Read-only preflight
+
+- [ ] Record the target's current branch, commit, uncommitted differences, process manager service, port, reverse-proxy route and environment variable names without exposing secret values.
+- [ ] Snapshot code, build configuration, `data/studio.json`, `data/business-development.json`, generated media metadata/files, queue data and any other operator-confirmed persistent files.
+- [ ] Verify snapshot integrity by restoring to a disposable staging location, not production.
+- [ ] Confirm the separate operator owns the release and rollback decision.
+- [ ] Confirm trusted local-only Mesh/worker route policy and worker token provisioning outside git.
+- [ ] Confirm no public Ollama/model port is exposed.
+
+### Staging/parity rehearsal
+
+- [ ] Install the reviewed build in staging with fictional data only.
+- [ ] Run `npm test`, `npm run build`, `npm run smoke:bizdev`, `node scripts/pilot-check.cjs` and `npm run quality:m42`.
+- [ ] Compare login, clients, campaigns, brand/content workflows, social/calendar/analytics, Creative Studio, Fleet interfaces, MP/BGA adapters, both assessment levels, branded exports, pipeline, discovery, draft-only outreach, mock checkout, dashboard and 4.1 stale-tab/restart behavior.
+- [ ] Verify zero outbound AI/provider/send/payment/booking calls with mocks or network logging.
+- [ ] Verify queue pause/resume, worker failover, lease recovery, backups and restart restore.
+- [ ] Record every difference as parity pass, intentional pilot block, or unresolved mismatch; do not claim real parity from repository comparison alone.
+
+### Migration and rollback gates
+
+- [ ] Production migration remains prohibited until a verified host snapshot and explicit operator approval exist.
+- [ ] Rollback must restore the exact verified code/data snapshot and restart the pre-existing service/process definition.
+- [ ] Rollback verification must include login, representative client/campaign visibility, assessment export, deterministic BizDev workflow, and no unintended provider/AI network calls.
+- [ ] Any missing fact remains a launch blocker rather than an assumption.
+
 ## Zero-paid-AI policy
 
 `MP_ZERO_PAID_AI` defaults to on. `MP_PRIVATE_PILOT` also defaults to on and **locks** zero-paid-AI mode so an attempted `MP_ZERO_PAID_AI=0` cannot weaken the pilot. In this mode:
@@ -70,9 +100,24 @@ set MP_MODEL_ENDPOINT=http://127.0.0.1:11434/api/generate
 set MP_PLUGIN_PATH=<authorized local MP package path>
 set BGA_RUNTIME_PATH=<authorized local BGA runtime path>
 npm run benchmark:m42:qwen -- --report=m42-qwen-report.json
+npm run benchmark:m42:content -- --report=m42-content-report.json
 ```
 
-It defaults to `qwen2.5:7b-instruct,qwen2.5:14b-instruct` and runs the existing two-run-per-business, sparse/rich fixed-seed assessment benchmark for each model. Override `MP_BENCHMARK_MODELS` only with already-installed local models. Valid abstention remains acceptable; invalid output and missing loopback execution fail. This benchmark does not download models or send private evidence externally.
+The consulting benchmark defaults to `qwen2.5:7b-instruct,qwen2.5:14b-instruct` and runs the existing two-run-per-business, sparse/rich fixed-seed assessment benchmark for each model. The content benchmark runs two fixed-seed fictional content brief, social plan and structured-output cases per model and reports validity, unsupported claims, abstention, formatting, speed and repeatability separately. Override `MP_BENCHMARK_MODELS` only with already-installed local models. Valid abstention remains acceptable; invalid output and missing loopback execution fail. These benchmarks do not download models or send private evidence externally.
+
+
+## Repository inventory
+
+Repository comparison was read-only. `origin/main` (`5300f9117fcbba8bc81584464ed3b072c233e701`) is the merge-base of `origin/baseline/live-2026-12-21` (`4e96c8a588ccce2467605fd60941ee9e9b6ad933`); therefore the checked baseline is strictly ahead and no unique `main` commit is lost by building on it. The baseline commit adds approximately 10,120 lines in 23 files, principally:
+
+- Fleet text Mesh proxy and status integration;
+- SearXNG/Fleet search interfaces and Jina-labelled escalation path (blocked in pilot);
+- self-hosted z-image/image-enhancement and LTX video lanes;
+- campaign generation, brand audit, uploads and prompt-template library;
+- GoHighLevel publishing/scheduling interfaces (dry-run only in pilot);
+- Creative Studio/Fleet navigation, dashboard and integrations UI.
+
+Milestones 1-4.1 then add the Business Development workflow, MP/BGA adapters, evidence, branded exports, simulated outreach/pipeline/checkout, persistence/rollback, fictional discovery, recurring automation and review fixes. These are already layered below this PR; no capability was intentionally removed. The exact original Fleet host revision and data remain unverified because production access is outside scope.
 
 ## Unified capability/parity matrix
 
