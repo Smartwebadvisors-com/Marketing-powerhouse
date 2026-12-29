@@ -332,7 +332,7 @@ describe('Milestone 4.3 prospect discovery connectors', () => {
     const disallowedFetch = makeFetch({ '/robots.txt': { text: 'User-agent: *\nDisallow: /directory', contentType: 'text/plain' } });
     await expect(executeProspectRetrieval({ payload: { source: { id: 's', url: 'http://127.0.0.1:43981/directory.csv', format: 'csv' } } }, {}, disallowedFetch, env)).resolves.toMatchObject({ retrievalStatus: 'failed' });
     expect(() => core.validateRetrievalUrl('https://public.example/feed.csv', { privatePilot: true })).toThrow(/loopback\/private/);
-    expect(() => core.validateRetrievalUrl('https://fcexample.com/feed.csv', { privatePilot: true })).toThrow(/loopback\/private/);
+    expect(() => core.validateRetrievalUrl('https://fcexample.example/feed.csv', { privatePilot: true })).toThrow(/loopback\/private/);
     expect(core.supportedOpportunityText('Pricing is unclear.')).toBe(false);
     expect(core.supportedOpportunityText('The request-a-call step is buried below several long sections.')).toBe(true);
   });
