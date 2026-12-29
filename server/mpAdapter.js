@@ -486,17 +486,43 @@ function localContributionSchema(input) {
   const str = { type: "string" };
   if (input.assessmentType !== "paid") {
     if (input.contributionKind === "decisionInsight") {
-      const decisionInsight = schemaObject({
-        status: { ...str, enum: ["propose-insight", "insufficient-evidence"], maxLength: 40, description: "Use propose-insight only when the complete proposal fields add decision value beyond the entire built-in report; use insufficient-evidence only when they do not." },
-        rationale: { ...str, maxLength: 240, description: "One complete concise sentence. For insufficient-evidence, explain what evidence or decision value is missing; for propose-insight, explain the added decision value." },
-        unresolvedDecision: { ...str, maxLength: 200, description: "For propose-insight, the most useful unresolved owner decision. For insufficient-evidence, return an empty string." },
-        evidenceRef: { ...str, maxLength: 80, description: "For propose-insight, the exact supplied evidence ID. For insufficient-evidence, return an empty string." },
-        hypothesis: { ...str, maxLength: 220, description: "For propose-insight, one concise plausible hypothesis explicitly labeled uncertain. For insufficient-evidence, return an empty string." },
-        alternativeExplanation: { ...str, maxLength: 220, description: "For propose-insight, one different plausible uncertain alternative. For insufficient-evidence, return an empty string." },
-        questionOrTest: { ...str, maxLength: 220, description: "For propose-insight, one concrete small question/test that discriminates between explanations. For insufficient-evidence, return an empty string." },
-        answerDependentChange: { ...str, maxLength: 260, description: "For propose-insight, what different answers would change next. For insufficient-evidence, return an empty string." },
-      }, DECISION_INSIGHT_FIELDS);
-      return schemaObject({ decisionInsight }, ["decisionInsight"]);
+      const proposal = {
+        ...schemaObject({
+          rationale: { ...str, minLength: 24, maxLength: 480, description: "One complete concise sentence explaining the added decision value. Finish the sentence; do not fill the available space." },
+          unresolvedDecision: { ...str, minLength: 12, maxLength: 240, description: "The most useful unresolved owner decision not already answered by the entire built-in report." },
+          evidenceRef: {
+            ...str,
+            minLength: 1,
+            maxLength: 160,
+            pattern: (() => {
+              const ids = (Array.isArray(input.evidence) ? input.evidence : []).map((item) => String(item.id || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter(Boolean);
+              return ids.length ? `^(?:${ids.join("|")})(?:\\s*;\\s*(?:${ids.join("|")})){0,2}$` : "^$";
+            })(),
+            description: "One to three exact supplied evidence IDs that support the hypothesis; separate multiple IDs with semicolons. Do not concatenate IDs or invent IDs.",
+          },
+          hypothesis: { ...str, minLength: 12, maxLength: 320, description: "One concise plausible hypothesis explicitly labeled uncertain." },
+          alternativeExplanation: { ...str, minLength: 12, maxLength: 320, description: "One different plausible uncertain alternative." },
+          questionOrTest: { ...str, minLength: 12, maxLength: 340, description: "One concrete small question/test that discriminates between explanations." },
+          answerDependentChange: { ...str, minLength: 20, maxLength: 420, description: "What different answers would change next, with distinct consequences." },
+        }, ["rationale", ...DECISION_INSIGHT_PROPOSAL_FIELDS]),
+        description: "Use this object only when the complete proposal adds decision value beyond the entire built-in report.",
+      };
+      const abstention = {
+        ...schemaObject({
+          rationale: { ...str, minLength: 24, maxLength: 480, description: "One complete concise grounded sentence explaining what evidence or decision value is missing. Finish the sentence; do not fill the available space." },
+        }, ["rationale"]),
+        description: "Use this object only when no additional decision-specific insight is justified. Do not include proposal fields.",
+      };
+      return schemaObject({
+        decisionInsight: {
+          type: "object",
+          properties: { proposal, abstention },
+          additionalProperties: false,
+          minProperties: 1,
+          maxProperties: 1,
+          description: "Return exactly one of proposal or abstention. The two outcomes are mutually exclusive.",
+        },
+      }, ["decisionInsight"]);
     }
     if (input.consultingBaseline?.intakeOnly === true) {
       const intakeSupport = schemaObject({
@@ -551,9 +577,9 @@ Protected baseline data: ${JSON.stringify(protectedBaseline)}
 Business context: ${JSON.stringify(input.organization || {})}
 Grounded built-in advice already in the report: ${JSON.stringify(baselineContribution)}
 
-${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : `Narrow complimentary decision-insight contribution: return only the decisionInsight object. Do not rewrite the built-in advice; it is already protected and will be shown without you. Identify the most useful unresolved owner decision that the evidence and entire built-in report do not already answer. Propose one concise additional insight only if it improves the owner's decision beyond that report. Required shape: exact evidence ID reference, one explicitly labeled plausible hypothesis, one different plausible alternative explanation, one concrete question or small test that discriminates between them, and what different answers would change next. For an interest-only review request, interest alone is not a business problem; useful unresolved decisions may include whether a next step was never offered or was offered but hard to complete, and what happened immediately after the reply. For a buried customer route, useful unresolved decisions may include whether customers continued by phone or another channel before treating a completion gap as abandonment. These are illustrative hypotheses only: do not hardcode business names, facts or expected answers. Do not assume a form exists, predict benefits, invent metrics, outcomes, demand, customer behavior or channels as facts. If evidence is insufficient or nothing adds value beyond the report, return status insufficient-evidence with one complete concise rationale and leave every proposal field blank. Status and fields are mutually exclusive: never combine insufficient-evidence with a proposal, and never use propose-insight with blank proposal fields.
-Valid abstention shape example: {"decisionInsight":{"status":"insufficient-evidence","rationale":"The supplied evidence does not show the discriminator needed for an additional decision-specific insight.","unresolvedDecision":"","evidenceRef":"","hypothesis":"","alternativeExplanation":"","questionOrTest":"","answerDependentChange":""}}
-Valid proposal shape example, with structural placeholder text only rather than reusable consulting content: {"decisionInsight":{"status":"propose-insight","rationale":"This distinguishes two explanations the built-in report does not separate.","unresolvedDecision":"Whether explanation A or explanation B better fits the evidence","evidenceRef":"use-one-exact-supplied-evidence-id","hypothesis":"Hypothesis A may explain the evidence.","alternativeExplanation":"Alternatively, explanation B could explain it.","questionOrTest":"Ask one small question that distinguishes A from B.","answerDependentChange":"If A is true, take the first corresponding action; if B is true, take the different corresponding action."}}
+${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : `Narrow complimentary decision-insight contribution: return only the decisionInsight object. Do not rewrite the built-in advice; it is already protected and will be shown without you. Identify the most useful unresolved owner decision that the evidence and entire built-in report do not already answer. Propose one concise additional insight only if it improves the owner's decision beyond that report. Required shape: exact evidence ID reference, one explicitly labeled plausible hypothesis, one different plausible alternative explanation, one concrete question or small test that discriminates between them, and what different answers would change next. For an interest-only review request, interest alone is not a business problem; useful unresolved decisions may include whether a next step was never offered or was offered but hard to complete, and what happened immediately after the reply. For a buried customer route, useful unresolved decisions may include whether customers continued by phone or another channel before treating a completion gap as abandonment. These are illustrative hypotheses only: do not hardcode business names, facts or expected answers. Do not assume a form exists, predict benefits, invent metrics, outcomes, demand, customer behavior or channels as facts. If evidence is insufficient or nothing adds value beyond the report, use the separate abstention object with one complete concise grounded rationale. Otherwise use the separate proposal object. Return exactly one outcome object; never return both, never mix proposal fields into an abstention, and never leave proposal fields blank inside a proposal. If you cannot complete every proposal field using only supported evidence, choose the grounded abstention instead. Drafting space is intentionally larger than the client report: finish every sentence rather than filling the available space, and the application will condense proposal fields only at complete sentence boundaries.
+Valid abstention shape example: {"decisionInsight":{"abstention":{"rationale":"The supplied evidence does not show the discriminator needed for an additional decision-specific insight."}}}
+Valid proposal shape example, with structural placeholder text only rather than reusable consulting content: {"decisionInsight":{"proposal":{"rationale":"This distinguishes two explanations the built-in report does not separate.","unresolvedDecision":"Whether explanation A or explanation B better fits the evidence","evidenceRef":"use-one-to-three-exact-supplied-evidence-ids","hypothesis":"Hypothesis A may explain the evidence.","alternativeExplanation":"Alternatively, explanation B could explain it.","questionOrTest":"Ask one small question that distinguishes A from B.","answerDependentChange":"If A is true, take the first corresponding action; if B is true, take the different corresponding action."}}}
 Return only the outcome justified by the supplied evidence; do not copy the example facts or expected answer.`}
 
 Return JSON only matching the narrow schema. Do not return workflow coverage, rewritten recommendations, report prose, consultation links or protected baseline fields.
@@ -866,13 +892,13 @@ const CONTRIBUTION_BUDGETS = {
     decisionQuestion: 220, evidenceRequest: 240, decisionEvidenceClarifies: 240, firstDecisionPath: 220, secondDecisionPath: 220, limitation: 220,
     step: 240, decisionIfFails: 240, decisionIfWorks: 240, learn: 180,
     mainBottleneck: 240, decisionTradeoff: 260, missingEvidenceDecision: 260, walkthroughFocus: 200,
-    status: 40, rationale: 240, unresolvedDecision: 200, evidenceRef: 80, hypothesis: 220, alternativeExplanation: 220, questionOrTest: 220, answerDependentChange: 260,
+    status: 40, rationale: 480, unresolvedDecision: 240, evidenceRef: 160, hypothesis: 320, alternativeExplanation: 320, questionOrTest: 340, answerDependentChange: 420,
   },
   final: {
     decisionQuestion: 145, evidenceRequest: 145, decisionEvidenceClarifies: 145, firstDecisionPath: 145, secondDecisionPath: 145, limitation: 145,
     step: 125, decisionIfFails: 125, decisionIfWorks: 125, learn: 95,
     mainBottleneck: 180, decisionTradeoff: 180, missingEvidenceDecision: 180, walkthroughFocus: 140,
-    status: 30, rationale: 160, unresolvedDecision: 120, evidenceRef: 60, hypothesis: 140, alternativeExplanation: 130, questionOrTest: 140, answerDependentChange: 150,
+    status: 30, rationale: 240, unresolvedDecision: 120, evidenceRef: 60, hypothesis: 140, alternativeExplanation: 130, questionOrTest: 140, answerDependentChange: 150,
   },
 };
 
@@ -1084,22 +1110,28 @@ function validateDecisionInsight(output, input, errors) {
   const question = cleanContributionText(insight.questionOrTest);
   const change = cleanContributionText(insight.answerDependentChange);
   const evidenceIds = new Set((input.evidence || []).map((item) => String(item.id || "")));
-  if (!evidenceIds.has(evidenceRef)) errors.push("decisionInsight.evidenceRef must reference supplied evidence");
+  const evidenceRefs = evidenceRef.split(/[;,]/).map((item) => item.trim()).filter(Boolean);
+  if (!evidenceRefs.length || evidenceRefs.length > 3 || evidenceRefs.some((id) => !evidenceIds.has(id))) errors.push("decisionInsight.evidenceRef must reference one to three supplied evidence IDs");
   if (!/\b(?:whether|which|what|decide|decision|choose|determine)\b/i.test(decision)) errors.push("decisionInsight.unresolvedDecision must name the unresolved owner decision");
   if (!/\b(?:hypothesis|possibly|possible|may|might|could|plausible)\b/i.test(hypothesis)) errors.push("decisionInsight.hypothesis must be explicitly labeled uncertain rather than stated as fact");
   if (!/\b(?:alternative|alternatively|another|or|could also|may instead|might instead)\b/i.test(alternative)) errors.push("decisionInsight.alternativeExplanation must offer a distinct plausible alternative");
   if (normalizedWords(hypothesis).join(" ") === normalizedWords(alternative).join(" ") || (tokenOverlapRatio(hypothesis, alternative) > 0.9 && tokenOverlapRatio(alternative, hypothesis) > 0.9)) errors.push("decisionInsight alternative explanation must differ from the hypothesis");
-  if (!/\b(?:ask|test|check|observe|compare|record|try|inspect)\b/i.test(question) || !/\b(?:reply|response|inquiry|customer|route|click|request|channel|phone|step|answer|completion|question)\b/i.test(question)) errors.push("decisionInsight.questionOrTest must be a concrete discriminating question or small test");
+  if (!/\b(?:ask|test|check|observe|compare|record|try|inspect)\b/i.test(question) || !/\b(?:reply|response|inquiry|customer|route|click|request|channel|phone|step|answer|completion|question|booking|appointment|availability|form|upload|photo|attachment)\b/i.test(question)) errors.push("decisionInsight.questionOrTest must be a concrete discriminating question or small test");
   if (/\b(?:all|every|several|multiple|many|ten|[2-9]\d*)\b/i.test(question)) errors.push("decisionInsight.questionOrTest must stay small rather than demand excessive evidence");
   if (/\b(?:personal|email address|phone number|customer name)\b/i.test(question) && !/redact|remove|without personal/i.test(question)) errors.push("decisionInsight.questionOrTest must preserve privacy when customer details are involved");
   const branches = change.split(/\botherwise\b|\bif not\b|;\s*|\.\s+/i).map((item) => item.trim()).filter((item) => item.length > 12);
-  if (!/\bif\b/i.test(change) || branches.length < 2 || !/\b(?:revise|clarify|simplify|measure|investigate|repair|continue|pause|test|compare|track|inspect|ask|change)\b/i.test(change)) {
+  if (!/\bif\b/i.test(change) || branches.length < 2 || !/\b(?:revise|clarify|simplify|measure|investigate|repair|continue|pause|test|compare|track|inspect|ask|change|expand|keep|defer)\b/i.test(change)) {
     errors.push("decisionInsight.answerDependentChange must say what different answers would change");
   }
   const combined = `${decision} ${hypothesis} ${alternative} ${question} ${change}`;
   if (/\b(?:will|would)\b[^.!?]{0,100}\b(?:increase|increase conversions|more qualified|revenue|sales|guarantee)\b/i.test(combined)) errors.push("decisionInsight must not predict benefits or outcomes");
   if (/\bcustomers?\s+(?:did|do|are|were|continued|called|prefer)\b/i.test(combined) && !/\b(?:whether|if|could|might|may|hypothesis|possible)\b/i.test(combined)) errors.push("decisionInsight must not invent customer behavior");
   const evidenceText = (input.evidence || []).map((item) => `${item.fact || ""} ${item.implication || ""}`).join(" ");
+  const trendClaim = /\b(?:increased?|decreased?|declin\w*|drop(?:ped)?|grew|growth|improved?|worsen\w*|lost|losing)\s+(?:in\s+)?(?:the\s+)?(?:number\s+of\s+)?[\w-]{0,24}\s*(?:inquiries|submissions|bookings|calls|appointments|conversions|sales|revenue)\b/i.test(combined);
+  const evidenceHasTrend = /\b(?:increased?|decreased?|declin\w*|drop(?:ped)?|grew|growth|improved?|worsen\w*|lost|losing)\b/i.test(evidenceText);
+  if (trendClaim && !evidenceHasTrend) errors.push("decisionInsight must not invent an unsupported increase, decrease or trend");
+  const causalText = `${hypothesis} ${alternative}`;
+  if (/\b(?:because|due to|caused by|causes|caused|proves?|shows that|demonstrates)\b/i.test(causalText) && !/\b(?:may|might|could|possibly|perhaps|plausible)\b/i.test(causalText)) errors.push("decisionInsight must not state an unsupported cause as fact");
   if (/\bform\b/i.test(combined) && !/\bform\b/i.test(evidenceText) && !/\bif (?:a )?form exists|whether (?:a )?form exists\b/i.test(combined)) errors.push("decisionInsight must not assume an unobserved form");
   if (/\b(?:phone|call|channel)\b/i.test(combined) && !/\b(?:whether|if|could|might|may|hypothesis|alternative|another|or another)\b/i.test(combined)) errors.push("decisionInsight may mention phone or channels only as uncertain alternatives to test");
   const novelty = decisionInsightNovelty(insight, input);
@@ -1119,14 +1151,16 @@ function validateIntakeDecisionSupport(output, input, errors) {
   const first = String(support.firstDecisionPath || "").trim();
   const second = String(support.secondDecisionPath || "").trim();
   const limitation = String(support.limitation || "").trim();
+  const ownerMeasurementBaseline = /^use the owner-supplied/i.test(request);
   if (!/[?？]$/.test(question) || !/\b(?:whether|which|should|choose|choosing|decide|deciding)\b/i.test(question) || !/\bor\b/i.test(question)) {
     errors.push("intakeSupport.decisionQuestion must ask one direct either/or decision");
   }
   const requestVerbs = request.match(/\b(?:send|share|provide|attach)\b/gi) || [];
   const excessiveEvidence = /\b(?:all|several|multiple|every|two|three|four|five|six|seven|eight|nine|ten|[2-9]\d*)\b/i.test(request);
-  if (requestVerbs.length !== 1 || excessiveEvidence || !/\b(?:page|screenshot|inquiry|reply|example)\b/i.test(request)) {
+  if (!ownerMeasurementBaseline && (requestVerbs.length !== 1 || excessiveEvidence || !/\b(?:page|screenshot|inquiry|reply|example)\b/i.test(request))) {
     errors.push("intakeSupport.evidenceRequest must make exactly one minimal evidence request");
   }
+  if (ownerMeasurementBaseline && /\b(?:send|share|provide|attach)\b[^.]*(?:same|again|already supplied)/i.test(request)) errors.push("intakeSupport.evidenceRequest must not request owner-supplied facts again");
   const clarifyOverlap = significantTokens(`${question} ${request}`, 0).filter((word) => new Set(significantTokens(clarifies, 0)).has(word));
   const decisionCue = /\b(?:whether|if|show(?:s)?|indicate(?:s)?|distinguish(?:es)?|point(?:s)?|signal(?:s)?|tell(?:s)?|determine(?:s)?)\b/i.test(clarifies);
   if ((!clarifyOverlap.length && !/\b(?:decision|choice|page|follow-up|offer|inquiry|message)\b/i.test(clarifies)) || !decisionCue) {
@@ -1146,13 +1180,18 @@ function validateIntakeDecisionSupport(output, input, errors) {
   const secondParts = actionCondition(second);
   if (!branchAction.test(firstParts.action) || !branchAction.test(secondParts.action)) errors.push("intake decision paths must say what Larry would do differently");
   if (negatedAction.test(firstParts.action) || negatedAction.test(secondParts.action)) errors.push("intake decision paths must not negate the proposed action");
-  if (!pageBranch.test(firstParts.action) || replyBranch.test(firstParts.action)) errors.push("intake first decision path must be the page/offer clarity action");
-  if (!replyBranch.test(secondParts.action) || pageBranch.test(secondParts.action)) errors.push("intake second decision path must be the first-reply/next-step action");
-  if (pageBranch.test(secondParts.action)) errors.push("intake second decision path targets the wrong action object");
+  if (ownerMeasurementBaseline) {
+    if (!/\b(?:test|pilot|try|measure|compare)\b/i.test(firstParts.action)) errors.push("intake first decision path must test the owner-supported operational hypothesis");
+    if (!/\b(?:keep|improve|defer|measure|compare)\b/i.test(secondParts.action)) errors.push("intake second decision path must preserve the existing approach or improve measurement when the first explanation is not supported");
+  } else {
+    if (!pageBranch.test(firstParts.action) || replyBranch.test(firstParts.action)) errors.push("intake first decision path must be the page/offer clarity action");
+    if (!replyBranch.test(secondParts.action) || pageBranch.test(secondParts.action)) errors.push("intake second decision path must be the first-reply/next-step action");
+    if (pageBranch.test(secondParts.action)) errors.push("intake second decision path targets the wrong action object");
+  }
   if (normalizedWords(first).join(" ") === normalizedWords(second).join(" ") || (tokenOverlapRatio(first, second) > 0.9 && tokenOverlapRatio(second, first) > 0.9)) {
     errors.push("intake decision paths must be meaningfully different");
   }
-  if (!validOneExampleCaveat(limitation)) {
+  if (ownerMeasurementBaseline ? !/\b(?:cannot prove|not proof|uncertain|unknown|cannot establish|not causal|causality|do not claim)\b/i.test(limitation) : !validOneExampleCaveat(limitation)) {
     errors.push("intakeSupport.limitation must explain that one example is directional, not proof");
   }
   const intakeText = `${question} ${request} ${clarifies} ${first} ${second} ${limitation}`;
@@ -1201,9 +1240,11 @@ function validateDiagnosticStep(output, input, errors) {
     if (!/fix|repair|remove|resolve/i.test(obstacleConsequence)) errors.push("diagnosticStep decisionIfFails must connect the blocked route to repairing the first obstacle");
   }
   const completedQualified = /completed[^.]{0,24}qualified|qualified[^.]{0,24}completed/i.test(works) && /requests?\b/i.test(works);
-  if (!/\b(?:compare|separate|distinguish|contrast)\b/i.test(works) || !/\bclicks?\b/i.test(works) || !completedQualified) {
+  const attachmentChannelMeasurement = /photos? later|add photos? later|submit first/i.test(works) && /unique qualified appointments?/i.test(works) && /phone|web|source|deduplicat/i.test(works);
+  if (!attachmentChannelMeasurement && (!/\b(?:compare|separate|distinguish|contrast)\b/i.test(works) || !/\bclicks?\b/i.test(works) || !completedQualified)) {
     errors.push("diagnosticStep decisionIfWorks must compare route clicks with completed qualified requests");
   }
+  if (attachmentChannelMeasurement && !/\bcompare\b/i.test(works)) errors.push("diagnosticStep decisionIfWorks must compare unique qualified appointments before interpreting channel switching");
   if (normalizedWords(failure).join(" ") === normalizedWords(works).join(" ")) errors.push("diagnosticStep decision branches must differ");
   if (!/\b(?:whether|where|which|distinguish(?:es)?|tell whether|show(?:s|ing)? whether|decide(?:s)? where|clarif(?:y|ies)|separate(?:s)?)\b/i.test(learn)) errors.push("diagnosticStep.learn must say what decision the diagnostic clarifies");
   const learnChoices = [/visib/i.test(learn), /repair|access|obstacle/i.test(learn), /qualification|conversion|drop-off/i.test(learn)].filter(Boolean).length;
@@ -1266,6 +1307,7 @@ function hasNegation(text) {
 }
 
 function clausePolarityMatches(evidenceText, claimText) {
+  if (normalizedWords(evidenceText).join(" ") === normalizedWords(claimText).join(" ")) return true;
   const claimTokens = new Set(significantTokens(claimText, 0));
   if (!claimTokens.size) return true;
   const clauses = String(evidenceText || "").split(/[.!?\n;]+|\bbut\b|\bhowever\b|\bwhile\b|\bwhereas\b|\band\b/i).map((item) => item.trim()).filter(Boolean);
@@ -1417,7 +1459,8 @@ function evaluateConsultingQuality(output, input = {}) {
     if (action?.description && tokenOverlapRatio(`${action.title || ""} ${action.description}`, `${combinedRecommendation} ${(output.planActions || []).map((item) => item.action).join(" ")}`) < 0.22) errors.push("paid plan drifts away from the evidence-backed first priority");
   } else if (baseline.intakeOnly) {
     const text = `${output?.ownerSummary || ""} ${combinedRecommendation} ${JSON.stringify(output?.intakeSupport || {})}`.toLowerCase();
-    if (/compare|baseline|history|previous/.test(text)) errors.push("interest-only output invents a comparison, history or baseline");
+    const ownerMeasurementBaseline = /^use the owner-supplied/i.test(String(output?.intakeSupport?.evidenceRequest || ""));
+    if (!ownerMeasurementBaseline && /compare|baseline|history|previous/.test(text)) errors.push("interest-only output invents a comparison, history or baseline");
   } else if (action?.description) {
     const candidateAction = `${recommendation.title || ""} ${recommendation.description || ""}`;
     const phrases = quotedPhrases(action.description);
@@ -1476,6 +1519,17 @@ function extractNarrowContribution(parsed, input = {}) {
     decisionSupport: ["mainBottleneck", "decisionTradeoff", "missingEvidenceDecision", "walkthroughFocus"],
     decisionInsight: DECISION_INSIGHT_FIELDS,
   }[kind] || [];
+  if (kind === "decisionInsight" && contribution && typeof contribution === "object" && !Array.isArray(contribution) && ("proposal" in contribution || "abstention" in contribution)) {
+    const proposal = contribution.proposal && typeof contribution.proposal === "object" && !Array.isArray(contribution.proposal) ? contribution.proposal : null;
+    const abstention = contribution.abstention && typeof contribution.abstention === "object" && !Array.isArray(contribution.abstention) ? contribution.abstention : null;
+    if (proposal && abstention) {
+      contribution = { status: "insufficient-evidence", rationale: abstention.rationale || "", ...proposal };
+    } else if (proposal) {
+      contribution = { status: "propose-insight", ...proposal };
+    } else if (abstention) {
+      contribution = { status: "insufficient-evidence", rationale: abstention.rationale || "" };
+    }
+  }
   if ((!contribution || typeof contribution !== "object" || Array.isArray(contribution)) && directRequired.every((key) => typeof source[key] === "string" && source[key].trim())) {
     contribution = Object.fromEntries(directRequired.map((key) => [key, source[key]]));
   }
@@ -1930,7 +1984,9 @@ function actionableRetryFeedback(errors) {
     if (/firstDecisionPath|intake first decision path/.test(error)) return `First-path correction: ${error}. Rewrite only that field as action first and optional condition second, with the action target on the page/offer; do not negate it.`;
     if (/secondDecisionPath|intake second decision path|wrong action object/.test(error)) return `Second-path correction: ${error}. Rewrite only that field as action first and optional condition second, with the action target on the first reply/next step; equivalent verbs such as revise, test, improve or rewrite are acceptable.`;
     if (/decisionEvidenceClarifies/.test(error)) return `Evidence-decision correction: ${error}. Rewrite only that field so it names how the inquiry/reply evidence distinguishes page or offer uncertainty from a missing next step in the reply.`;
-    if (/mutually exclusive|leave proposal fields blank|rationale must be|grounded reason/.test(error)) return `Decision-insight outcome correction: ${error}. Choose exactly one coherent outcome: either insufficient-evidence with one complete grounded rationale and every proposal field blank, or propose-insight with every proposal field completed. Do not promote an abstention into advice or keep proposal text under an abstention.`;
+    if (/mutually exclusive|leave proposal fields blank|rationale must be|grounded reason/.test(error)) return `Decision-insight outcome correction: ${error}. Choose exactly one coherent outcome: either use abstention with one complete grounded rationale and no proposal object, or use proposal with every proposal field completed. Do not promote an abstention into advice or keep proposal text under an abstention.`;
+    if (/decisionInsight\.\w+ is required/.test(error)) return `Decision-insight completeness correction: ${error}. Either complete every required proposal field using only supplied evidence, or choose the separate abstention object with one complete grounded rationale. Never return a blank or partial proposal.`;
+    if (/invent an unsupported increase|unsupported cause|invent customer behavior|assume an unobserved form/.test(error)) return `Decision-insight grounding correction: ${error}. Remove the unsupported trend, cause, behavior or form assumption. Use only facts in the supplied evidence and label causal explanations as uncertain; if the evidence cannot support a complete proposal, choose the grounded abstention object instead.`;
     if (/decisionInsight must add a concrete discriminator|unresolved owner decision|different answers would change|small test|distinct plausible alternative/.test(error)) return `Decision-insight correction: ${error}. Rewrite only the missing decision or discriminator fields so the hypothesis and alternative differ, one small question/test separates them, and distinct answers lead to different next actions; if no useful discriminator exists, return insufficient-evidence instead.`;
     if (/repeats the protected baseline/.test(error)) return `Added-value correction: ${error}. Keep the protected meaning, but add a concrete evidence-grounded decision detail rather than superficial wording changes; if there is no added value, the safe baseline will remain.`;
     if (/condensed to the final report budget/.test(error)) return `Length correction: ${error}. Rewrite only the named field as a compact complete clause at a sentence boundary; preserve every required outcome rather than dropping a branch.`;

@@ -583,6 +583,11 @@ export function seedDemoState() {
     demoEvidence("ev_cafe", "bluelanterncafe", "The cafe publishes weekly specials and a visible phone number.", "A clear existing strength is fresh, specific information.", "Which nights need more bookings?", 6),
     demoEvidence("ev_cedar", "cedarhilladvisors", "The referral partner says the firm wants more retirement-planning inquiries.", "Owner-reported interest makes this a referral candidate, not a cold prospect.", "Would an introduction be useful this week?", 2, "medium", "", "owner-reported"),
     demoEvidence("ev_inbound", "inboundreviewrequest", "The owner asked for a complimentary review through the demo inbound form.", "A requested review should be prepared before any outreach sequence.", "What decision should the review help you make?", 0, "medium", "", "owner-reported"),
+    demoEvidence("ev_inbound_volume", "inboundreviewrequest", "Last month, 10 of 12 inquiries received “Please use this link to book a consultation” within an hour. Four booked online; outcomes for the other two inquiries are unknown.", "The reply already supplied a booking next step, but the record does not establish completion for every inquiry.", "Are the two unknown outcomes recoverable without personal details?", 1, "medium", "", "owner-reported"),
+    demoEvidence("ev_inbound_hours", "inboundreviewrequest", "The published calendar offers weekdays 9am–3pm.", "Available booking times may not match every customer’s availability.", "Which requested times fall outside the published calendar?", 1, "medium", "", "owner-reported"),
+    demoEvidence("ev_inbound_afterwork", "inboundreviewrequest", "Of six non-bookers among the ten answered inquiries, three requested after-work slots and staff booked two of those three by phone at 5pm.", "Some demand may continue by phone when the published calendar does not fit, but the record cannot prove why other customers did not book.", "Can after-work demand be measured without counting channel shifts as new demand?", 1, "medium", "", "owner-reported"),
+    demoEvidence("ev_solid_funnel", "solidrockcontracting", "Last month 30 mobile visitors started the remodeling estimate form. Nine submitted it. Fifteen last appeared on the required project photo upload step, which also shows the office phone number.", "", "", 1, "medium", "", "owner-reported"),
+    demoEvidence("ev_solid_calls", "solidrockcontracting", "Staff logged eight remodeling calls last month. Five callers mentioned trouble attaching photos and three of those five scheduled estimates by phone. No calls were linked to individual website sessions.", "", "", 1, "medium", "", "owner-reported"),
   ];
   state.suppressions = [{ id: "sup_maple", email: "owner@mapleoptout.example", domain: "mapleoptout.example", reason: "opt-out", createdAt: isoNow(), source: "demo seed" }];
   state.drafts = [
@@ -837,8 +842,188 @@ function existingRouteDiagnosticBlocks(action, evidenceItems) {
   ];
 }
 
+
+function compactFactText(value) {
+  return String(value || "").replace(/\s+/g, " ").trim().replace(/[.;]+$/, "");
+}
+
+const COUNT_WORD_VALUES = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
+const COUNT_TOKEN_PATTERN = "\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty";
+
+function countValue(token) {
+  const lower = String(token || "").toLowerCase();
+  return /^\d+$/.test(lower) ? Number(lower) : COUNT_WORD_VALUES[lower] || null;
+}
+
+function measurementCountMentions(text) {
+  const value = String(text || "");
+  const entries = [];
+  const nounPattern = new RegExp(`\\b(${COUNT_TOKEN_PATTERN})\\s+((?:[\\w-]+\\s+){0,3}?)(inquiries|inquiry|bookings?|starts?|submissions?|calls?|appointments?|visitors?|customers?|callers?)\\b`, "gi");
+  let match;
+  while ((match = nounPattern.exec(value))) {
+    const count = countValue(match[1]);
+    if (count != null) entries.push({ count, noun: match[3].toLowerCase().replace(/s$/, "s"), qualifier: compactFactText(match[2]).toLowerCase(), phrase: compactFactText(match[0]) });
+  }
+  const verbPattern = new RegExp(`\\b(${COUNT_TOKEN_PATTERN})\\s+((?:[\\w-]+\\s+){0,2}?)(started|submitted|appeared|received|booked|logged|scheduled|mentioned|requested)\\b`, "gi");
+  while ((match = verbPattern.exec(value))) {
+    const count = countValue(match[1]);
+    if (count != null) entries.push({ count, noun: "", qualifier: compactFactText(match[2]).toLowerCase(), phrase: compactFactText(match[0]) });
+  }
+  const seen = new Set();
+  const deduped = entries.filter((entry) => {
+    const key = `${entry.count}:${entry.phrase.toLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return deduped.filter((entry) => !deduped.some((other) => other !== entry && other.count === entry.count && other.phrase.toLowerCase().startsWith(`${entry.phrase.toLowerCase()} `)));
+}
+
+function measurementNounConflicts(records) {
+  const seen = new Map();
+  const conflicts = [];
+  records.forEach((record) => {
+    const text = compactFactText(record.fact);
+    measurementCountMentions(text).filter((entry) => entry.noun).forEach((entry) => {
+      const noun = entry.noun;
+      const qualifier = compactFactText(entry.qualifier).toLowerCase().replace(/\s+/g, " ");
+      const key = `${qualifier.split(/\s+/).slice(-1)[0] || ""} ${noun}`.trim();
+      const count = entry.count;
+      if (!seen.has(key)) seen.set(key, { count, ids: [record.id], phrase: `${qualifier} ${noun}`.trim() });
+      else if (seen.get(key).count !== count) {
+        const prior = seen.get(key);
+        const pair = `${prior.ids[0]}:${record.id}`;
+        if (!conflicts.some((item) => item.key === pair)) conflicts.push({ key: pair, evidenceIds: [prior.ids[0], record.id], text: `Owner-reported counts conflict for ${prior.phrase || key}: ${prior.count} versus ${count}.` });
+      }
+    });
+  });
+  return conflicts;
+}
+
+function relevantEvidenceIds(records, pattern) {
+  return records.filter((record) => pattern.test(`${record.fact} ${record.implication}`)).map((record) => record.id);
+}
+
+export function synthesizeEvidenceRecords(evidenceItems = []) {
+  const records = (Array.isArray(evidenceItems) ? evidenceItems : []).map((item) => ({
+    id: item.id || "",
+    fact: compactFactText(item.fact),
+    implication: compactFactText(item.implication),
+    status: item.extractionStatus || "unavailable",
+    confidence: item.confidence || "low",
+    observedAt: item.observedAt || item.retrievedAt || "",
+  })).filter((item) => item.fact);
+  const measurementRecords = records.filter((item) => /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(item.fact) && /last month|past \d+|30 days|weekday|calendar|received|booked|started|submitt?ed|submissions?|logged|scheduled|appeared|calls?/i.test(item.fact));
+  const combined = measurementRecords.map((item) => `${item.fact} ${item.implication}`).join(" ").toLowerCase();
+  const conflicts = measurementNounConflicts(measurementRecords);
+  const uncertainties = [];
+  if (/unknown outcomes?|outcomes?[^.;]{0,100}\bunknown\b/i.test(combined)) uncertainties.push("Some inquiry outcomes are unknown.");
+  if (/cannot be linked|can't be linked|not linked|unlinked|\bno\b[^.;]{0,60}\b(?:were|was|are|is)\s+linked\b/i.test(combined)) uncertainties.push("Customer contacts cannot be linked across channels or sessions.");
+  const timeWindows = [...new Set(measurementRecords.flatMap((item) => {
+    const matches = String(item.fact).match(/last month|past \d+ days|prior \d+ days|weekdays? [^.;,]+/gi) || [];
+    return matches.map((value) => value.trim());
+  }))];
+  const countMentions = measurementRecords.flatMap((item) => measurementCountMentions(item.fact));
+  const denominators = [...new Set(countMentions.map((item) => item.phrase))];
+  const evidenceSummary = measurementRecords.slice(0, 3).map((item, index) => {
+    let fact = compactFactText(item.fact);
+    if (index > 0) fact = fact.replace(/^last month(?:,)?(?:\s+there\s+were)?\s+/i, "");
+    return fact;
+  }).join("; ").replace(/^./, (char) => char.toUpperCase()) + (measurementRecords.length ? "." : "");
+  const provenance = measurementRecords.map((item) => ({ evidenceId: item.id, status: item.status, confidence: item.confidence, observedAt: item.observedAt }));
+  const hasDigitalChannel = /online|web|link|form|submit|submission|mobile/.test(combined);
+  const hasPhoneChannel = /phone|call/.test(combined);
+  const hasDenominators = countMentions.length > 0;
+  const afterWorkDemand = /after[- ]work|evening|after hours|outside (?:normal |working )?hours/i.test(combined) && /calendar|weekdays?|9\s*(?:am|a\.m\.)|business hours/i.test(combined);
+  const attachmentFriction = /photo|attachment|upload/i.test(combined) && /required|trouble|difficult|last seen|abandon|exit/i.test(combined);
+  const linkageUncertainty = uncertainties.length > 0;
+  const candidates = [];
+  if (measurementRecords.length >= 2 && afterWorkDemand && hasDigitalChannel && hasPhoneChannel && hasDenominators) {
+    candidates.push({
+      type: "scheduling-access-vs-channel-preference",
+      supportScore: 5 + (linkageUncertainty ? 1 : 0),
+      evidenceIds: relevantEvidenceIds(measurementRecords, /inquir|book|calendar|after[- ]work|phone|link/i),
+      hypothesis: "Limited booking availability may push some interested customers toward phone contact or prevent completion.",
+      alternative: "Phone bookings may instead reflect customer preference or demand that would never have completed online.",
+      test: "Before changing reply copy or buying leads, test one clearly labeled after-work booking option for a small period.",
+      metric: "Compare unique bookings per inquiry across web and phone by source with deduplication; separate incremental bookings from channel shifts and do not claim causality.",
+      answerDependentChange: "If unique bookings increase, consider expanding availability; if bookings only shift channels, keep the reply copy and improve measurement instead.",
+      evidenceSummary,
+      timeWindows,
+      uncertainties,
+      denominators,
+      provenance,
+    });
+  }
+  if (measurementRecords.length >= 2 && attachmentFriction && hasDigitalChannel && hasPhoneChannel && hasDenominators) {
+    candidates.push({
+      type: "completion-friction-vs-channel-preference",
+      supportScore: 5 + (linkageUncertainty ? 1 : 0),
+      evidenceIds: relevantEvidenceIds(measurementRecords, /form|start|submission|photo|upload|attachment|call|phone/i),
+      hypothesis: "The required attachment step may cause some customers to continue by phone rather than complete online.",
+      alternative: "Callers may be different customers or may simply prefer phone contact, so online exits cannot be counted as losses.",
+      test: "If the mobile route otherwise works, run a small test that lets customers submit first and add photos later.",
+      metric: "Measure unique qualified appointments across phone and web with source and deduplication; do not add unlinked cohorts together.",
+      answerDependentChange: "If unique qualified appointments rise without weakening qualification, continue carefully; if volume only shifts channels, keep the existing route and fix measurement first.",
+      evidenceSummary,
+      timeWindows,
+      uncertainties,
+      denominators,
+      provenance,
+    });
+  }
+  candidates.forEach((candidate) => {
+    candidate.supportScore = candidate.evidenceIds.length * 2 + (candidate.uncertainties.length ? 1 : 0) + (candidate.timeWindows.length ? 1 : 0) + (hasDenominators ? 1 : 0);
+  });
+  const best = candidates.sort((a, b) => b.supportScore - a.supportScore)[0] || null;
+  return {
+    substantive: Boolean(best) && conflicts.length === 0,
+    records: measurementRecords,
+    provenance,
+    timeWindows,
+    uncertainties,
+    denominators,
+    conflicts,
+    evidenceSummary,
+    hypotheses: candidates,
+    best: conflicts.length ? null : best,
+  };
+}
+
+function synthesisEvidenceBlocks(synthesis) {
+  if (synthesis?.best) {
+    const best = synthesis.best;
+    const uncertaintyText = /unknown|cannot be linked|unlinked/i.test(best.evidenceSummary) ? "" : best.uncertainties.join(" ");
+    return [
+      { kind: "paragraph", text: `Owner-reported evidence: ${best.evidenceSummary}${uncertaintyText ? ` Uncertainty preserved: ${uncertaintyText}` : ""}` },
+      { kind: "emphasis", text: `Hypothesis, not finding: ${best.hypothesis} Alternatively: ${best.alternative}` },
+      { kind: "paragraph", text: `${best.test} ${best.answerDependentChange}` },
+      { kind: "emphasis", text: `Measure: ${best.metric.replace(/^measure\s+/i, "").replace(/^./, (char) => char.toUpperCase())}` },
+    ];
+  }
+  if (!synthesis || !(synthesis.conflicts.length || synthesis.records.length)) return [];
+  if (synthesis.conflicts.length) {
+    return [
+      { kind: "paragraph", text: `Owner-reported evidence: ${synthesis.evidenceSummary}` },
+      { kind: "paragraph", text: `Before testing a customer-facing change, reconcile the conflicting owner-reported counts and confirm they use the same time window and definition. ${synthesis.conflicts[0].text}` },
+      { kind: "emphasis", text: "Measure: Track whether the count conflict is resolved; do not treat the current numbers as a baseline." },
+    ];
+  }
+  const missing = /photo|attachment|upload/i.test(synthesis.evidenceSummary)
+    ? "add the comparable phone or other-channel outcome evidence before deciding whether customers switched channels or simply left"
+    : /calendar|booking|inquir/i.test(synthesis.evidenceSummary)
+      ? "add the missing customer outcome or availability evidence before deciding whether availability, reply quality or channel preference explains the result"
+      : "add the missing comparable outcome evidence before choosing a customer-facing test";
+  return [
+    { kind: "paragraph", text: `Owner-reported evidence: ${synthesis.evidenceSummary}` },
+    { kind: "paragraph", text: `Do not resend the facts above; ${missing}.` },
+    { kind: "emphasis", text: "Measure: Track whether the missing decision evidence is supplied; no customer-facing change is justified yet." },
+  ];
+}
+
 export function complimentaryReview(state, org) {
   const ev = evidenceFor(state, org.id).map((item) => ({ ...item, fact: clientFacingEvidenceFact(item.fact), insight: evidenceInsights(item) }));
+  const evidenceSynthesis = synthesizeEvidenceRecords(ev);
   const strengths = ev.filter((item) => item.insight.strength && item.insight.analysis.reportEligible)
     .map((item) => ({ text: item.insight.strength, evidenceId: item.id, status: item.insight.analysis.evidenceType }));
   const opportunities = ev.filter((item) => item.insight.opportunity && item.insight.analysis.reportEligible)
@@ -853,7 +1038,7 @@ export function complimentaryReview(state, org) {
     }));
   const intent = ev.find((item) => item.insight.analysis.aspects.includes("intent"));
   const supportedAction = ev.map((item) => item.insight.action).find(Boolean);
-  const action = supportedAction || {
+  let action = supportedAction || {
     title: intent ? "Confirm the decision and collect missing evidence" : "Collect missing evidence before recommending a change",
     description: intent
       ? "Treat the review request as intent only. Ask what decision the review should help with, then request the missing public-page text, screenshots or measurement evidence needed to support a finding."
@@ -861,6 +1046,15 @@ export function complimentaryReview(state, org) {
     measure: intent ? "Track whether the owner supplies the decision and requested evidence; do not treat the request itself as a business problem." : "No customer-facing measurement is proposed until supported evidence exists.",
     hypotheses: [],
   };
+  if (evidenceSynthesis.best) {
+    action = {
+      ...action,
+      title: supportedAction ? action.title : "Test the best-supported customer-completion hypothesis",
+      description: evidenceSynthesis.best.test,
+      measure: evidenceSynthesis.best.metric,
+      hypotheses: [`${evidenceSynthesis.best.hypothesis} Alternatively: ${evidenceSynthesis.best.alternative}`],
+    };
+  }
   const contractorQuestions = /remodel|estimate|contract/i.test(ev.map((item) => `${item.fact} ${item.implication}`).join(" "))
     ? [
       "How many estimate requests arrive in a typical month?",
@@ -870,13 +1064,18 @@ export function complimentaryReview(state, org) {
       "How much spare capacity does the team have?",
     ]
     : [];
-  const questions = uniqueStrings(contractorQuestions.length
+  const questions = uniqueStrings((contractorQuestions.length
     ? contractorQuestions
     : [
       intent ? "What decision should this review help you make?" : "Which kind of work would you like more of?",
       intent ? "Which missing public page, screenshot or measurement evidence should Larry review first?" : "What happened after the last inquiry that went quiet?",
       ...opportunities.map((item) => item.ownerQuestion),
-    ]).slice(0, 8);
+    ]).filter((item) => {
+      if (!evidenceSynthesis.best) return true;
+      if (/how many estimate requests/i.test(item) && /\d+\s+(?:mobile\s+)?(?:form\s+)?starts?|\d+\s+inquiries/i.test(evidenceSynthesis.evidenceSummary)) return false;
+      if (/which missing public page|what happened after the last inquiry/i.test(item) && evidenceSynthesis.substantive) return false;
+      return true;
+    })).slice(0, 8);
   const sources = ev.map((item) => ({
     evidenceId: item.id,
     url: item.sourceUrl || "unavailable",
@@ -897,12 +1096,12 @@ export function complimentaryReview(state, org) {
     strengths.length || opportunities.length ? "" : "No verified strength or supported opportunity is available yet.",
     strengths.length && !opportunities.length ? "No supported opportunity is available." : "",
     !strengths.length && opportunities.length ? "No verified strength is available." : "",
-    intent ? "Your decision and supporting evidence are not yet confirmed." : "",
+    intent && !evidenceSynthesis.substantive ? "Your decision and supporting evidence are not yet confirmed." : "",
   ]);
   const privateBriefing = {
     evidenceGaps: unknowns,
     objections: intent ? ["The owner may expect findings before evidence exists; explain that the request is intent only."] : ["Public evidence cannot establish profitability, lost sales or response speed."],
-    followUp: intent ? "Ask for the decision, screenshots/text and one recent inquiry outcome before preparing findings." : "Use the 15-minute conversation to confirm the owner’s priority, capacity and baseline before any paid recommendation.",
+    followUp: intent && !evidenceSynthesis.substantive ? "Ask for the decision, screenshots/text and one recent inquiry outcome before preparing findings." : evidenceSynthesis.substantive ? "Confirm how source, deduplication and unknown outcomes will be recorded before treating the test as decision evidence." : "Use the 15-minute conversation to confirm the owner’s priority, capacity and baseline before any paid recommendation.",
     engagementRecommendation: opportunities.length ? "No paid sale is justified until the owner confirms the decision, baseline and access to inquiry records." : "No sale recommended from the current evidence.",
   };
   const intakeOnly = Boolean(intent) && !strengths.length && !opportunities.length;
@@ -911,24 +1110,35 @@ export function complimentaryReview(state, org) {
     ...unknowns.filter((item) => !/No verified strength|No supported opportunity/i.test(item) && !isSampleDisclosure(item)),
   ]);
   const evidenceLimitText = "Public information alone cannot show lost sales, profitability or response speed.";
+  const ownerMeasurementSources = sources.filter((item) => (item.status === "owner-reported" || item.retrievalStatus === "owner-statement") && /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(item.excerpt || ""));
+  const ownerMeasurementIds = new Set(ownerMeasurementSources.map((item) => item.evidenceId));
+  const ownerDates = [...new Set(ownerMeasurementSources.map((item) => String(item.observedAt || "").slice(0, 10)).filter(Boolean))];
+  const groupedOwnerBlock = ownerMeasurementSources.length >= 2
+    ? [{ kind: "bullet", text: `Owner-reported operational records (${ownerMeasurementSources.length} statements) dated ${ownerDates.join(" and ") || "date unavailable"}; not independently retrieved.` }]
+    : [];
   const sourceBlocks = sources.length
-    ? sources.map((item) => ({ kind: "bullet", text: sourceLine(item) }))
+    ? [...groupedOwnerBlock, ...sources.filter((item) => !ownerMeasurementIds.has(item.evidenceId)).map((item) => ({ kind: "bullet", text: sourceLine(item) }))]
     : [{ kind: "paragraph", text: "No public evidence reviewed." }];
   const routeDiagnostic = existingRouteDiagnosticBlocks(action, ev);
   const primaryActionText = routeDiagnostic.length
     ? `If the route is hard to find: ${action.description || action.title || "improve visibility of the existing customer action."}`
     : (action.description || action.title || "Collect missing evidence first.");
+  const synthesisBlocks = synthesisEvidenceBlocks(evidenceSynthesis);
   const blocks = intakeOnly ? [
     { kind: "heading", text: "Your review request" },
     { kind: "paragraph", text: "Thank you for requesting a complimentary review. We recorded the request as interest only, not as evidence of a business strength or problem. This review uses only the evidence shown below." },
     { kind: "heading", text: "What would make this useful", sectionKey: "primary-action" },
-    { kind: "paragraph", text: "What decision should this review help you make? For example, are you deciding whether to clarify the page/offer or improve the first reply? Choosing one decision tells Larry what evidence would be useful." },
-    { kind: "paragraph", text: "Please share one recent inquiry and your first reply, with personal details removed." },
-    { kind: "bullet", text: "If the customer was unsure what you offer, clarify the service page." },
-    { kind: "bullet", text: "If they understood the offer but did not know what to do next, revise the reply." },
-    { kind: "emphasis", text: "One example can guide a test, but it cannot establish a pattern." },
-    { kind: "heading", text: "When we talk" },
-    { kind: "paragraph", text: "We can choose the first evidence item and agree what would make the review useful." },
+    ...(synthesisBlocks.length ? synthesisBlocks : [
+      { kind: "paragraph", text: "What decision should this review help you make? For example, are you deciding whether to clarify the page/offer or improve the first reply? Choosing one decision tells Larry what evidence would be useful." },
+      { kind: "paragraph", text: "Please share one recent inquiry and your first reply, with personal details removed." },
+      { kind: "bullet", text: "If the customer was unsure what you offer, clarify the service page." },
+      { kind: "bullet", text: "If they understood the offer but did not know what to do next, revise the reply." },
+      { kind: "emphasis", text: "One example can guide a test, but it cannot establish a pattern." },
+    ]),
+    ...(synthesisBlocks.length ? [] : [
+      { kind: "heading", text: "When we talk" },
+      { kind: "paragraph", text: "We can choose the first evidence item and agree what would make the review useful." },
+    ]),
     { kind: "heading", text: "Evidence limits" },
     ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
@@ -943,19 +1153,23 @@ export function complimentaryReview(state, org) {
     ...(opportunities.length ? opportunities.flatMap((item, index) => [
       { kind: "paragraph", text: `${index + 1}. ${item.observation}` },
       { kind: "emphasis", text: `Why it matters: ${item.implication}` },
-      { kind: "bullet", text: `Owner question: ${item.ownerQuestion}` },
+      ...(evidenceSynthesis.best ? [] : [{ kind: "bullet", text: `Owner question: ${item.ownerQuestion}` }]),
     ]) : [{ kind: "paragraph", text: "Opportunities: unavailable until supported evidence is collected." }]),
     ...(intent ? [{ kind: "paragraph", text: `Intent recorded: ${intent.fact} This is interest only, not evidence of a strength or problem.` }] : []),
     { kind: "heading", text: "One improvement to try this week", sectionKey: "primary-action" },
     ...routeDiagnostic,
-    { kind: "paragraph", text: primaryActionText },
-    { kind: "emphasis", text: `Measure: ${action.measure}` },
-    ...(action.hypotheses.filter((item) => !/\bform\b/i.test(item) || /\bform\b/i.test(ev.map((entry) => `${entry.fact || ""} ${entry.implication || ""}`).join(" "))).length ? [
+    ...(synthesisBlocks.length ? synthesisBlocks : [
+      { kind: "paragraph", text: primaryActionText },
+      { kind: "emphasis", text: `Measure: ${action.measure}` },
+    ]),
+    ...(!synthesisBlocks.length && action.hypotheses.filter((item) => !/\bform\b/i.test(item) || /\bform\b/i.test(ev.map((entry) => `${entry.fact || ""} ${entry.implication || ""}`).join(" "))).length ? [
       { kind: "heading", text: "Hypotheses to verify — not findings", sectionKey: "hypotheses" },
       ...action.hypotheses.filter((item) => !/\bform\b/i.test(item) || /\bform\b/i.test(ev.map((entry) => `${entry.fact || ""} ${entry.implication || ""}`).join(" "))).map((item) => ({ kind: "bullet", text: item })),
     ] : []),
-    { kind: "heading", text: "When we talk" },
-    ...questions.slice(0, 1).map((item) => ({ kind: "bullet", text: item })),
+    ...(synthesisBlocks.length ? [] : [
+      { kind: "heading", text: "When we talk" },
+      ...questions.slice(0, 1).map((item) => ({ kind: "bullet", text: item })),
+    ]),
     { kind: "heading", text: "Evidence limits" },
     ...(state.mode === "demo" ? [{ kind: "paragraph", text: SAMPLE_DISCLOSURE, locked: true }] : []),
     ...decisionLimits.map((item) => ({ kind: "bullet", text: item })),
@@ -1000,6 +1214,7 @@ export function complimentaryReview(state, org) {
     clientDocument,
     sections,
     intakeOnly,
+    evidenceSynthesis,
   };
 }
 

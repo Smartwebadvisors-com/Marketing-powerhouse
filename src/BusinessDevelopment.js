@@ -1162,7 +1162,7 @@ export default function BusinessDevelopment() {
         const handoff = org ? buildBgaHandoff(state, org, content) : null;
         const mpReview = content.adapterSynthesis?.marketingPowerhouseModelReview || content.integration?.marketingPowerhouse?.qualityReview || null;
         const mpExecutionSummary = mpReview?.modelExecuted
-          ? (mpReview.actuallyUsed ? "model executed, validated and used" : "model executed but output rejected; baseline used")
+          ? (mpReview.actuallyUsed ? "model executed, validated and used" : mpReview.outputValidated && mpReview.contribution?.abstention ? "model executed and validated; explicit abstention — baseline used" : mpReview.outputValidated ? "model executed and validated; no client-visible added value — baseline used" : "model executed but output rejected; baseline used")
           : mpReview?.modelAttempted
             ? "model attempted but did not execute; baseline used"
             : "no MP inference attempted";
@@ -1174,6 +1174,7 @@ export default function BusinessDevelopment() {
             <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {mpExecutionSummary}</p>
             <p><strong>Loaded MP skills:</strong> {(content.integration.marketingPowerhouse?.loadedSkills || []).join(", ") || "none"}</p>
             {content.adapterSynthesis?.marketingPowerhouse?.localModel ? <p><strong>Local MP model:</strong> interface {content.adapterSynthesis.marketingPowerhouse.localModel.interface} · identifier hash {content.adapterSynthesis.marketingPowerhouse.localModel.modelIdentifierSha256} · version {content.adapterSynthesis.marketingPowerhouse.localModel.modelVersion} · endpoint {content.adapterSynthesis.marketingPowerhouse.localModel.endpoint} · skills used {(content.adapterSynthesis.marketingPowerhouse.localModel.skillsUsed || []).join(", ")}</p> : null}
+            {content.evidenceSynthesis?.best || (content.evidenceSynthesis?.conflicts || []).length ? <p><strong>Deterministic evidence synthesis:</strong> {content.evidenceSynthesis.best ? `${content.evidenceSynthesis.best.type} · evidence ${content.evidenceSynthesis.best.evidenceIds.join(", ")} · uncertainty ${(content.evidenceSynthesis.uncertainties || []).join(" ") || "none recorded"}` : `no ranked hypothesis · conflicts ${(content.evidenceSynthesis.conflicts || []).map((item) => item.text).join(" ")}`}</p> : null}
             {content.adapterSynthesis?.marketingPowerhouseModelReview ? <div>
               <p><strong>MP model quality review:</strong> attempted {content.adapterSynthesis.marketingPowerhouseModelReview.modelAttempted ? "yes" : "no"} · executed {content.adapterSynthesis.marketingPowerhouseModelReview.modelExecuted ? "yes" : "no"} · validated {content.adapterSynthesis.marketingPowerhouseModelReview.outputValidated ? "yes" : "no"} · actually used {content.adapterSynthesis.marketingPowerhouseModelReview.actuallyUsed ? "yes" : "no"} · attempts {content.adapterSynthesis.marketingPowerhouseModelReview.attempts || 0}</p>
               <p><strong>Reason:</strong> {content.adapterSynthesis.marketingPowerhouseModelReview.reason || "No reason recorded."}</p>
@@ -1225,7 +1226,10 @@ export default function BusinessDevelopment() {
             {!block.locked ? <button type="button" className="danger" onClick={() => deleteAssessmentBlock(assessment.id, i)}>Delete section</button> : null}
           </div>)}
           <h4>Accurate paginated client preview</h4>
-          {serverSynced ? <iframe className="bd-pdf-preview" key={`${assessment.id}-${saveVersion}`} title={`Paginated preview for ${clientDocument.title}`} src={`/api/bizdev/assessments/${assessment.id}/export.pdf?inline=1&v=${saveVersion}`} /> : <div className="bd-paper-preview">{blocks.map((block, i) => <p key={`offline-${i}`} className={`bd-doc-${block.kind}`}>{block.text}</p>)}</div>}
+          {serverSynced ? <>
+            <iframe className="bd-pdf-preview" key={`${assessment.id}-${saveVersion}`} title={`Paginated preview for ${clientDocument.title}`} src={`/api/bizdev/assessments/${assessment.id}/export.pdf?inline=1&v=${saveVersion}`} />
+            <div className="bd-paper-preview bd-mobile-paper-preview" aria-label={`Mobile-readable preview for ${clientDocument.title}`}>{blocks.map((block, i) => <p key={`mobile-${i}`} className={`bd-doc-${block.kind}`}>{block.text}</p>)}</div>
+          </> : <div className="bd-paper-preview">{blocks.map((block, i) => <p key={`offline-${i}`} className={`bd-doc-${block.kind}`}>{block.text}</p>)}</div>}
           {content.strengths?.length || content.opportunities?.length ? <details><summary>Structured findings</summary>
             {(content.strengths || []).map((item, index) => <p key={`s${index}`}><strong>Strength ({item.status}):</strong> {item.text}</p>)}
             {(content.opportunities || []).map((item, index) => <p key={`o${index}`}><strong>Opportunity ({item.status}):</strong> {item.observation} <em>Try/confirm:</em> {item.tryOrConfirm}</p>)}
