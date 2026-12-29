@@ -94,7 +94,7 @@ describe("business development persistence", () => {
     next.fleetCandidates.push({ id: "fleetcand1", key: "cedar", reviewStatus: "approved", simulated: true, liveDiscovery: false });
     next.fleetDiscoveryRuns.push({ id: "fleetrun1", runKey: "run-key", status: "success", simulated: true, externalCalls: 0 });
     next.fleetRoutingSnapshots.push({ id: "fleetsnap1", scenario: "degraded", simulated: true, externalRouting: false });
-    next.fleetDiscoveryAutomation = { ...next.fleetDiscoveryAutomation, enabled: true, paused: true, industry: "Home Services", geography: "Demo County", dailyCap: 2, runHistory: [{ runId: "fleetrun1" }] };
+    next.fleetDiscoveryAutomation = { ...next.fleetDiscoveryAutomation, enabled: true, autoCheck: true, paused: true, industry: "Home Services", geography: "Demo County", dailyCap: 2, runHistory: [{ runId: "fleetrun1" }] };
     next.availability.windows = [{ day: 2, start: "10:00", end: "12:00" }];
     const saved = await request(port, "PUT", "/api/bizdev", next, headers);
     expect(saved.status).toBe(200);
@@ -123,6 +123,7 @@ describe("business development persistence", () => {
     expect(persisted.fleetDiscoveryRuns[0].runKey).toBe("run-key");
     expect(persisted.fleetRoutingSnapshots[0].scenario).toBe("degraded");
     expect(persisted.fleetDiscoveryAutomation.enabled).toBe(true);
+    expect(persisted.fleetDiscoveryAutomation.autoCheck).toBe(true);
     expect(persisted.fleetDiscoveryAutomation.paused).toBe(true);
     expect(persisted.fleetDiscoveryAutomation.externalRouting).toBe(false);
     expect(persisted.availability.windows[0].start).toBe("10:00");

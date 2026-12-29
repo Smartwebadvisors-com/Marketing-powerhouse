@@ -545,6 +545,7 @@ export function emptyBizdevState() {
     fleetRoutingSnapshots: [],
     fleetDiscoveryAutomation: {
       enabled: false,
+      autoCheck: false,
       paused: false,
       status: "disabled",
       industry: "Home Services",

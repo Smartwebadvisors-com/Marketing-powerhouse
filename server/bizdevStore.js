@@ -69,6 +69,7 @@ function emptyState() {
     fleetRoutingSnapshots: [],
     fleetDiscoveryAutomation: {
       enabled: false,
+      autoCheck: false,
       paused: false,
       status: "disabled",
       industry: "Home Services",
@@ -178,6 +179,7 @@ function sanitizeState(input) {
     paymentEvents: arr(src.paymentEvents),
     fleetDiscoveryAutomation: src.fleetDiscoveryAutomation && typeof src.fleetDiscoveryAutomation === "object" ? {
       enabled: bool(src.fleetDiscoveryAutomation.enabled),
+      autoCheck: bool(src.fleetDiscoveryAutomation.autoCheck),
       paused: bool(src.fleetDiscoveryAutomation.paused),
       status: str(src.fleetDiscoveryAutomation.status, "disabled"),
       industry: str(src.fleetDiscoveryAutomation.industry, base.fleetDiscoveryAutomation.industry),

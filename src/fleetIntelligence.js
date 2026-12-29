@@ -50,6 +50,7 @@ export function ensureFleetIntelligenceState(state) {
 export function fleetAutomationDefaults() {
   return {
     enabled: false,
+    autoCheck: false,
     paused: false,
     status: "disabled",
     industry: "Home Services",
@@ -73,13 +74,14 @@ export function fleetAutomationDefaults() {
 export function updateFleetDiscoveryAutomation(state, input = {}) {
   ensureFleetIntelligenceState(state);
   const current = { ...fleetAutomationDefaults(), ...state.fleetDiscoveryAutomation };
-  const settingKeys = ["enabled", "paused", "industry", "geography", "timeZone", "dailyCap", "intervalMinutes", "parallelism", "retryLimit", "timeoutMs"];
+  const settingKeys = ["enabled", "autoCheck", "paused", "industry", "geography", "timeZone", "dailyCap", "intervalMinutes", "parallelism", "retryLimit", "timeoutMs"];
   const settingsChanged = settingKeys.some((key) => input[key] !== undefined && input[key] !== current[key]);
   const next = {
     ...current,
     ...input,
     updatedAt: settingsChanged ? isoNow() : current.updatedAt || "",
     enabled: input.enabled === undefined ? current.enabled : input.enabled === true,
+    autoCheck: input.autoCheck === undefined ? current.autoCheck : input.autoCheck === true,
     paused: input.paused === undefined ? current.paused : input.paused === true,
     industry: compact(input.industry || current.industry),
     geography: compact(input.geography || current.geography),
@@ -747,6 +749,14 @@ export function fleetDailyDashboard(state, now = isoNow()) {
   const todays = state.fleetCandidates.filter((candidate) => dayKeyInTimeZone(candidate.discoveredAt || candidate.lastSeenAt || now, timeZone) === day);
   const rows = todays.map((candidate) => {
     const preview = previewFleetCandidates(state, [candidate])[0];
+    const qualificationReasons = [];
+    if (preview.suppressed) qualificationReasons.push("suppressed");
+    if (preview.excluded) qualificationReasons.push("excluded");
+    if (preview.duplicate) qualificationReasons.push("duplicate or already in the pipeline");
+    if ((candidate.reviewStatus || "new") === "skipped") qualificationReasons.push("skipped by operator");
+    if (preview.analysis.conflicts.length) qualificationReasons.push("conflicting evidence requires reconciliation");
+    preview.hardErrors.filter((reason) => !qualificationReasons.some((existing) => reason.includes(existing) || existing.includes(reason))).forEach((reason) => qualificationReasons.push(reason));
+    const actionable = preview.importable && !preview.suppressed && !preview.excluded && !preview.duplicate && (candidate.reviewStatus || "new") !== "skipped" && !preview.analysis.conflicts.length;
     return {
       key: candidate.key,
       name: candidate.name,
@@ -755,14 +765,28 @@ export function fleetDailyDashboard(state, now = isoNow()) {
       qualificationStatus: preview.analysis.qualificationStatus,
       nextAction: preview.analysis.nextAction,
       suppressed: preview.suppressed,
+      excluded: preview.excluded,
       duplicate: preview.duplicate,
+      importable: preview.importable,
+      hardErrors: preview.hardErrors,
+      conflictCount: preview.analysis.conflicts.length,
+      actionable,
+      qualificationReasons,
     };
   });
   return {
     day,
     timeZone,
     newCount: rows.filter((row) => row.reviewStatus === "new").length,
-    researchQualifiedCount: rows.filter((row) => !row.suppressed && !row.duplicate && row.researchPriorityScore >= 60 && row.reviewStatus !== "skipped").length,
+    researchQualifiedCount: rows.filter((row) => row.actionable && row.researchPriorityScore >= 60).length,
+    qualificationExclusions: {
+      conflicting: rows.filter((row) => row.conflictCount > 0).length,
+      suppressed: rows.filter((row) => row.suppressed).length,
+      excluded: rows.filter((row) => row.excluded).length,
+      skipped: rows.filter((row) => row.reviewStatus === "skipped").length,
+      duplicate: rows.filter((row) => row.duplicate).length,
+      blocked: rows.filter((row) => row.hardErrors.length && !row.conflictCount).length,
+    },
     skippedCount: rows.filter((row) => row.reviewStatus === "skipped").length,
     suppressedCount: rows.filter((row) => row.suppressed || row.reviewStatus === "suppressed").length,
     importedCount: rows.filter((row) => row.reviewStatus === "imported").length,

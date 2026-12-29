@@ -58,6 +58,7 @@ import {
   skipFleetCandidate,
   updateFleetDiscoveryAutomation,
 } from "./fleetIntelligence";
+import { claimFleetAutoCheckLock, shouldRunFleetAutoCheck } from "./fleetAutoCheck";
 import {
   approveOutreachMessage,
   createOutreachSequence,
@@ -394,6 +395,7 @@ export default function BusinessDevelopment() {
   const stateRef = useRef(null);
   const syncRef = useRef(false);
   const serverRevisionRef = useRef(0);
+  const fleetAutoOwnerRef = useRef(`fleet-auto-${Math.random().toString(36).slice(2)}-${Date.now()}`);
 
   useEffect(() => {
     let cancelled = false;
@@ -514,6 +516,43 @@ export default function BusinessDevelopment() {
     persistState(stateRef.current, syncRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const latestFleetScenario = state?.fleetRoutingSnapshots?.[0]?.scenario;
+  useEffect(() => {
+    if (latestFleetScenario && latestFleetScenario !== fleetScenario) setFleetScenario(latestFleetScenario);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [latestFleetScenario]);
+
+  const fleetAutoWanted = Boolean(state?.fleetDiscoveryAutomation?.enabled && state?.fleetDiscoveryAutomation?.autoCheck && !state?.fleetDiscoveryAutomation?.paused && !state?.paused);
+
+  useEffect(() => {
+    if (!fleetAutoWanted) return undefined;
+    const attempt = () => {
+      const current = stateRef.current;
+      if (!current) return;
+      const automation = { ...fleetAutomationDefaults(), ...(current.fleetDiscoveryAutomation || {}) };
+      const now = isoNow();
+      if (!shouldRunFleetAutoCheck(automation, now)) return;
+      if (!claimFleetAutoCheckLock(window.localStorage, { owner: fleetAutoOwnerRef.current, now: Date.now() })) return;
+      try {
+        const next = clone(current);
+        const result = runDueRecurringFleetDiscovery(next, { now, scenario: fleetScenario });
+        if (result && !result.skipped) {
+          next.updatedAt = isoNow();
+          setState(next);
+          setNotice(`Automatic open-app fictional discovery analyzed ${result.run.candidatesSeen} capped candidates (${result.run.candidatesEvaluated} evaluated). No external routing or live discovery occurred.`);
+        }
+      } catch (error) {
+        setNotice(`Automatic open-app fictional discovery did not run. ${error.message}`);
+      }
+    };
+    const startup = setTimeout(attempt, 1000);
+    const interval = setInterval(attempt, 30000);
+    return () => {
+      clearTimeout(startup);
+      clearInterval(interval);
+    };
+  }, [fleetAutoWanted, fleetScenario]);
 
   const duplicates = useMemo(() => (state ? findDuplicateGroups(state) : []), [state]);
   const ranked = useMemo(() => {
@@ -820,6 +859,7 @@ export default function BusinessDevelopment() {
     const form = new FormData(event.currentTarget);
     mutateWorkspace((draft) => updateFleetDiscoveryAutomation(draft, {
       enabled: form.get("enabled") === "on",
+      autoCheck: form.get("autoCheck") === "on",
       industry: form.get("industry"),
       geography: form.get("geography"),
       timeZone: form.get("timeZone"),
@@ -1346,9 +1386,10 @@ export default function BusinessDevelopment() {
           <p className="bd-muted">Simulation routes only across healthy simulated capacity, with bounded parallelism, retry limits and deterministic offline fallback. External calls in simulation: 0.</p>
         </div>
 
-        <form className="bd-form" onSubmit={saveFleetAutomation} key={`${fleetAutomation.enabled}-${fleetAutomation.paused}-${fleetAutomation.industry}-${fleetAutomation.geography}-${fleetAutomation.dailyCap}`}>
+        <form className="bd-form" onSubmit={saveFleetAutomation} key={`${fleetAutomation.enabled}-${fleetAutomation.autoCheck}-${fleetAutomation.paused}-${fleetAutomation.industry}-${fleetAutomation.geography}-${fleetAutomation.dailyCap}`}>
           <h3>Manual and recurring fictional discovery</h3>
           <label className="bd-check"><input name="enabled" type="checkbox" defaultChecked={fleetAutomation.enabled} /> Enable recurring simulation</label>
+          <label className="bd-check"><input name="autoCheck" type="checkbox" defaultChecked={fleetAutomation.autoCheck} /> Automatically run due checks only while this app is open</label>
           <div className="bd-grid">
             <Field label="Industry"><input name="industry" defaultValue={fleetAutomation.industry} /></Field>
             <Field label="Geography"><input name="geography" defaultValue={fleetAutomation.geography} /></Field>
@@ -1365,7 +1406,7 @@ export default function BusinessDevelopment() {
             <button type="button" onClick={runFleetManual} disabled={state.paused}>Run manual discovery simulation</button>
             <button type="button" className="secondary" onClick={runFleetRecurring} disabled={state.paused || !fleetAutomation.enabled}>Run due recurring simulation</button>
           </div>
-          <p className="bd-muted">Status: {fleetAutomation.status}; last run {fleetAutomation.lastRunAt ? new Date(fleetAutomation.lastRunAt).toLocaleString() : "never"}. Recurring means the operator explicitly runs due simulated recurrence here; there is no background scheduler, network probe or live retrieval.</p>
+          <p className="bd-muted">Status: {fleetAutomation.status}; last run {fleetAutomation.lastRunAt ? new Date(fleetAutomation.lastRunAt).toLocaleString() : "never"}. Manual due-run control is always available. Automatic checks are opt-in, default off and run only while this app is open; there is no background scheduler, network probe or live retrieval.</p>
         </form>
       </div>
 

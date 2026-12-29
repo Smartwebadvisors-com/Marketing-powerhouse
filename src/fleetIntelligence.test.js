@@ -223,3 +223,20 @@ test('out-of-scope rows do not exhaust the daily cap when filters are corrected'
   const corrected = runFleetDiscovery(state, { now: '2026-02-03T14:10:00.000Z', scenario: 'healthy' });
   expect(corrected.reason).not.toBe('daily-cap');
 });
+
+test('daily dashboard actionable research qualification matches importable high-priority rows and separates exclusion reasons', () => {
+  const state = seedDemoState();
+  updateFleetDiscoveryAutomation(state, { industry: 'Home Services', geography: 'Demo County', timeZone: 'America/New_York', enabled: true, dailyCap: 10, intervalMinutes: 60 });
+  const result = runFleetDiscovery(state, { now: NOW, scenario: 'healthy' });
+  const dashboard = fleetDailyDashboard(state, NOW);
+  const expected = dashboard.rows.filter((row) => row.importable && row.researchPriorityScore >= 60).length;
+  expect(result.run.candidatesSeen).toBe(4);
+  expect(dashboard.researchQualifiedCount).toBe(expected);
+  expect(dashboard.researchQualifiedCount).toBe(2);
+  expect(dashboard.rows.every((row) => row.actionable === (row.importable && row.reviewStatus !== 'skipped' && !row.conflictCount))).toBe(true);
+  expect(dashboard.qualificationExclusions.conflicting).toBe(1);
+  expect(dashboard.qualificationExclusions.suppressed).toBeGreaterThanOrEqual(1);
+  expect(dashboard.qualificationExclusions.duplicate).toBeGreaterThanOrEqual(1);
+  expect(dashboard.rows.find((row) => row.key === 'conflictingheating').qualificationReasons.join(' ')).toMatch(/conflicting evidence/);
+  expect(dashboard.rows.find((row) => row.key === 'outsideareaexample').qualificationReasons.join(' ')).toMatch(/outside configured/);
+});
