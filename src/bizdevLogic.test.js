@@ -488,9 +488,9 @@ test('M3 enriched Solid evidence keeps mobile diagnosis first and synthesizes ph
   expect(review.evidenceSynthesis.best.type).toBe('completion-friction-vs-channel-preference');
   expect(review.evidenceSynthesis.uncertainties.join(' ')).toMatch(/cannot be linked/i);
   expect(text.indexOf('test the existing remodeling estimate route on a phone')).toBeLessThan(text.indexOf('add photos later'));
-  expect(text).toMatch(/30 mobile form starts and nine submissions/);
-  expect(text).toMatch(/15 were last seen at the required photo upload/);
-  expect(text).toMatch(/calls cannot be linked to form sessions/i);
+  expect(text).toMatch(/30 mobile visitors started the remodeling estimate form/);
+  expect(text).toMatch(/Fifteen last appeared on the required project photo upload step/);
+  expect(text).toMatch(/No calls were linked to individual website sessions/i);
   expect(text).toMatch(/unique qualified appointments across phone and web/i);
   expect(text).toMatch(/do not add unlinked cohorts together/);
   expect(text).not.toMatch(/simplify inputs to project type, location and timeline/);
@@ -537,4 +537,38 @@ test('M3 evidence synthesis is name-independent, handles changed facts, and fail
   const incompleteReview = complimentaryReview(incomplete, conflictOrg);
   expect(incompleteReview.evidenceSynthesis.best).toBeNull();
   expect(incompleteReview.sections.join('\n')).toMatch(/Do not resend the facts above/);
+});
+
+test('M3 correction synthesizes exact worded or numeric Solid owner facts without asking established form questions', () => {
+  const exactFacts = (worded = true, scale = 0) => [
+    `Last month ${worded ? '30' : 30 + scale} mobile visitors started the remodeling estimate form. ${worded ? 'Nine' : 9 + scale} submitted it. ${worded ? 'Fifteen' : 15 + scale} last appeared on the required project photo upload step, which also shows the office phone number.`,
+    `Staff logged ${worded ? 'eight' : 8 + scale} remodeling calls last month. ${worded ? 'Five' : 5 + scale} callers mentioned trouble attaching photos and ${worded ? 'three' : 3 + scale} of those ${worded ? 'five' : 5 + scale} scheduled estimates by phone. No calls were linked to individual website sessions.`,
+  ];
+  for (const worded of [true, false]) {
+    const state = sparseM30State();
+    state.evidence = state.evidence.filter((item) => item.organizationId !== 'solidrockcontracting' || item.id === 'ev_solid');
+    exactFacts(worded, worded ? 0 : 2).forEach((fact, index) => state.evidence.push({
+      id: `exact-solid-${index + 1}`,
+      organizationId: 'solidrockcontracting',
+      fact,
+      implication: '',
+      ownerQuestion: '',
+      extractionStatus: 'owner-reported',
+      confidence: 'medium',
+      observedAt: '2026-12-28T00:00:00.000Z',
+    }));
+    const org = state.organizations.find((item) => item.id === 'solidrockcontracting');
+    const review = complimentaryReview(state, org);
+    const text = review.sections.join('\n');
+    expect(review.evidenceSynthesis.substantive).toBe(true);
+    expect(review.evidenceSynthesis.best.type).toBe('completion-friction-vs-channel-preference');
+    expect(review.evidenceSynthesis.uncertainties.join(' ')).toMatch(/cannot be linked/);
+    expect(review.evidenceSynthesis.denominators.length).toBeGreaterThanOrEqual(4);
+    expect(text).toMatch(/submit first and add photos later/);
+    expect(text).toMatch(/unique qualified appointments across phone and web/i);
+    expect(text).toMatch(/Uncertainty preserved: Customer contacts cannot be linked/);
+    expect(text).not.toMatch(/If a form exists, which fields/);
+    expect(text).not.toMatch(/add the comparable phone or other-channel outcome evidence/);
+    expect(text).not.toMatch(/no customer-facing change is justified yet/i);
+  }
 });

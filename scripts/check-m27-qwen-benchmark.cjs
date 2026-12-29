@@ -38,8 +38,8 @@ function inboundEnrichedEvidence() {
 function solidEnrichedEvidence() {
   return [
     { id: "ev-solid", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", evidenceOrigin: "fixture", sourceUrl: "https://solid.example", observedAt: "2026-01-01T00:00:00.000Z" },
-    { id: "ev-solid-funnel", fact: "Last month there were 30 mobile form starts and nine submissions; 15 were last seen at the required photo upload with the office number visible.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
-    { id: "ev-solid-calls", fact: "Last month there were eight remodeling calls; five mentioned attachment trouble, and three of those five scheduled by phone. Calls cannot be linked to form sessions.", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
+    { id: "ev-solid-funnel", fact: "Last month 30 mobile visitors started the remodeling estimate form. Nine submitted it. Fifteen last appeared on the required project photo upload step, which also shows the office phone number.", implication: "", ownerQuestion: "", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
+    { id: "ev-solid-calls", fact: "Staff logged eight remodeling calls last month. Five callers mentioned trouble attaching photos and three of those five scheduled estimates by phone. No calls were linked to individual website sessions.", implication: "", ownerQuestion: "", extractionStatus: "owner-reported", retrievalStatus: "owner-statement", evidenceOrigin: "manual", sourceUrl: "manual://owner", observedAt: "2026-01-01T00:00:00.000Z" },
   ];
 }
 

@@ -2476,3 +2476,63 @@ test("M3 offline invalid and abstaining AI paths retain deterministic enriched c
     expect(text).not.toMatch(/Invalid unsafe output/);
   }
 });
+
+test("M3 correction rejects invented trends and blank partial proposals without promoting them", () => {
+  const evidence = [
+    { id: "ev-funnel", fact: "Last month 30 mobile visitors started the remodeling estimate form. Nine submitted it. Fifteen last appeared on the required project photo upload step, which also shows the office phone number." },
+    { id: "ev-calls", fact: "Staff logged eight remodeling calls last month. Five callers mentioned trouble attaching photos and three of those five scheduled estimates by phone. No calls were linked to individual website sessions." },
+  ];
+  const input = { assessmentType: "complimentary", contributionKind: "decisionInsight", evidence, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action };
+  const proposal = validDecisionInsight("ev-funnel;ev-calls", true);
+  proposal.hypothesis = "Photo trouble may have caused a decrease in qualified inquiries.";
+  proposal.rationale = "This distinguishes attachment friction from channel switching.";
+  const trend = mpAdapter.validateNarrowContribution(proposal, input);
+  expect(trend.valid).toBe(false);
+  expect(trend.errors.join(" ")).toMatch(/invent an unsupported increase, decrease or trend/i);
+
+  const joined = mpAdapter.validateNarrowContribution({ ...proposal, hypothesis: "Photo trouble may cause channel switching.", evidenceRef: "ev-funnelsev-calls" }, input);
+  expect(joined.valid).toBe(false);
+  expect(joined.errors.join(" ")).toMatch(/reference one to three supplied evidence IDs/i);
+
+  const blank = mpAdapter.validateNarrowContribution({ status: "propose-insight", rationale: "This adds decision value beyond the report." }, input);
+  expect(blank.valid).toBe(false);
+  expect(blank.errors.join(" ")).toMatch(/unresolvedDecision.*required|structured field/i);
+  expect(blank.contribution.status).toBe("propose-insight");
+});
+
+test("M3 correction retry guidance points unsupported proposals toward grounded abstention", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m30-grounding-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  const evidence = [
+    { id: "ev-funnel", fact: "Last month 30 mobile visitors started the remodeling estimate form. Nine submitted it. Fifteen last appeared on the required project photo upload step, which also shows the office phone number.", extractionStatus: "owner-reported" },
+    { id: "ev-calls", fact: "Staff logged eight remodeling calls last month. Five callers mentioned trouble attaching photos and three of those five scheduled estimates by phone. No calls were linked to individual website sessions.", extractionStatus: "owner-reported" },
+  ];
+  let calls = 0;
+  const prompts = [];
+  const server = await runFixtureModelServer((body) => {
+    calls += 1;
+    prompts.push(body.prompt || "");
+    if (calls === 1) {
+      const proposal = validDecisionInsight("ev-funnel;ev-calls", true);
+      proposal.hypothesis = "Photo trouble may have caused a decrease in qualified inquiries.";
+      const { status, ...proposalFields } = proposal;
+      return { decisionInsight: { proposal: proposalFields } };
+    }
+    return { decisionInsight: { abstention: { rationale: "The supplied evidence does not show a further decision discriminator beyond the deterministic completion-friction and channel-measurement test." } } };
+  });
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence, organization: { name: "Fictional Grounding Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
+    expect(calls).toBe(2);
+    expect(prompts[1]).toMatch(/grounding correction|unsupported trend|choose the grounded abstention/i);
+    expect(result.executedInference).toBe(true);
+    expect(result.modelReview).toMatchObject({ outputValidated: true, actuallyUsed: false });
+    expect(result.modelReview.contribution).toMatchObject({ formatCompatible: true, semanticallyValid: true, abstention: true, clientVisibleAddedValue: false, classification: "insufficient-evidence" });
+    expect(result.modelReview.attemptReviews[0].errors.join(" ")).toMatch(/invent an unsupported increase, decrease or trend/i);
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});

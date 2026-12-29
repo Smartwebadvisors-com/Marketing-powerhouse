@@ -586,8 +586,8 @@ export function seedDemoState() {
     demoEvidence("ev_inbound_volume", "inboundreviewrequest", "Last month, 10 of 12 inquiries received “Please use this link to book a consultation” within an hour. Four booked online; outcomes for the other two inquiries are unknown.", "The reply already supplied a booking next step, but the record does not establish completion for every inquiry.", "Are the two unknown outcomes recoverable without personal details?", 1, "medium", "", "owner-reported"),
     demoEvidence("ev_inbound_hours", "inboundreviewrequest", "The published calendar offers weekdays 9am–3pm.", "Available booking times may not match every customer’s availability.", "Which requested times fall outside the published calendar?", 1, "medium", "", "owner-reported"),
     demoEvidence("ev_inbound_afterwork", "inboundreviewrequest", "Of six non-bookers among the ten answered inquiries, three requested after-work slots and staff booked two of those three by phone at 5pm.", "Some demand may continue by phone when the published calendar does not fit, but the record cannot prove why other customers did not book.", "Can after-work demand be measured without counting channel shifts as new demand?", 1, "medium", "", "owner-reported"),
-    demoEvidence("ev_solid_funnel", "solidrockcontracting", "Last month there were 30 mobile form starts and nine submissions; 15 were last seen at the required photo upload with the office number visible.", "The photo step is a plausible completion obstacle, but an exit is not proof of loss.", "Can the upload be deferred without weakening qualification?", 1, "medium", "", "owner-reported"),
-    demoEvidence("ev_solid_calls", "solidrockcontracting", "Last month there were eight remodeling calls; five mentioned attachment trouble, and three of those five scheduled by phone. Calls cannot be linked to form sessions.", "Phone completion may reflect channel switching or separate customer preference; unlinked groups must not be added together.", "Can source and deduplication separate incremental appointments from channel shifts?", 1, "medium", "", "owner-reported"),
+    demoEvidence("ev_solid_funnel", "solidrockcontracting", "Last month 30 mobile visitors started the remodeling estimate form. Nine submitted it. Fifteen last appeared on the required project photo upload step, which also shows the office phone number.", "", "", 1, "medium", "", "owner-reported"),
+    demoEvidence("ev_solid_calls", "solidrockcontracting", "Staff logged eight remodeling calls last month. Five callers mentioned trouble attaching photos and three of those five scheduled estimates by phone. No calls were linked to individual website sessions.", "", "", 1, "medium", "", "owner-reported"),
   ];
   state.suppressions = [{ id: "sup_maple", email: "owner@mapleoptout.example", domain: "mapleoptout.example", reason: "opt-out", createdAt: isoNow(), source: "demo seed" }];
   state.drafts = [
@@ -847,25 +847,55 @@ function compactFactText(value) {
   return String(value || "").replace(/\s+/g, " ").trim().replace(/[.;]+$/, "");
 }
 
+const COUNT_WORD_VALUES = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
+const COUNT_TOKEN_PATTERN = "\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty";
+
+function countValue(token) {
+  const lower = String(token || "").toLowerCase();
+  return /^\d+$/.test(lower) ? Number(lower) : COUNT_WORD_VALUES[lower] || null;
+}
+
+function measurementCountMentions(text) {
+  const value = String(text || "");
+  const entries = [];
+  const nounPattern = new RegExp(`\\b(${COUNT_TOKEN_PATTERN})\\s+((?:[\\w-]+\\s+){0,3}?)(inquiries|inquiry|bookings?|starts?|submissions?|calls?|appointments?|visitors?|customers?|callers?)\\b`, "gi");
+  let match;
+  while ((match = nounPattern.exec(value))) {
+    const count = countValue(match[1]);
+    if (count != null) entries.push({ count, noun: match[3].toLowerCase().replace(/s$/, "s"), qualifier: compactFactText(match[2]).toLowerCase(), phrase: compactFactText(match[0]) });
+  }
+  const verbPattern = new RegExp(`\\b(${COUNT_TOKEN_PATTERN})\\s+((?:[\\w-]+\\s+){0,2}?)(started|submitted|appeared|received|booked|logged|scheduled|mentioned|requested)\\b`, "gi");
+  while ((match = verbPattern.exec(value))) {
+    const count = countValue(match[1]);
+    if (count != null) entries.push({ count, noun: "", qualifier: compactFactText(match[2]).toLowerCase(), phrase: compactFactText(match[0]) });
+  }
+  const seen = new Set();
+  const deduped = entries.filter((entry) => {
+    const key = `${entry.count}:${entry.phrase.toLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return deduped.filter((entry) => !deduped.some((other) => other !== entry && other.count === entry.count && other.phrase.toLowerCase().startsWith(`${entry.phrase.toLowerCase()} `)));
+}
+
 function measurementNounConflicts(records) {
   const seen = new Map();
   const conflicts = [];
   records.forEach((record) => {
     const text = compactFactText(record.fact);
-    const pattern = /\b(\d+)\s+((?:[a-z-]+\s+){0,2}?)(inquiries|bookings|starts|submissions|calls|appointments)\b/gi;
-    let match;
-    while ((match = pattern.exec(text))) {
-      const noun = match[3].toLowerCase();
-      const qualifier = compactFactText(match[2]).toLowerCase().replace(/\s+/g, " ");
+    measurementCountMentions(text).filter((entry) => entry.noun).forEach((entry) => {
+      const noun = entry.noun;
+      const qualifier = compactFactText(entry.qualifier).toLowerCase().replace(/\s+/g, " ");
       const key = `${qualifier.split(/\s+/).slice(-1)[0] || ""} ${noun}`.trim();
-      const count = Number(match[1]);
+      const count = entry.count;
       if (!seen.has(key)) seen.set(key, { count, ids: [record.id], phrase: `${qualifier} ${noun}`.trim() });
       else if (seen.get(key).count !== count) {
         const prior = seen.get(key);
         const pair = `${prior.ids[0]}:${record.id}`;
         if (!conflicts.some((item) => item.key === pair)) conflicts.push({ key: pair, evidenceIds: [prior.ids[0], record.id], text: `Owner-reported counts conflict for ${prior.phrase || key}: ${prior.count} versus ${count}.` });
       }
-    }
+    });
   });
   return conflicts;
 }
@@ -883,20 +913,18 @@ export function synthesizeEvidenceRecords(evidenceItems = []) {
     confidence: item.confidence || "low",
     observedAt: item.observedAt || item.retrievedAt || "",
   })).filter((item) => item.fact);
-  const measurementRecords = records.filter((item) => /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(item.fact) && /last month|past \d+|30 days|weekday|calendar|received|booked|started|submissions?|calls?/i.test(item.fact));
+  const measurementRecords = records.filter((item) => /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(item.fact) && /last month|past \d+|30 days|weekday|calendar|received|booked|started|submitt?ed|submissions?|logged|scheduled|appeared|calls?/i.test(item.fact));
   const combined = measurementRecords.map((item) => `${item.fact} ${item.implication}`).join(" ").toLowerCase();
   const conflicts = measurementNounConflicts(measurementRecords);
   const uncertainties = [];
   if (/unknown outcomes?|outcomes?[^.;]{0,100}\bunknown\b/i.test(combined)) uncertainties.push("Some inquiry outcomes are unknown.");
-  if (/cannot be linked|can't be linked|not linked|unlinked/i.test(combined)) uncertainties.push("Customer contacts cannot be linked across channels or sessions.");
+  if (/cannot be linked|can't be linked|not linked|unlinked|\bno\b[^.;]{0,60}\b(?:were|was|are|is)\s+linked\b/i.test(combined)) uncertainties.push("Customer contacts cannot be linked across channels or sessions.");
   const timeWindows = [...new Set(measurementRecords.flatMap((item) => {
     const matches = String(item.fact).match(/last month|past \d+ days|prior \d+ days|weekdays? [^.;,]+/gi) || [];
     return matches.map((value) => value.trim());
   }))];
-  const denominators = [...new Set(measurementRecords.flatMap((item) => {
-    const matches = String(item.fact).match(/(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:[\w-]+\s+){0,3}(?:inquiries|bookings|starts|submissions|calls|appointments)/gi) || [];
-    return matches.map((value) => value.trim());
-  }))];
+  const countMentions = measurementRecords.flatMap((item) => measurementCountMentions(item.fact));
+  const denominators = [...new Set(countMentions.map((item) => item.phrase))];
   const evidenceSummary = measurementRecords.slice(0, 3).map((item, index) => {
     let fact = compactFactText(item.fact);
     if (index > 0) fact = fact.replace(/^last month(?:,)?(?:\s+there\s+were)?\s+/i, "");
@@ -905,7 +933,7 @@ export function synthesizeEvidenceRecords(evidenceItems = []) {
   const provenance = measurementRecords.map((item) => ({ evidenceId: item.id, status: item.status, confidence: item.confidence, observedAt: item.observedAt }));
   const hasDigitalChannel = /online|web|link|form|submit|submission|mobile/.test(combined);
   const hasPhoneChannel = /phone|call/.test(combined);
-  const hasDenominators = /\b(?:of\s+)?\d+\s+(?:[\w-]+\s+){0,3}(?:inquiries|starts|submissions|calls|bookings)\b/i.test(combined);
+  const hasDenominators = countMentions.length > 0;
   const afterWorkDemand = /after[- ]work|evening|after hours|outside (?:normal |working )?hours/i.test(combined) && /calendar|weekdays?|9\s*(?:am|a\.m\.)|business hours/i.test(combined);
   const attachmentFriction = /photo|attachment|upload/i.test(combined) && /required|trouble|difficult|last seen|abandon|exit/i.test(combined);
   const linkageUncertainty = uncertainties.length > 0;

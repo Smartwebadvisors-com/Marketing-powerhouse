@@ -366,6 +366,14 @@ Operator-only diagnostics expose deterministic synthesis type, evidence IDs, unc
 
 Controlled validation is simulation rather than live Qwen: sparse loopback fixture proposals are accepted and used; enriched loopback fixture abstentions are valid but not used because deterministic synthesis already covers the useful decision test. Offline enriched reports still differ meaningfully because deterministic synthesis is client-visible. Browser regression covers one-page enriched preview/PDF/Word parity, edit/reload/immediate export, paid pagination, approval-without-send, simulated outreach reply-stop, operator/private separation, zero external resources and a mobile-readable canonical preview when the fixed-width PDF iframe would otherwise require horizontal scrolling.
 
+### Milestone 3.0 focused evidence normalization correction
+
+The focused correction uses Larry's exact owner-reported Solid Rock wording as separate records with blank implications/questions: numeric and word counts such as `30 mobile visitors started`, `Nine submitted`, `Fifteen last appeared`, `eight remodeling calls`, `Five callers mentioned` and `three ... scheduled` are normalized only when attached to measurement nouns or operational count verbs. Arbitrary times, durations or unrelated numbers are not treated as counts. `No calls were linked` is recognized as linkage uncertainty, alongside cannot/not/unlinked forms. Exact multi-sentence evidence can support itself without being rejected merely because a later negative clause follows an `and` conjunction.
+
+With those exact facts, deterministic synthesis now reaches the same submit-first/photos-later test and deduplicated unique qualified appointment measurement as the rewritten fixture wording, while preserving the unlinked-session uncertainty and omitting the redundant conditional form-field owner question because the form is established. Numeric and worded variants, changed numbers, conflicts, incomplete evidence and unchanged sparse fixtures are regression-tested.
+
+The structured proposal schema now gives required proposal/abstention strings minimum lengths and constrains `evidenceRef` to a semicolon-separated pattern made only from exact supplied evidence IDs. Retry feedback distinguishes completeness and grounding failures: a model is told either to complete every proposal field from supported evidence or choose the separate grounded abstention, never a blank/partial proposal. Unsupported increases/decreases/trends and unsupported causal facts reject even when phrased plausibly. Strict novelty, redundancy, polarity, evidence and abstention gates remain unchanged.
+
 ## Milestone 3 simulated supervised outreach
 
 The Milestone 3 follow-up adds a finite-state, local-only supervised outreach workflow for fictional `.example` records. It is deliberately not a mail integration.
