@@ -135,6 +135,11 @@ Milestones 1-4.1 then add the Business Development workflow, MP/BGA adapters, ev
 | Persistent AI queue/worker | Implemented with lease recovery, caps, retry, pause, audit and opt-in schedules | Node/Jest tests |
 | Local Qwen quality | Harness implemented; not executed in this Linux VM | Windows-only opt-in |
 
+
+## Inference telemetry semantics
+
+Assessment diagnostics separate `inferenceAttempted`, confirmed `executedInference`, `outputValidated`, `contributionUsed`, explicit `abstention`, and deterministic `fallbackUsed`. A rejected or abstaining model response can therefore prove loopback execution without being counted as accepted advice or hidden as “no inference.” Retry guidance is field-targeted for missing discriminator tests, uncertain/distinct hypotheses and answer-dependent actions, while strict evidence gates still permit a grounded abstention rather than forcing acceptance.
+
 ## Simulated versus verified
 
 Simulated/mocked in this private review build: Mesh health/status, worker execution, content generation, media workers, provider interactions, external failures, failover and quality fixture evaluation.

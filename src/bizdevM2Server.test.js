@@ -842,6 +842,7 @@ test("semantic MP quality gate retries once and uses stronger validated complime
     const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
     expect(result.executedInference).toBe(true);
     expect(calls).toBe(2);
+    expect(result).toMatchObject({ inferenceAttempted: true, outputValidated: true, contributionUsed: true, fallbackUsed: false });
     expect(result.modelReview).toMatchObject({ modelAttempted: true, modelExecuted: true, outputValidated: true, actuallyUsed: true, attempts: 2 });
     expect(result.modelReview.firstAttemptErrors.join(" ")).toMatch(/decisionInsight|invent customer behavior|predict benefits/i);
     expect(result.output.recommendations[0].description).toContain("Request a Remodeling Estimate");
@@ -1581,7 +1582,8 @@ test("persistently weak schema-valid MP output is rejected and the evidence-back
   process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
   try {
     const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence: [{ id: "ev-model", fact: "The estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
-    expect(result.executedInference).toBe(false);
+    expect(result.executedInference).toBe(true);
+    expect(result).toMatchObject({ inferenceAttempted: true, outputValidated: false, contributionUsed: false, fallbackUsed: true });
     expect(calls).toBe(2);
     expect(result.modelReview.actuallyUsed).toBe(false);
     expect(result.modelReview.outputValidated).toBe(false);
@@ -1695,7 +1697,8 @@ test("unfamiliar decision insights pass while unobserved form assumptions fall b
     expect(valid.output.recommendations[0].description).toContain("Request a Consultation");
     mode = "form";
     const invalid = await mpAdapter.assess(input);
-    expect(invalid.executedInference).toBe(false);
+    expect(invalid.executedInference).toBe(true);
+    expect(invalid).toMatchObject({ inferenceAttempted: true, outputValidated: false, contributionUsed: false, fallbackUsed: true });
     expect(invalid.modelReview.actuallyUsed).toBe(false);
     expect(invalid.modelReview.semanticErrors.join(" ")).toMatch(/unobserved form/i);
     expect(invalid.modelReview.contribution.rejectionReasons.join(" ")).toMatch(/unobserved form/i);
@@ -1740,7 +1743,8 @@ test("intake-only and paid consulting schemas validate useful decision evidence 
     expect(paid.output.decisionSupport.mainBottleneck).toMatch(/estimate path bottleneck/i);
     mode = "invalidPaid";
     const invalidPaid = await mpAdapter.assess({ assessmentType: "paid", evidence: [{ id: "ev-model", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://example.test" }], organization: { name: "Fixture Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
-    expect(invalidPaid.executedInference).toBe(false);
+    expect(invalidPaid.executedInference).toBe(true);
+    expect(invalidPaid).toMatchObject({ inferenceAttempted: true, outputValidated: false, contributionUsed: false, fallbackUsed: true });
     expect(invalidPaid.modelReview.semanticErrors.join(" ")).toMatch(/unobserved form/i);
     const missingEvidenceGate = mpAdapter.evaluateConsultingQuality({ ...validPaidModelOutput(), missingDecisionEvidence: [] }, { assessmentType: "paid", consultingBaseline: estimateBaseline(), evidence: [{ id: "ev-model" }] });
     expect(missingEvidenceGate.valid).toBe(false);
@@ -2035,6 +2039,43 @@ test("MP connection check uses a benign loopback probe without client evidence",
   }
 });
 
+
+test("M4.2 decision-insight retries target missing discriminator and uncertainty fields without forcing acceptance", async () => {
+  const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-m42-retry-skills-"));
+  writeExactMpFixture(mpRoot);
+  process.env.MP_PLUGIN_PATH = mpRoot;
+  process.env.MP_MODEL_NAME = "fictional-local-test-model";
+  const evidence = [{ id: "ev-route", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", retrievalStatus: "retrieved", sourceUrl: "https://route.example" }];
+  let calls = 0;
+  const prompts = [];
+  const server = await runFixtureModelServer((body) => {
+    calls += 1;
+    prompts.push(body.prompt || "");
+    if (calls === 1) {
+      const proposal = validDecisionInsight("ev-route", true);
+      delete proposal.questionOrTest;
+      proposal.hypothesis = "Customers continue by phone when the route is hard to use.";
+      const { status, ...proposalFields } = proposal;
+      return { decisionInsight: { proposal: proposalFields } };
+    }
+    return { decisionInsight: { abstention: { rationale: "The supplied evidence does not show a further decision discriminator beyond the deterministic route-access test." } } };
+  });
+  process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${server.address().port}/api/generate`;
+  try {
+    const result = await mpAdapter.assess({ assessmentType: "complimentary", evidence, organization: { name: "Retry Guidance Co" }, consultingBaseline: estimateBaseline(), actionDraft: estimateBaseline().action });
+    expect(calls).toBe(2);
+    expect(prompts[0]).toContain("every proposal key is present and nonblank");
+    expect(prompts[1]).toMatch(/Question\/test correction/);
+    expect(prompts[1]).toMatch(/Hypothesis\/alternative correction/);
+    expect(result.executedInference).toBe(true);
+    expect(result).toMatchObject({ inferenceAttempted: true, outputValidated: true, contributionUsed: false, abstention: true, fallbackUsed: false });
+    expect(result.modelReview.contribution).toMatchObject({ abstention: true, classification: "insufficient-evidence", actuallyUsed: false });
+  } finally {
+    process.env.MP_MODEL_ENDPOINT = "";
+    await closeTestServer(server);
+  }
+});
+
 test("malformed, timed-out, missing and non-loopback model interfaces stay explicitly unclaimed", async () => {
   const mpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mp-exact-skills-"));
   writeExactMpFixture(mpRoot);
@@ -2061,8 +2102,9 @@ test("malformed, timed-out, missing and non-loopback model interfaces stay expli
   await new Promise((resolve) => malformedServer.listen(0, "127.0.0.1", resolve));
   process.env.MP_MODEL_ENDPOINT = `http://127.0.0.1:${malformedServer.address().port}/api/generate`;
   const malformed = await mpAdapter.assess({ assessmentType: "complimentary", evidence });
-  expect(malformed.executedInference).toBe(false);
-  expect(malformed.provenance.modelInference).toMatch(/malformed-model-output/);
+  expect(malformed.executedInference).toBe(true);
+  expect(malformed).toMatchObject({ inferenceAttempted: true, outputValidated: false, contributionUsed: false, fallbackUsed: true });
+  expect(malformed.provenance.modelInference).toMatch(/executed but rejected; fallback used — malformed-model-output/);
   malformedServer.closeAllConnections?.();
   await new Promise((resolve) => malformedServer.close(resolve));
 

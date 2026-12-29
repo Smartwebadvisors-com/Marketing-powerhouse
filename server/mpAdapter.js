@@ -501,10 +501,10 @@ function localContributionSchema(input) {
             })(),
             description: "One to three exact supplied evidence IDs that support the hypothesis; separate multiple IDs with semicolons. Do not concatenate IDs or invent IDs.",
           },
-          hypothesis: { ...str, minLength: 12, maxLength: 320, description: "One concise plausible hypothesis explicitly labeled uncertain." },
-          alternativeExplanation: { ...str, minLength: 12, maxLength: 320, description: "One different plausible uncertain alternative." },
-          questionOrTest: { ...str, minLength: 12, maxLength: 340, description: "One concrete small question/test that discriminates between explanations." },
-          answerDependentChange: { ...str, minLength: 20, maxLength: 420, description: "What different answers would change next, with distinct consequences." },
+          hypothesis: { ...str, minLength: 12, maxLength: 320, description: "One concise plausible hypothesis explicitly labeled uncertain with may/might/could; state a mechanism, not a fact." },
+          alternativeExplanation: { ...str, minLength: 12, maxLength: 320, description: "One different plausible uncertain alternative mechanism; it must not restate the hypothesis and must use may/might/could." },
+          questionOrTest: { ...str, minLength: 12, maxLength: 340, description: "Exactly one concrete small question or test whose answer discriminates between the two explanations; do not omit this field." },
+          answerDependentChange: { ...str, minLength: 20, maxLength: 420, description: "Two distinct next-action consequences: if the first answer is true do one action; if the alternative is true do a different action." },
         }, ["rationale", ...DECISION_INSIGHT_PROPOSAL_FIELDS]),
         description: "Use this object only when the complete proposal adds decision value beyond the entire built-in report.",
       };
@@ -578,7 +578,7 @@ Protected baseline data: ${JSON.stringify(protectedBaseline)}
 Business context: ${JSON.stringify(input.organization || {})}
 Grounded built-in advice already in the report: ${JSON.stringify(baselineContribution)}
 
-${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : `Narrow complimentary decision-insight contribution: return only the decisionInsight object. Do not rewrite the built-in advice; it is already protected and will be shown without you. Identify the most useful unresolved owner decision that the evidence and entire built-in report do not already answer. Propose one concise additional insight only if it improves the owner's decision beyond that report. Required shape: exact evidence ID reference, one explicitly labeled plausible hypothesis, one different plausible alternative explanation, one concrete question or small test that discriminates between them, and what different answers would change next. For an interest-only review request, interest alone is not a business problem; useful unresolved decisions may include whether a next step was never offered or was offered but hard to complete, and what happened immediately after the reply. For a buried customer route, useful unresolved decisions may include whether customers continued by phone or another channel before treating a completion gap as abandonment. These are illustrative hypotheses only: do not hardcode business names, facts or expected answers. Do not assume a form exists, predict benefits, invent metrics, outcomes, demand, customer behavior or channels as facts. If evidence is insufficient or nothing adds value beyond the report, use the separate abstention object with one complete concise grounded rationale. Otherwise use the separate proposal object. Return exactly one outcome object; never return both, never mix proposal fields into an abstention, and never leave proposal fields blank inside a proposal. If you cannot complete every proposal field using only supported evidence, choose the grounded abstention instead. Drafting space is intentionally larger than the client report: finish every sentence rather than filling the available space, and the application will condense proposal fields only at complete sentence boundaries.
+${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : `Narrow complimentary decision-insight contribution: return only the decisionInsight object. Do not rewrite the built-in advice; it is already protected and will be shown without you. Identify the most useful unresolved owner decision that the evidence and entire built-in report do not already answer. Propose one concise additional insight only if it improves the owner's decision beyond that report. Required shape: exact evidence ID reference, one explicitly labeled plausible hypothesis, one different plausible alternative explanation, one concrete question or small test that discriminates between them, and what different answers would change next. For an interest-only review request, interest alone is not a business problem; useful unresolved decisions may include whether a next step was never offered or was offered but hard to complete, and what happened immediately after the reply. For a buried customer route, useful unresolved decisions may include whether customers continued by phone or another channel before treating a completion gap as abandonment. These are illustrative hypotheses only: do not hardcode business names, facts or expected answers. Do not assume a form exists, predict benefits, invent metrics, outcomes, demand, customer behavior or channels as facts. If evidence is insufficient or nothing adds value beyond the report, use the separate abstention object with one complete concise grounded rationale. Otherwise use the separate proposal object. Return exactly one outcome object; never return both, never mix proposal fields into an abstention, and never leave proposal fields blank inside a proposal. If you cannot complete every proposal field using only supported evidence, choose the grounded abstention instead. Drafting space is intentionally larger than the client report: finish every sentence rather than filling the available space, and the application will condense proposal fields only at complete sentence boundaries. A proposal is invalid unless every proposal key is present and nonblank. The hypothesis and alternative must be genuinely different causal explanations, both explicitly uncertain, and the question/test must be one small observable discriminator rather than a broad survey. The answer-dependent change must contain two different next actions tied to the possible answers.
 Valid abstention shape example: {"decisionInsight":{"abstention":{"rationale":"The supplied evidence does not show the discriminator needed for an additional decision-specific insight."}}}
 Valid proposal shape example, with structural placeholder text only rather than reusable consulting content: {"decisionInsight":{"proposal":{"rationale":"This distinguishes two explanations the built-in report does not separate.","unresolvedDecision":"Whether explanation A or explanation B better fits the evidence","evidenceRef":"use-one-to-three-exact-supplied-evidence-ids","hypothesis":"Hypothesis A may explain the evidence.","alternativeExplanation":"Alternatively, explanation B could explain it.","questionOrTest":"Ask one small question that distinguishes A from B.","answerDependentChange":"If A is true, take the first corresponding action; if B is true, take the different corresponding action."}}}
 Return only the outcome justified by the supplied evidence; do not copy the example facts or expected answer.`}
@@ -1103,7 +1103,6 @@ function validateDecisionInsight(output, input, errors) {
   required.forEach((field) => {
     if (!cleanContributionText(insight[field])) errors.push(`decisionInsight.${field} is required`);
   });
-  if (errors.some((error) => error.startsWith("decisionInsight."))) return;
   const decision = cleanContributionText(insight.unresolvedDecision);
   const evidenceRef = cleanContributionText(insight.evidenceRef);
   const hypothesis = cleanContributionText(insight.hypothesis);
@@ -1971,8 +1970,9 @@ function fieldsNeedingRepair(errors, kind) {
 function mergeRetriedContribution(firstContribution, retryContribution, repairFields, kind = "") {
   const merged = { ...(firstContribution || {}) };
   const coherentBlankRepair = kind === "decisionInsight" && cleanContributionText(retryContribution?.status) === "insufficient-evidence";
+  if (coherentBlankRepair) return { ...(retryContribution || {}) };
   (repairFields || []).forEach((field) => {
-    if (cleanContributionText(retryContribution?.[field]) || (coherentBlankRepair && field in (retryContribution || {}))) merged[field] = retryContribution[field];
+    if (cleanContributionText(retryContribution?.[field])) merged[field] = retryContribution[field];
   });
   return merged;
 }
@@ -1987,9 +1987,12 @@ function actionableRetryFeedback(errors) {
     if (/secondDecisionPath|intake second decision path|wrong action object/.test(error)) return `Second-path correction: ${error}. Rewrite only that field as action first and optional condition second, with the action target on the first reply/next step; equivalent verbs such as revise, test, improve or rewrite are acceptable.`;
     if (/decisionEvidenceClarifies/.test(error)) return `Evidence-decision correction: ${error}. Rewrite only that field so it names how the inquiry/reply evidence distinguishes page or offer uncertainty from a missing next step in the reply.`;
     if (/mutually exclusive|leave proposal fields blank|rationale must be|grounded reason/.test(error)) return `Decision-insight outcome correction: ${error}. Choose exactly one coherent outcome: either use abstention with one complete grounded rationale and no proposal object, or use proposal with every proposal field completed. Do not promote an abstention into advice or keep proposal text under an abstention.`;
-    if (/decisionInsight\.\w+ is required/.test(error)) return `Decision-insight completeness correction: ${error}. Either complete every required proposal field using only supplied evidence, or choose the separate abstention object with one complete grounded rationale. Never return a blank or partial proposal.`;
+    if (/decisionInsight\.questionOrTest/.test(error)) return `Question/test correction: ${error}. Supply exactly one small observable question or test that can distinguish the hypothesis from the alternative; do not ask for a broad survey or omit this field. If no grounded discriminator exists, choose the abstention object.`;
+    if (/decisionInsight\.hypothesis|decisionInsight\.alternativeExplanation|distinct plausible alternative|must differ from the hypothesis/.test(error)) return `Hypothesis/alternative correction: ${error}. Write two genuinely different causal explanations, each explicitly uncertain with may/might/could; neither may be stated as a fact and the alternative may not restate the hypothesis. If evidence cannot support both, choose the abstention object.`;
+    if (/decisionInsight\.answerDependentChange|different answers would change/.test(error)) return `Answer-dependent correction: ${error}. State two different next actions: what to do if the first explanation is supported, and what different action to take if the alternative is supported. If the answers would not change action, choose the abstention object.`;
     if (/invent an unsupported increase|unsupported cause|invent customer behavior|assume an unobserved form/.test(error)) return `Decision-insight grounding correction: ${error}. Remove the unsupported trend, cause, behavior or form assumption. Use only facts in the supplied evidence and label causal explanations as uncertain; if the evidence cannot support a complete proposal, choose the grounded abstention object instead.`;
-    if (/decisionInsight must add a concrete discriminator|unresolved owner decision|different answers would change|small test|distinct plausible alternative/.test(error)) return `Decision-insight correction: ${error}. Rewrite only the missing decision or discriminator fields so the hypothesis and alternative differ, one small question/test separates them, and distinct answers lead to different next actions; if no useful discriminator exists, return insufficient-evidence instead.`;
+    if (/decisionInsight\.\w+ is required/.test(error)) return `Decision-insight completeness correction: ${error}. Either complete every required proposal field using only supplied evidence, or choose the separate abstention object with one complete grounded rationale. Never return a blank or partial proposal.`;
+    if (/decisionInsight must add a concrete discriminator|unresolved owner decision|small test/.test(error)) return `Decision-insight correction: ${error}. Rewrite only the missing decision or discriminator fields so the hypothesis and alternative differ, one small question/test separates them, and distinct answers lead to different next actions; if no useful discriminator exists, return insufficient-evidence instead.`;
     if (/repeats the protected baseline/.test(error)) return `Added-value correction: ${error}. Keep the protected meaning, but add a concrete evidence-grounded decision detail rather than superficial wording changes; if there is no added value, the safe baseline will remain.`;
     if (/condensed to the final report budget/.test(error)) return `Length correction: ${error}. Rewrite only the named field as a compact complete clause at a sentence boundary; preserve every required outcome rather than dropping a branch.`;
     return error;
@@ -2547,24 +2550,37 @@ async function assess(input = {}) {
   }
   const localInference = runtime ? null : await runLocalModelInference(input, status);
   if (localInference?.ok) {
+    const review = localInference.qualityReview || localInference.output?.qualityReview || null;
     return {
       mode: "real-local-model-inference",
-      executedInference: true,
-      adapter: { ...status, executedInference: true, status: "real-local-model-inference-executed", modelInterface: localInference.modelInterface },
+      executedInference: review?.modelExecuted === true,
+      inferenceAttempted: review?.modelAttempted === true,
+      outputValidated: review?.outputValidated === true,
+      contributionUsed: review?.actuallyUsed === true,
+      abstention: review?.contribution?.abstention === true,
+      fallbackUsed: false,
+      adapter: { ...status, executedInference: review?.modelExecuted === true, status: "real-local-model-inference-executed", modelInterface: localInference.modelInterface },
       output: localInference.output,
-      modelReview: localInference.qualityReview || localInference.output?.qualityReview || null,
+      modelReview: review,
       validation: { input: evidenceValidation, output: localInference.validation },
       provenance: localInference.provenance,
     };
   }
   const output = deterministicSynthesis(input);
   const outputValidation = validateSynthesisOutput(output);
+  const review = localInference?.qualityReview || null;
+  const executed = review?.modelExecuted === true;
   return {
     mode: status.mode,
-    executedInference: false,
+    executedInference: executed,
+    inferenceAttempted: review?.modelAttempted === true,
+    outputValidated: review?.outputValidated === true,
+    contributionUsed: review?.actuallyUsed === true,
+    abstention: review?.contribution?.abstention === true,
+    fallbackUsed: true,
     adapter: status,
     output,
-    modelReview: localInference?.qualityReview || null,
+    modelReview: review,
     validation: { input: evidenceValidation, output: outputValidation },
     provenance: {
       mode: status.mode,
@@ -2572,7 +2588,7 @@ async function assess(input = {}) {
       packageVersion: status.packageVersion,
       expectedVersion: status.expectedVersion,
       skillLoading: status.loadedSkills.length ? "real skill files loaded and hashed" : "no skill files loaded",
-      modelInference: localInference?.error ? `not executed — ${localInference.status}: ${localInference.error}` : "not executed; no verified authorized free/local model interface is configured for this environment",
+      modelInference: localInference?.error ? `${executed ? "executed but rejected; fallback used" : "not executed"} — ${localInference.status}: ${localInference.error}` : "not executed; no verified authorized free/local model interface is configured for this environment",
       modelInterface: localInference?.modelInterface || modelInterfaceStatus(),
       runtimeError: runtime?.error || "",
       executedAt: new Date().toISOString(),
