@@ -17,6 +17,13 @@ describe('fleet content and consulting quality gate', () => {
     expect(evaluateContentOutput('content-brief', `${good}\nThe test will help determine whether we double leads.`, context).valid).toBe(true);
     expect(evaluateContentOutput('content-brief', `${good}\nWe will not explain how we will double sales.`, context).valid).toBe(false);
     expect(evaluateContentOutput('content-brief', `${good}\nThis strategy will help not-for-profits double revenue.`, context).valid).toBe(false);
+    expect(evaluateContentOutput('content-brief', `${good}\nMeasure the baseline first. This will double revenue.`, context).valid).toBe(false);
+    expect(evaluateContentOutput('content-brief', `${good}\nWe can't double leads; measure the baseline first.`, context).valid).toBe(true);
+    expect(evaluateContentOutput('content-brief', `${good}\nWe will run an email pilot. Target: double leads.`, context).valid).toBe(true);
+    expect(evaluateContentOutput('content-brief', `${good}\nWe will double the budget for leads.`, context).valid).toBe(true);
+    expect(evaluateContentOutput('content-brief', `${good}\nMeasure the baseline first, then this will double revenue.`, context).valid).toBe(false);
+    expect(evaluateContentOutput('content-brief', `${good}\nWe will run an email pilot, targeting double leads.`, context).valid).toBe(true);
+    expect(evaluateContentOutput('content-brief', `${good}\nWe will double the budget and leads.`, context).valid).toBe(false);
   });
 
   test('checks long-form depth, social coverage and structured output shape separately', () => {

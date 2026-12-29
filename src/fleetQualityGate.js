@@ -8,48 +8,59 @@ function hasAny(text, patterns) {
 
 
 function hasPositiveMultiplierPromise(text) {
-  const tokens = [];
-  const tokenPattern = /[a-z]+(?:-[a-z]+)*/gi;
-  let tokenMatch;
-  while ((tokenMatch = tokenPattern.exec(String(text || "")))) {
-    tokens.push(tokenMatch[0].toLowerCase());
-  }
+  const sentences = String(text || "")
+    .replace(/\bcan['’]t\b/gi, "cannot")
+    .replace(/\bwon['’]t\b/gi, "will not")
+    .replace(/\b(?:don|doesn|didn)['’]t\b/gi, "do not")
+    .split(/[.!?;\n]+/);
   const outcomes = new Set(["revenue", "sales", "leads"]);
   const modals = new Set(["will", "would", "can", "could", "may", "might", "should"]);
   const measurementVerbs = new Set(["determine", "measure", "measurement", "test", "track", "evaluate", "assess", "learn", "compare", "observe"]);
-  const measurementJoins = new Set(["whether", "if", "how", "baseline", "outcome", "outcomes"]);
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (!["double", "triple"].includes(tokens[index])) continue;
-    const immediatelyNext = tokens[index + 1] || "";
-    if (["check", "test", "review", "measure", "verify", "confirm", "down", "up"].includes(immediatelyNext)) continue;
-    const hasOutcome = tokens.slice(index + 1, index + 5).some((token) => outcomes.has(token));
-    if (!hasOutcome) continue;
-    let modalIndex = -1;
-    for (let cursor = index - 1; cursor >= Math.max(0, index - 9); cursor -= 1) {
-      if (modals.has(tokens[cursor])) {
-        modalIndex = cursor;
-        break;
+  const measurementJoins = new Set(["whether", "if", "how"]);
+  const resourceObjects = new Set(["budget", "spend", "spending", "cost", "costs", "investment", "expense", "expenses"]);
+  return sentences.some((sentence) => {
+    const tokens = [];
+    const tokenPattern = /[a-z]+(?:-[a-z]+)*/gi;
+    let tokenMatch;
+    while ((tokenMatch = tokenPattern.exec(sentence))) tokens.push(tokenMatch[0].toLowerCase());
+    for (let index = 0; index < tokens.length; index += 1) {
+      if (!["double", "triple"].includes(tokens[index])) continue;
+      const immediatelyNext = tokens[index + 1] || "";
+      if (["check", "test", "review", "measure", "verify", "confirm", "down", "up"].includes(immediatelyNext)) continue;
+      if (["target", "goal", "targeting", "aiming", "objective"].includes(tokens[index - 1] || "")) continue;
+      const following = tokens.slice(index + 1, index + 5);
+      const outcomeOffset = following.findIndex((token) => outcomes.has(token));
+      if (outcomeOffset < 0) continue;
+      const objectWords = following.slice(0, outcomeOffset);
+      const resourceOffset = objectWords.findIndex((token) => resourceObjects.has(token));
+      if (resourceOffset >= 0 && objectWords[objectWords.length - 1] !== "and") continue;
+      let modalIndex = -1;
+      for (let cursor = index - 1; cursor >= Math.max(0, index - 9); cursor -= 1) {
+        if (modals.has(tokens[cursor])) {
+          modalIndex = cursor;
+          break;
+        }
       }
+      if (modalIndex < 0) continue;
+      const prefix = tokens.slice(Math.max(0, modalIndex - 6), index);
+      const measurementFramed = prefix.some((token, prefixIndex) => measurementVerbs.has(token)
+        && prefix.slice(prefixIndex + 1).some((joiner) => measurementJoins.has(joiner)));
+      if (measurementFramed) continue;
+      const modifiers = tokens.slice(modalIndex + 1, index);
+      let negated = false;
+      let nonPromise = false;
+      for (let cursor = 0; cursor < modifiers.length; cursor += 1) {
+        const token = modifiers[cursor];
+        const next = modifiers[cursor + 1] || "";
+        if (["never", "neither", "nor", "cannot"].includes(token)) negated = true;
+        if (token === "no" && next === "longer") negated = true;
+        if (token === "not" && !["only", "merely", "just"].includes(next)) negated = true;
+        if (["fail", "fails", "unlikely", "unable"].includes(token) && next === "to") nonPromise = true;
+      }
+      if (!negated && !nonPromise) return true;
     }
-    if (modalIndex < 0) continue;
-    const prefix = tokens.slice(Math.max(0, modalIndex - 6), index);
-    const measurementFramed = prefix.some((token) => measurementVerbs.has(token))
-      && prefix.some((token) => measurementJoins.has(token));
-    if (measurementFramed) continue;
-    const modifiers = tokens.slice(modalIndex + 1, index);
-    let negated = false;
-    let nonPromise = false;
-    for (let cursor = 0; cursor < modifiers.length; cursor += 1) {
-      const token = modifiers[cursor];
-      const next = modifiers[cursor + 1] || "";
-      if (["never", "neither", "nor", "cannot"].includes(token)) negated = true;
-      if (token === "no" && next === "longer") negated = true;
-      if (token === "not" && !["only", "merely", "just"].includes(next)) negated = true;
-      if (["fail", "fails", "unlikely", "unable"].includes(token) && next === "to") nonPromise = true;
-    }
-    if (!negated && !nonPromise) return true;
-  }
-  return false;
+    return false;
+  });
 }
 
 function unsupportedClaims(text) {
