@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { privatePilotEnabled } = require("./zeroAiPolicy");
 const express = require("express");
 
 const COOKIE = "mp_session";
@@ -217,7 +218,7 @@ function wantsHtml(req) {
 }
 
 function authRequired() {
-  return process.env.STUDIO_AUTH_REQUIRED === "1";
+  return process.env.STUDIO_AUTH_REQUIRED === "1" || privatePilotEnabled();
 }
 
 function mountStudio(app) {

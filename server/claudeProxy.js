@@ -1,6 +1,6 @@
 const express = require("express");
 const { createHash } = require("node:crypto");
-const { zeroPaidAiEnabled, privatePilotEnabled, trustedEndpoint, routePolicyProof, zeroAiPublicStatus, paidAiBlockedError } = require("./zeroAiPolicy");
+const { zeroPaidAiEnabled, privatePilotEnabled, trustedEndpoint, cloudBackedModelName, routePolicyProof, zeroAiPublicStatus, paidAiBlockedError } = require("./zeroAiPolicy");
 const { createQueueAccess } = require("./fleetAiQueue");
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
@@ -105,7 +105,10 @@ async function verifyTrustedMesh(fetchImpl = fetch, timeoutMs = 4000) {
     return { ok: false, connected: false, reason: `Fleet Mesh route is not trusted: ${endpoint.reason}.`, mesh };
   }
   try {
-    const res = await fetchWithTimeout(mesh.statusUrl, { headers: { Authorization: `Bearer ${mesh.key}` } }, timeoutMs, fetchImpl);
+    const res = await fetchWithTimeout(mesh.statusUrl, { headers: { Authorization: `Bearer ${mesh.key}` }, redirect: "manual" }, timeoutMs, fetchImpl);
+    if (Number(res.status) >= 300 && Number(res.status) < 400) {
+      return { ok: false, connected: false, reason: "Fleet Mesh status attempted a redirect; redirects are not trusted for local AI routes.", mesh };
+    }
     const raw = await res.text();
     let data = null;
     try { data = JSON.parse(raw); } catch { data = null; }
@@ -113,6 +116,10 @@ async function verifyTrustedMesh(fetchImpl = fetch, timeoutMs = 4000) {
     const proof = routePolicyProof(data);
     if (!proof.ok) return { ok: false, connected: false, reason: `Fleet Mesh is not verified local-only: ${proof.reason}.`, mesh, data };
     const lanes = meshLaneFacts(data);
+    const advertisedModel = data.model || data.local_model || lanes.gpuLanes[0] || "";
+    if (cloudBackedModelName(advertisedModel) || lanes.gpuLanes.some((lane) => cloudBackedModelName(lane))) {
+      return { ok: false, connected: false, reason: "Fleet Mesh advertises a cloud-backed model or lane; cloud-backed selection is blocked.", mesh, data };
+    }
     return {
       ok: true,
       connected: true,
@@ -329,7 +336,7 @@ function mountClaude(app) {
         });
         return;
       }
-      const leased = access.lease({ workerId: "server-direct-fleet-mesh", capabilities: ["text-generation"], models: [verified.model], maxConcurrent: 1, routePolicy: verified.proof, privateNetwork: true }, new Date().toISOString(), 120000).result;
+      const leased = access.lease({ workerId: "server-direct-fleet-mesh", jobId: job.id, capabilities: ["text-generation"], models: [verified.model], maxConcurrent: 1, routePolicy: verified.proof, privateNetwork: true }, new Date().toISOString(), 120000).result;
       if (!leased || leased.id !== job.id) {
         res.status(429).json({
           error: "Verified self-hosted Fleet AI is busy. The request remains queued safely.",
@@ -348,6 +355,7 @@ function mountClaude(app) {
               "Content-Type": "application/json",
               Authorization: `Bearer ${mesh.key}`,
             },
+            redirect: "manual",
             body: JSON.stringify({
               model: "auto",
               messages: payload.messages,
@@ -387,7 +395,17 @@ function mountClaude(app) {
           externalInference: false,
           queueJobId: job.id,
         };
-        access.complete({ jobId: job.id, leaseToken: leased.leaseToken, workerId: leased.workerId, ok: true, result: converted, model: converted.model, route: converted.fleet });
+        const completion = access.complete({ jobId: job.id, leaseToken: leased.leaseToken, workerId: leased.workerId, ok: true, result: converted, model: converted.model, route: converted.fleet });
+        const qualityReview = completion?.result?.job?.result?.qualityReview;
+        if (qualityReview && qualityReview.status !== "passed") {
+          res.status(422).json({
+            error: `Fleet AI output requires operator review: ${qualityReview.findings.join("; ")}`,
+            queuedJobId: job.id,
+            qualityReview,
+            fleet: { provider: "fleet-self-hosted", paid: false, zeroPaidAi: true },
+          });
+          return;
+        }
         res.status(200).json(converted);
         return;
       } catch (err) {

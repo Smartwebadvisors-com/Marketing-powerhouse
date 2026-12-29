@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* Private Fleet AI worker: outbound polling only; loopback/private local inference only; never downloads models. */
+const { privateIp, cloudBackedModelName } = require("../server/zeroAiPolicy");
 
 function compact(value) {
   return String(value || "").trim();
@@ -11,7 +12,7 @@ function loopbackOrPrivate(urlText) {
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     if (!["http:", "https:"].includes(url.protocol)) return null;
     if (url.username || url.password) return null;
-    if (["localhost", "127.0.0.1", "::1"].includes(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) return url.toString().replace(/\/+$/, "");
+    if (privateIp(host)) return url.toString().replace(/\/+$/, "");
     return null;
   } catch {
     return null;
@@ -24,7 +25,7 @@ function workerServerUrl(urlText) {
     const url = new URL(urlText || "");
     if (url.username || url.password) return null;
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    const localOrPrivate = ["localhost", "127.0.0.1", "::1"].includes(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    const localOrPrivate = privateIp(host);
     if (localOrPrivate && ["http:", "https:"].includes(url.protocol)) return url.toString().replace(/\/+$/, "");
     // The control plane may be the authenticated public Fleet app; inference itself must remain local/private.
     if (!localOrPrivate && url.protocol === "https:") return url.toString().replace(/\/+$/, "");
@@ -53,7 +54,7 @@ async function fetchJson(url, options = {}, timeoutMs = 10000, fetchImpl = fetch
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, { ...options, signal: controller.signal });
+    const res = await fetchImpl(url, { ...options, redirect: "manual", signal: controller.signal });
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
@@ -73,7 +74,7 @@ async function detectCapabilities(cfg, fetchImpl = fetch) {
     const base = cfg.endpoint.replace(/\/chat\/completions\/?$/, "");
     const result = await fetchJson(`${base}/models`, {}, 5000, fetchImpl).catch(() => null);
     const models = Array.isArray(result?.data?.data) ? result.data.data.map((item) => item.id).filter(Boolean) : [cfg.model];
-    return { ok: true, interface: iface, models, capabilities: ["text-generation", "content-brief", "consulting", "structured-output"] };
+    return { ok: Boolean(result?.ok), interface: iface, models, capabilities: ["text-generation", "content-brief", "consulting", "structured-output"] };
   }
   const base = cfg.endpoint.replace(/\/api\/generate\/?$/, "");
   const result = await fetchJson(`${base}/api/tags`, {}, 5000, fetchImpl).catch(() => null);
@@ -128,6 +129,7 @@ async function pollOnce(env = process.env, fetchImpl = fetch) {
   if (!cfg.serverUrl) return { ok: false, error: "MP_FLEET_SERVER_URL must be loopback/private or authenticated HTTPS; insecure public worker control endpoints are not allowed." };
   if (!cfg.endpoint) return { ok: false, error: "MP_MODEL_ENDPOINT must be loopback or private-network; public Ollama/OpenAI endpoints are not allowed." };
   if (!cfg.token) return { ok: false, error: "FLEET_AI_WORKER_TOKEN is required." };
+  if (cloudBackedModelName(cfg.model)) return { ok: false, error: "cloud-backed model selection is blocked; choose an installed local model." };
   let detected;
   try {
     detected = await detectCapabilities(cfg, fetchImpl);
@@ -182,7 +184,12 @@ async function main() {
   const once = process.argv.includes("--once");
   const cfg = config();
   for (;;) {
-    const result = await pollOnce(process.env);
+    let result;
+    try {
+      result = await pollOnce(process.env);
+    } catch (error) {
+      result = { ok: false, error: `poll interrupted without changing jobs: ${error.message}` };
+    }
     if (process.env.FLEET_AI_WORKER_VERBOSE === "1") console.log(JSON.stringify({ at: new Date().toISOString(), ...result }));
     if (once) {
       if (!result.ok) process.exitCode = 1;

@@ -14,12 +14,20 @@ describe("private fleet AI worker", () => {
     expect(config({ MP_SERVER_URL: "http://127.0.0.1:3003", MP_MODEL_ENDPOINT: "https://public.example/api/generate", FLEET_AI_WORKER_TOKEN: "token" }).endpoint).toBeNull();
   });
 
+  test("blocks cloud-backed model selection", () => {
+    expect(config({ MP_SERVER_URL: "http://127.0.0.1:3003", MP_MODEL_ENDPOINT: "http://127.0.0.1:11434/api/generate", MP_MODEL_NAME: "qwen-cloud", FLEET_AI_WORKER_TOKEN: "token" }).model).toBe("qwen-cloud");
+    return pollOnce({ MP_SERVER_URL: "http://127.0.0.1:3003", MP_MODEL_ENDPOINT: "http://127.0.0.1:11434/api/generate", MP_MODEL_NAME: "qwen-cloud", FLEET_AI_WORKER_TOKEN: "token" }, jest.fn()).then((result) => {
+      expect(result.error).toMatch(/cloud-backed/i);
+    });
+  });
+
   test("detects Ollama models without downloading or changing anything", async () => {
     const fetchImpl = jest.fn(() => json({ models: [{ name: "qwen2.5:7b-instruct" }, { name: "qwen2.5:14b-instruct" }] }));
     const detected = await detectCapabilities({ endpoint: "http://127.0.0.1:11434/api/generate", model: "qwen2.5:7b-instruct" }, fetchImpl);
     expect(detected).toMatchObject({ ok: true, interface: "ollama-generate" });
     expect(detected.models).toContain("qwen2.5:14b-instruct");
     expect(String(fetchImpl.mock.calls[0][0])).toBe("http://127.0.0.1:11434/api/tags");
+    expect(fetchImpl.mock.calls[0][1].redirect).toBe("manual");
   });
 
   test("executes a fictional Ollama chat job locally", async () => {

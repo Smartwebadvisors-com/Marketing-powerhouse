@@ -1,3 +1,5 @@
+const net = require("node:net");
+
 function zeroPaidAiEnabled() {
   if (privatePilotEnabled()) return true;
   return String(process.env.MP_ZERO_PAID_AI || "1") !== "0";
@@ -13,11 +15,19 @@ function compact(value) {
 
 function privateIp(hostname) {
   const host = compact(hostname).replace(/^\[|\]$/g, "").toLowerCase();
-  if (["localhost", "127.0.0.1", "::1"].includes(host)) return true;
-  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) return true;
-  const match = host.match(/^172\.(\d+)\./);
-  if (match && Number(match[1]) >= 16 && Number(match[1]) <= 31) return true;
-  if (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) return true;
+  if (host === "localhost") return true;
+  const ipVersion = net.isIP(host);
+  if (ipVersion === 4) {
+    const parts = host.split(".").map((part) => Number(part));
+    return parts[0] === 10
+      || parts[0] === 127
+      || (parts[0] === 192 && parts[1] === 168)
+      || (parts[0] === 169 && parts[1] === 254)
+      || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31);
+  }
+  if (ipVersion === 6) {
+    return host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:");
+  }
   return false;
 }
 
@@ -41,9 +51,21 @@ function trustedEndpoint(rawUrl) {
 function routePolicyProof(payload) {
   if (!payload || typeof payload !== "object") return { ok: false, reason: "trusted route did not provide a machine-readable local-only policy" };
   const policy = compact(payload.routePolicy || payload.route_policy || payload.upstreamPolicy || payload.upstream_policy).toLowerCase();
-  if (payload.local_only === true || payload.localOnly === true || payload.zeroPaidAi === true || payload.zero_paid_ai === true) return { ok: true, proof: "local_only" };
-  if (["local-only", "self-hosted-only", "fleet-local-only", "zero-paid-ai"].includes(policy)) return { ok: true, proof: policy };
-  return { ok: false, reason: "mesh status does not prove a local-only upstream policy" };
+  if (payload.local_only === false || payload.localOnly === false || payload.self_hosted_only === false || payload.selfHostedOnly === false) {
+    return { ok: false, reason: "route policy explicitly contradicts local-only execution" };
+  }
+  if (payload.external_inference === true || payload.externalInference === true || payload.allow_external === true || payload.allowExternal === true) {
+    return { ok: false, reason: "route policy permits external inference" };
+  }
+  if (["self-hosted-only", "fleet-local-only", "local-only"].includes(policy)) return { ok: true, proof: policy };
+  if (payload.self_hosted_only === true || payload.selfHostedOnly === true) return { ok: true, proof: "self-hosted-only" };
+  if (payload.local_only === true || payload.localOnly === true) return { ok: true, proof: "local-only" };
+  return { ok: false, reason: "mesh status does not prove a consistent self-hosted-only upstream policy" };
+}
+
+
+function cloudBackedModelName(model) {
+  return /(?:^|[:+/@._ -])cloud(?:$|[:+/@._ -])/i.test(String(model || "").trim());
 }
 
 function zeroAiPublicStatus(overrides = {}) {
@@ -75,6 +97,7 @@ module.exports = {
   privateIp,
   trustedEndpoint,
   trustedHostnames,
+  cloudBackedModelName,
   routePolicyProof,
   zeroAiPublicStatus,
   paidAiBlockedError,

@@ -226,6 +226,23 @@ async function callClaude(apiKey, system, userPrompt, maxTokens = 2048) {
     data = null;
   }
   if (!res.ok) {
+    if (data?.queuedJobId && [429, 503].includes(res.status)) {
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const jobRes = await fetch(`/api/fleet-ai/jobs/${encodeURIComponent(data.queuedJobId)}`);
+        const jobData = jobRes.ok ? await jobRes.json().catch(() => null) : null;
+        const job = jobData?.job;
+        if (job?.status === "succeeded") {
+          const quality = job.result?.qualityReview;
+          if (quality && quality.status !== "passed") throw new Error(`Fleet AI output requires operator review: ${(quality.findings || []).join("; ") || job.error || "quality gate did not pass"}`);
+          const text = job.result?.content?.map((c) => c.text).join("\n") || "";
+          if (text.trim()) return text;
+          throw new Error("Fleet AI worker completed without text output.");
+        }
+        if (job?.status === "failed") throw new Error(job.error || "Fleet AI worker failed; deterministic fallback remains available.");
+      }
+      throw new Error("Fleet AI worker did not finish before the browser timeout; the queued job remains available for review.");
+    }
     const message = typeof data?.error === "string"
       ? data.error
       : data?.error?.message || txt || `API ${res.status}`;

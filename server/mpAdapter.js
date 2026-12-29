@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { buildConsultingDecisionRule } = require("./consultingRules");
+const { unsupportedClaims } = require("../src/fleetQualityGate");
 const { spawnSync } = require("child_process");
 const http = require("http");
 const https = require("https");
@@ -1439,6 +1440,7 @@ function evaluateConsultingQuality(output, input = {}) {
     if (!supportedByEvidenceOrBaseline(claim, input)) errors.push("unsupported claim detected in owner summary");
   });
   if (/\b(?:we|i)\s+(?:visited|audited|diagnosed)\b|\baudit shows\b|\bdiagnosis shows\b|\bcrawl shows\b|\bprevious reviews\b|\bresponse time\b|\bguaranteed\b|\bproven roi\b/i.test(combinedOutput)) errors.push("unsupported audit, visit, diagnosis, history or certainty claim detected");
+  unsupportedClaims(combinedOutput).forEach((finding) => errors.push(`fleet quality gate: ${finding}`));
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   if (input.assessmentType !== "paid" && baseline.intakeOnly) validateIntakeDecisionSupport(output, input, errors);
   if (input.assessmentType !== "paid" && !baseline.intakeOnly) validateDiagnosticStep(output, input, errors);

@@ -13,13 +13,14 @@ function blocked(res, feature) {
 function mountPilotSafety(app) {
   app.use((req, res, next) => {
     if (!privatePilotEnabled()) return next();
-    if (req.path === "/api/public/review-request" && req.method === "POST") return blocked(res, "Public intake");
-    if (req.path === "/api/bizdev/research" && req.method === "POST") return blocked(res, "External website research");
-    if (req.path === "/api/search" && req.method === "GET") return blocked(res, "Live fleet search");
-    if (req.path === "/api/search/status" && req.method === "GET") return blocked(res, "Live fleet search status probing");
-    if (req.path === "/api/ghl/status" && req.method === "GET") return blocked(res, "Live GoHighLevel status probing");
-    if (/^\/api\/clients\/[^/]+\/audit$/.test(req.path) && req.method === "POST") return blocked(res, "Public website audit");
-    if ((req.path === "/api/ghl/publish" || req.path === "/api/ghl/schedule") && req.method === "POST") {
+    const requestPath = String(req.path || "").replace(/\/+$/, "").toLowerCase();
+    if (requestPath === "/api/public/review-request") return blocked(res, "Public intake");
+    if (requestPath === "/api/bizdev/research") return blocked(res, "External website research");
+    if (requestPath === "/api/search") return blocked(res, "Live fleet search");
+    if (requestPath === "/api/search/status") return blocked(res, "Live fleet search status probing");
+    if (requestPath === "/api/ghl/status") return blocked(res, "Live GoHighLevel status probing");
+    if (/^\/api\/clients\/[^/]+\/audit$/.test(requestPath)) return blocked(res, "Public website audit");
+    if ((requestPath === "/api/ghl/publish" || requestPath === "/api/ghl/schedule") && req.method === "POST") {
       express.json({ limit: "1mb" })(req, res, () => {
         if (req.body && req.body.dryRun === true) return next();
         return blocked(res, "Live GoHighLevel publishing or scheduling");

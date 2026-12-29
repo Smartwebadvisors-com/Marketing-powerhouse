@@ -21,7 +21,7 @@ function mountIntegrations(app) {
         text,
         fleetAi,
         image: { status: "configured-self-hosted-fleet", healthy: "unprobed-in-private-pilot", pilotSafety: true },
-        enhancement: { status: "configured-self-hosted-fleet", healthy: "unprobed-in-private-pilot", pilotSafety: true },
+        enhancement: { status: "configured-self-hosted-fleet", healthy: "unprobed-in-private-pilot", pilotSafety: true, upscaleAvailable: true, img2imgAvailable: true, capabilityAdvertised: true, verified: false, reason: "Enhancement capability is preserved but worker health is not probed in the private pilot." },
         search: { status: "pilot-disabled", connected: false, reason: "Live search is disabled in the fictional private pilot." },
         ghl: { status: "pilot-dry-run-only", connected: false, writesEnabled: false, reason: "Provider writes are disabled; explicit dry-run validation remains available with mocks." },
       });

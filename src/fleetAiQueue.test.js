@@ -8,6 +8,7 @@ const express = require("express");
 const http = require("node:http");
 const {
   emptyQueue,
+  sanitizeQueue,
   enqueueJob,
   leaseJob,
   completeJob,
@@ -122,6 +123,44 @@ describe("fleet AI queue", () => {
     expect(store.events.some((event) => event.type === "worker-rejected-public-inference-port")).toBe(true);
   });
 
+
+
+  test("does not evict active jobs when terminal history reaches capacity", () => {
+    const active = { id: "active", idempotencyKey: "active", status: "queued", capability: "text-generation", createdAt: "2026-01-02T00:00:00.000Z" };
+    const finished = Array.from({ length: 500 }, (_, index) => ({ id: `done${index}`, idempotencyKey: `done${index}`, status: "succeeded", capability: "text-generation", createdAt: `2026-01-01T00:${String(index % 60).padStart(2, "0")}:00.000Z` }));
+    const sanitized = sanitizeQueue({ jobs: [active, ...finished] });
+    expect(sanitized.jobs.some((job) => job.id === "active")).toBe(true);
+    expect(sanitized.jobs.filter((job) => ["queued", "leased"].includes(job.status))).toHaveLength(1);
+  });
+
+  test("failed submissions create a retry key instead of replaying terminal failure", () => {
+    const store = emptyQueue();
+    const first = enqueueJob(store, { type: "chat", payload: { a: 1 }, idempotencyKey: "same-request", maxAttempts: 1 }, "2026-01-01T00:00:00.000Z").job;
+    const leased = leaseJob(store, { workerId: "w1", capabilities: ["text-generation"] }, "2026-01-01T00:00:01.000Z");
+    completeJob(store, { jobId: first.id, leaseToken: leased.leaseToken, workerId: "w1", ok: false, error: "offline" }, "2026-01-01T00:00:02.000Z");
+    const again = enqueueJob(store, { type: "chat", payload: { a: 1 }, idempotencyKey: "same-request" }, "2026-01-01T00:00:04.000Z");
+    expect(again.duplicate).toBe(false);
+    expect(again.job.idempotencyKey).toMatch(/^same-request:retry:/);
+    expect(again.job.status).toBe("queued");
+  });
+
+  test("job-targeted leases do not claim older queued work", () => {
+    const store = emptyQueue();
+    const older = enqueueJob(store, { type: "chat", payload: { a: 1 }, idempotencyKey: "older" }, "2026-01-01T00:00:00.000Z").job;
+    const newer = enqueueJob(store, { type: "chat", payload: { a: 2 }, idempotencyKey: "newer" }, "2026-01-01T00:00:01.000Z").job;
+    const leased = leaseJob(store, { workerId: "w1", jobId: newer.id, capabilities: ["text-generation"] }, "2026-01-01T00:00:02.000Z");
+    expect(leased.id).toBe(newer.id);
+    expect(store.jobs.find((job) => job.id === older.id).status).toBe("queued");
+  });
+
+  test("worker results with unsupported claims are flagged for review", () => {
+    const store = emptyQueue();
+    const job = enqueueJob(store, { type: "chat", payload: { a: 1 }, idempotencyKey: "quality" }, "2026-01-01T00:00:00.000Z").job;
+    const leased = leaseJob(store, { workerId: "w1", capabilities: ["text-generation"] }, "2026-01-01T00:00:01.000Z");
+    const result = completeJob(store, { jobId: job.id, leaseToken: leased.leaseToken, workerId: "w1", ok: true, result: { content: [{ type: "text", text: "Studies show this will double revenue." }] } }, "2026-01-01T00:00:02.000Z");
+    expect(result.job.result.qualityReview.status).toBe("review-required");
+    expect(result.job.error).toMatch(/quality review required/);
+  });
 
 describe("fleet AI worker endpoints", () => {
   const oldToken = process.env.FLEET_AI_WORKER_TOKEN;

@@ -6,7 +6,7 @@ const os = require("os");
 const path = require("path");
 const express = require("express");
 const { mountClaude } = require("../server/claudeProxy");
-const { zeroPaidAiEnabled } = require("../server/zeroAiPolicy");
+const { zeroPaidAiEnabled, routePolicyProof, trustedEndpoint } = require("../server/zeroAiPolicy");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -92,6 +92,54 @@ describe("zero-paid-AI enforcement", () => {
     expect(JSON.parse(res.body).reason).toMatch(/not verified local-only/);
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(String(global.fetch.mock.calls[0][0])).toContain("/v1/mesh/status");
+    expect(global.fetch.mock.calls.filter(([url]) => String(url).includes("/chat/completions"))).toHaveLength(0);
+  });
+
+
+  test("requires consistent self-hosted proof and validates IP-like hosts", () => {
+    expect(routePolicyProof({ zeroPaidAi: true, localOnly: false }).ok).toBe(false);
+    expect(routePolicyProof({ zeroPaidAi: true }).ok).toBe(false);
+    expect(routePolicyProof({ localOnly: true, zeroPaidAi: true }).ok).toBe(true);
+    expect(trustedEndpoint("https://fdata.example").ok).toBe(false);
+    expect(trustedEndpoint("http://192.168.1.20:11434").ok).toBe(true);
+    expect(trustedEndpoint("http://[fd00::20]:11434").ok).toBe(true);
+  });
+
+
+  test("does not silently use generated content that fails the quality gate", async () => {
+    process.env.FLEET_MESH_KEY = "mesh-key";
+    global.fetch = jest.fn((url) => {
+      if (String(url).includes("/v1/mesh/status")) return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ local_only: true, gpu_models: { qwen: {} }, gpu_dead: [] }) });
+      return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ model: "qwen2.5:7b-instruct", choices: [{ message: { content: "Studies show this will double revenue." } }] }) });
+    });
+    const app = express();
+    mountClaude(app);
+    server = await listen(app);
+    const res = await post(server.address().port, "/api/claude", { max_tokens: 300, messages: [{ role: "user", content: "quality-gate fictional example" }] });
+    expect(res.status).toBe(422);
+    const body = JSON.parse(res.body);
+    expect(body.error).toMatch(/operator review/i);
+    expect(body.qualityReview.status).toBe("review-required");
+  });
+
+  test("rejects redirected mesh status and cloud-backed advertised models", async () => {
+    process.env.FLEET_MESH_KEY = "mesh-key";
+    global.fetch = jest.fn(() => Promise.resolve({ ok: false, status: 302, text: async () => "" }));
+    let app = express();
+    mountClaude(app);
+    server = await listen(app);
+    let res = await post(server.address().port, "/api/claude", { messages: [{ role: "user", content: "fictional example.test" }] });
+    expect(res.status).toBe(503);
+    expect(JSON.parse(res.body).reason).toMatch(/redirect/i);
+    server.close();
+
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ local_only: true, model: "qwen-cloud", gpu_models: {}, gpu_dead: [] }) }));
+    app = express();
+    mountClaude(app);
+    server = await listen(app);
+    res = await post(server.address().port, "/api/claude", { messages: [{ role: "user", content: "fictional example.test" }] });
+    expect(res.status).toBe(503);
+    expect(JSON.parse(res.body).reason).toMatch(/cloud-backed/i);
     expect(global.fetch.mock.calls.filter(([url]) => String(url).includes("/chat/completions"))).toHaveLength(0);
   });
 

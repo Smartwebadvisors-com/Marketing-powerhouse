@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { reviewAiOutput } = require("./aiOutputQuality");
 const express = require("express");
 
 const QUEUE_VERSION = 1;
@@ -96,7 +97,12 @@ function sanitizeQueue(input) {
       perWorkerConcurrency: intInRange(caps.perWorkerConcurrency, base.caps.perWorkerConcurrency, 1, 8),
       dailyJobs: intInRange(caps.dailyJobs, base.caps.dailyJobs, 1, 1000),
     },
-    jobs: (Array.isArray(src.jobs) ? src.jobs : []).map(sanitizeJob).filter((job) => job.id && job.idempotencyKey).slice(0, 500),
+    jobs: (() => {
+      const jobs = (Array.isArray(src.jobs) ? src.jobs : []).map(sanitizeJob).filter((job) => job.id && job.idempotencyKey);
+      const active = jobs.filter((job) => ACTIVE_STATUSES.has(job.status));
+      const finished = jobs.filter((job) => !ACTIVE_STATUSES.has(job.status));
+      return [...active, ...finished].slice(0, Math.max(500, active.length));
+    })(),
     workers: (Array.isArray(src.workers) ? src.workers : []).filter((worker) => worker && typeof worker === "object").map((worker) => ({
       workerId: compact(worker.workerId),
       capabilities: Array.isArray(worker.capabilities) ? worker.capabilities.map(compact).filter(Boolean).slice(0, 30) : [],
@@ -173,7 +179,13 @@ function enqueueJob(store, input = {}, now = new Date().toISOString()) {
   const payload = input.payload && typeof input.payload === "object" ? input.payload : {};
   const idempotencyKey = compact(input.idempotencyKey) || idempotencyKeyFor(type, capability, payload);
   const existing = store.jobs.find((job) => job.idempotencyKey === idempotencyKey);
-  if (existing) return { job: existing, duplicate: true };
+  if (existing && ACTIVE_STATUSES.has(existing.status)) return { job: existing, duplicate: true };
+  if (existing && existing.status === "succeeded") return { job: existing, duplicate: true };
+  let effectiveKey = idempotencyKey;
+  if (existing && ["failed", "cancelled"].includes(existing.status)) {
+    const attemptNumber = store.jobs.filter((job) => job.idempotencyKey === idempotencyKey || job.idempotencyKey.startsWith(`${idempotencyKey}:retry:`)).length + 1;
+    effectiveKey = `${idempotencyKey}:retry:${attemptNumber}`;
+  }
   if (jobsToday(store, now) >= store.caps.dailyJobs) {
     const error = new Error("Fleet AI daily job cap reached.");
     error.code = "daily-cap";
@@ -181,7 +193,7 @@ function enqueueJob(store, input = {}, now = new Date().toISOString()) {
   }
   const job = sanitizeJob({
     id: `aijob_${crypto.randomBytes(8).toString("hex")}`,
-    idempotencyKey,
+    idempotencyKey: effectiveKey,
     type,
     capability,
     payload,
@@ -193,7 +205,7 @@ function enqueueJob(store, input = {}, now = new Date().toISOString()) {
     fictional: input.fictional !== false,
   });
   store.jobs.unshift(job);
-  audit(store, "job-enqueued", { jobId: job.id, idempotencyKey, capability }, now);
+  audit(store, "job-enqueued", { jobId: job.id, idempotencyKey: effectiveKey, capability }, now);
   return { job, duplicate: false };
 }
 
@@ -228,8 +240,9 @@ function leaseJob(store, workerInput = {}, now = new Date().toISOString(), lease
   if (activeForWorker >= Math.min(worker.maxConcurrent, store.caps.perWorkerConcurrency) || activeGlobal >= store.caps.globalConcurrency) return null;
   const capabilities = workerCapabilities(worker);
   const nowMs = Date.parse(now);
+  const requestedJobId = compact(workerInput.jobId);
   const job = store.jobs
-    .filter((item) => item.status === "queued" && capabilities.has(item.capability) && (!item.retryAt || Date.parse(item.retryAt) <= nowMs))
+    .filter((item) => item.status === "queued" && (!requestedJobId || item.id === requestedJobId) && capabilities.has(item.capability) && (!item.retryAt || Date.parse(item.retryAt) <= nowMs))
     .sort((a, b) => b.priority - a.priority || Date.parse(a.createdAt) - Date.parse(b.createdAt))[0];
   if (!job) return null;
   job.status = "leased";
@@ -256,10 +269,12 @@ function completeJob(store, completion = {}, now = new Date().toISOString()) {
     job.status = "succeeded";
     job.completedAt = now;
     job.result = completion.result && typeof completion.result === "object" ? completion.result : {};
+    const qualityReview = reviewAiOutput(job.result, job.capability);
+    job.result = { ...job.result, qualityReview };
     job.route = completion.route && typeof completion.route === "object" ? completion.route : null;
     job.model = compact(completion.model);
-    job.error = "";
-    audit(store, "job-succeeded", { jobId: job.id, workerId: job.workerId, model: job.model }, now);
+    job.error = qualityReview.status === "passed" ? "" : `quality review required: ${qualityReview.findings.join("; ")}`;
+    audit(store, "job-succeeded", { jobId: job.id, workerId: job.workerId, model: job.model, quality: qualityReview.status }, now);
   } else {
     const error = compact(completion.error) || "worker failed";
     if (job.attempts >= job.maxAttempts) {
@@ -443,6 +458,16 @@ function mountFleetAi(app, { policyStatus = () => ({}) } = {}) {
     const now = compact((req.body || {}).now) || nowIso();
     const { result } = access().mutate((store) => runDueSchedules(store, now));
     res.json({ created: result.map((job) => ({ id: job.id, idempotencyKey: job.idempotencyKey })) });
+  });
+  app.get("/api/fleet-ai/jobs/:id", (req, res) => {
+    const store = access().read();
+    const job = store.jobs.find((item) => item.id === compact(req.params.id));
+    if (!job) {
+      res.status(404).json({ error: "Fleet AI job not found." });
+      return;
+    }
+    const { payload, leaseToken, ...safeJob } = job;
+    res.json({ job: safeJob });
   });
   app.post("/api/fleet-ai/worker/poll", express.json({ limit: "100kb" }), (req, res) => {
     if (!workerAuthorized(req)) {

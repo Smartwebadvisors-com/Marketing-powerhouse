@@ -6,6 +6,7 @@ const crypto = require("crypto");
 const express = require("express");
 const { verifyTrustedMesh } = require("./claudeProxy");
 const { zeroPaidAiEnabled } = require("./zeroAiPolicy");
+const { reviewAiOutput } = require("./aiOutputQuality");
 
 function meshConfig() {
   const key = (process.env.FLEET_MESH_KEY || "").trim();
@@ -29,6 +30,7 @@ async function meshChat(prompt, { maxTokens, timeoutMs = 120000 } = {}) {
     const res = await fetch(mesh.chatUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${mesh.key}` },
+      redirect: "manual",
       body: JSON.stringify({
         model: "auto",
         messages: [{ role: "user", content: prompt }],
@@ -47,7 +49,15 @@ async function meshChat(prompt, { maxTokens, timeoutMs = 120000 } = {}) {
     const data = await res.json();
     const choice = data && data.choices && data.choices[0];
     const text = choice && choice.message && typeof choice.message.content === "string" ? choice.message.content : "";
-    return { content: text.trim(), lane: data.x_mesh_lane || "auto", model: data.model || "auto" };
+    const output = { content: text.trim(), lane: data.x_mesh_lane || "auto", model: data.model || "auto" };
+    const quality = reviewAiOutput({ content: [{ type: "text", text: output.content }] }, "content");
+    if (quality.status !== "passed") {
+      const error = new Error(`Fleet AI content output requires review: ${quality.findings.join("; ")}`);
+      error.code = "fleet-quality-review";
+      error.qualityReview = quality;
+      throw error;
+    }
+    return output;
   } finally {
     clearTimeout(timer);
   }

@@ -2,6 +2,7 @@
 /* Opt-in local-only content benchmark. Uses fictional example.test fixtures; no downloads, paid APIs or external inference. */
 const fs = require("fs");
 const { evaluateContentOutput, evaluateStructuredOutput, evaluateToolUse } = require("../src/fleetQualityGate");
+const { cloudBackedModelName } = require("../server/zeroAiPolicy");
 
 function compact(value) { return String(value || "").trim(); }
 function loopback(urlText) {
@@ -52,7 +53,7 @@ async function fetchJson(url, options, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
+    const res = await fetch(url, { ...options, redirect: "manual", signal: controller.signal });
     const text = await res.text();
     let data = null;
     try { data = JSON.parse(text); } catch { data = null; }
@@ -101,6 +102,12 @@ function evaluate(testCase, text) {
   let failed = false;
   for (const model of models) {
     const modelResult = { model, runs: [], totals: {} };
+    if (cloudBackedModelName(model)) {
+      modelResult.error = "cloud-backed model selection blocked";
+      report.models.push(modelResult);
+      failed = true;
+      continue;
+    }
     for (const testCase of cases) {
       for (const run of [1, 2]) {
         const started = process.hrtime.bigint();
