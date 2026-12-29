@@ -30,6 +30,13 @@ describe("private fleet AI worker", () => {
     expect(fetchImpl.mock.calls[0][1].redirect).toBe("manual");
   });
 
+  test("treats missing OpenAI model discovery as configured-model-only but network failure as unavailable", async () => {
+    const missingList = await detectCapabilities({ endpoint: "http://127.0.0.1:9000/v1/chat/completions", model: "fictional-local" }, jest.fn(() => json({ error: "missing" }, false, 404)));
+    expect(missingList).toMatchObject({ ok: true, modelDiscovery: "configured-model-only", models: ["fictional-local"] });
+    const offline = await detectCapabilities({ endpoint: "http://127.0.0.1:9000/v1/chat/completions", model: "fictional-local" }, jest.fn(() => Promise.reject(new Error("offline"))));
+    expect(offline.ok).toBe(false);
+  });
+
   test("executes a fictional Ollama chat job locally", async () => {
     const fetchImpl = jest.fn(() => json({ response: "grounded fictional answer" }));
     const result = await executeLocal({ payload: { system: "Use only supplied facts.", messages: [{ role: "user", content: "Assess example.test" }] } }, { endpoint: "http://127.0.0.1:11434/api/generate", model: "qwen2.5:7b-instruct", timeoutMs: 1000 }, fetchImpl);

@@ -128,8 +128,10 @@ describe("fleet AI queue", () => {
   test("does not evict active jobs when terminal history reaches capacity", () => {
     const active = { id: "active", idempotencyKey: "active", status: "queued", capability: "text-generation", createdAt: "2026-01-02T00:00:00.000Z" };
     const finished = Array.from({ length: 500 }, (_, index) => ({ id: `done${index}`, idempotencyKey: `done${index}`, status: "succeeded", capability: "text-generation", createdAt: `2026-01-01T00:${String(index % 60).padStart(2, "0")}:00.000Z` }));
-    const sanitized = sanitizeQueue({ jobs: [active, ...finished] });
+    const latestResult = { id: "latest-result", idempotencyKey: "latest-result", status: "succeeded", capability: "text-generation", createdAt: "2026-01-01T01:00:00.000Z", completedAt: "2026-01-02T00:00:00.000Z" };
+    const sanitized = sanitizeQueue({ jobs: [active, latestResult, ...finished] });
     expect(sanitized.jobs.some((job) => job.id === "active")).toBe(true);
+    expect(sanitized.jobs.some((job) => job.id === "latest-result")).toBe(true);
     expect(sanitized.jobs.filter((job) => ["queued", "leased"].includes(job.status))).toHaveLength(1);
   });
 
@@ -142,6 +144,11 @@ describe("fleet AI queue", () => {
     expect(again.duplicate).toBe(false);
     expect(again.job.idempotencyKey).toMatch(/^same-request:retry:/);
     expect(again.job.status).toBe("queued");
+    const retryLease = leaseJob(store, { workerId: "w1", capabilities: ["text-generation"] }, "2026-01-01T00:00:05.000Z");
+    completeJob(store, { jobId: retryLease.id, leaseToken: retryLease.leaseToken, workerId: "w1", ok: true, result: { content: [{ type: "text", text: "grounded fictional answer" }] } }, "2026-01-01T00:00:06.000Z");
+    const replay = enqueueJob(store, { type: "chat", payload: { a: 1 }, idempotencyKey: "same-request" }, "2026-01-01T00:00:07.000Z");
+    expect(replay.duplicate).toBe(true);
+    expect(replay.job.status).toBe("succeeded");
   });
 
   test("job-targeted leases do not claim older queued work", () => {

@@ -74,7 +74,8 @@ async function detectCapabilities(cfg, fetchImpl = fetch) {
     const base = cfg.endpoint.replace(/\/chat\/completions\/?$/, "");
     const result = await fetchJson(`${base}/models`, {}, 5000, fetchImpl).catch(() => null);
     const models = Array.isArray(result?.data?.data) ? result.data.data.map((item) => item.id).filter(Boolean) : [cfg.model];
-    return { ok: Boolean(result?.ok), interface: iface, models, capabilities: ["text-generation", "content-brief", "consulting", "structured-output"] };
+    const discoveryUnsupported = result && [404, 405].includes(Number(result.status));
+    return { ok: Boolean(result?.ok || discoveryUnsupported), interface: iface, models, modelDiscovery: result?.ok ? "models-endpoint" : discoveryUnsupported ? "configured-model-only" : "unavailable", capabilities: ["text-generation", "content-brief", "consulting", "structured-output"] };
   }
   const base = cfg.endpoint.replace(/\/api\/generate\/?$/, "");
   const result = await fetchJson(`${base}/api/tags`, {}, 5000, fetchImpl).catch(() => null);

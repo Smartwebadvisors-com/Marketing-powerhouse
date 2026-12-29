@@ -14,7 +14,7 @@ function meshConfig() {
   return { key, chatUrl: `${baseUrl}/v1/chat/completions` };
 }
 
-async function meshChat(prompt, { maxTokens, timeoutMs = 120000 } = {}) {
+async function meshChat(prompt, { maxTokens, timeoutMs = 120000, validateOutput = true } = {}) {
   const mesh = meshConfig();
   if (zeroPaidAiEnabled()) {
     const verified = await verifyTrustedMesh();
@@ -51,7 +51,7 @@ async function meshChat(prompt, { maxTokens, timeoutMs = 120000 } = {}) {
     const text = choice && choice.message && typeof choice.message.content === "string" ? choice.message.content : "";
     const output = { content: text.trim(), lane: data.x_mesh_lane || "auto", model: data.model || "auto" };
     const quality = reviewAiOutput({ content: [{ type: "text", text: output.content }] }, "content");
-    if (quality.status !== "passed") {
+    if (validateOutput && quality.status !== "passed") {
       const error = new Error(`Fleet AI content output requires review: ${quality.findings.join("; ")}`);
       error.code = "fleet-quality-review";
       error.qualityReview = quality;
@@ -275,7 +275,7 @@ async function fabricationCheck(content, client) {
       "## POST",
       content,
     ].join("\n");
-    const result = await meshChat(prompt, { timeoutMs: 60000 });
+    const result = await meshChat(prompt, { timeoutMs: 60000, validateOutput: false });
     const text = result.content.trim();
     if (/^CLEAN\b/i.test(text)) return { clean: true, flags: [] };
     const flags = text.split("\n").map((l) => l.replace(/^[-*•\d.\s]+/, "").trim()).filter((l) => l.length > 4).slice(0, 8);

@@ -95,6 +95,21 @@ function meshLaneFacts(data) {
   return { gpuLanes, orKeys: Number(data && data.or_keys || 0) };
 }
 
+function advertisedMeshModels(data) {
+  const names = new Set();
+  ["model", "local_model", "localModel"].forEach((key) => {
+    if (typeof data?.[key] === "string" && data[key].trim()) names.add(data[key].trim());
+  });
+  const collect = (value) => {
+    if (typeof value === "string" && value.trim()) names.add(value.trim());
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  };
+  collect(data?.gpu_models || {});
+  collect(data?.models || {});
+  return [...names];
+}
+
 async function verifyTrustedMesh(fetchImpl = fetch, timeoutMs = 4000) {
   const mesh = fleetMeshConfig();
   if (!mesh.configured) {
@@ -116,8 +131,8 @@ async function verifyTrustedMesh(fetchImpl = fetch, timeoutMs = 4000) {
     const proof = routePolicyProof(data);
     if (!proof.ok) return { ok: false, connected: false, reason: `Fleet Mesh is not verified local-only: ${proof.reason}.`, mesh, data };
     const lanes = meshLaneFacts(data);
-    const advertisedModel = data.model || data.local_model || lanes.gpuLanes[0] || "";
-    if (cloudBackedModelName(advertisedModel) || lanes.gpuLanes.some((lane) => cloudBackedModelName(lane))) {
+    const advertisedModels = advertisedMeshModels(data);
+    if (advertisedModels.some((model) => cloudBackedModelName(model)) || lanes.gpuLanes.some((lane) => cloudBackedModelName(lane))) {
       return { ok: false, connected: false, reason: "Fleet Mesh advertises a cloud-backed model or lane; cloud-backed selection is blocked.", mesh, data };
     }
     return {
@@ -321,6 +336,16 @@ function mountClaude(app) {
       }
       const job = queued.job;
       if (queued.duplicate && job.status === "succeeded" && job.result && Array.isArray(job.result.content)) {
+        const qualityReview = job.result.qualityReview;
+        if (qualityReview && qualityReview.status !== "passed") {
+          res.status(422).json({
+            error: `Fleet AI output requires operator review: ${qualityReview.findings.join("; ")}`,
+            queuedJobId: job.id,
+            qualityReview,
+            fleet: { provider: "fleet-self-hosted", paid: false, zeroPaidAi: true },
+          });
+          return;
+        }
         res.status(200).json({ ...job.result, fleet: { ...(job.result.fleet || {}), queueJobId: job.id, idempotentReplay: true, zeroPaidAi: true, paid: false } });
         return;
       }

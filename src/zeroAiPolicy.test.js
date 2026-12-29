@@ -120,6 +120,9 @@ describe("zero-paid-AI enforcement", () => {
     const body = JSON.parse(res.body);
     expect(body.error).toMatch(/operator review/i);
     expect(body.qualityReview.status).toBe("review-required");
+    const replay = await post(server.address().port, "/api/claude", { max_tokens: 300, messages: [{ role: "user", content: "quality-gate fictional example" }] });
+    expect(replay.status).toBe(422);
+    expect(JSON.parse(replay.body).content).toBeUndefined();
   });
 
   test("rejects redirected mesh status and cloud-backed advertised models", async () => {
@@ -133,7 +136,7 @@ describe("zero-paid-AI enforcement", () => {
     expect(JSON.parse(res.body).reason).toMatch(/redirect/i);
     server.close();
 
-    global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ local_only: true, model: "qwen-cloud", gpu_models: {}, gpu_dead: [] }) }));
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ local_only: true, gpu_models: { gpu1: { models: ["qwen-cloud"] } }, gpu_dead: [] }) }));
     app = express();
     mountClaude(app);
     server = await listen(app);

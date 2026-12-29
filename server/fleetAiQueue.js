@@ -100,8 +100,11 @@ function sanitizeQueue(input) {
     jobs: (() => {
       const jobs = (Array.isArray(src.jobs) ? src.jobs : []).map(sanitizeJob).filter((job) => job.id && job.idempotencyKey);
       const active = jobs.filter((job) => ACTIVE_STATUSES.has(job.status));
-      const finished = jobs.filter((job) => !ACTIVE_STATUSES.has(job.status));
-      return [...active, ...finished].slice(0, Math.max(500, active.length));
+      const finished = jobs
+        .filter((job) => !ACTIVE_STATUSES.has(job.status))
+        .sort((a, b) => (Date.parse(b.completedAt || b.createdAt || b.updatedAt || "") || 0) - (Date.parse(a.completedAt || a.createdAt || a.updatedAt || "") || 0))
+        .slice(0, 500);
+      return [...active, ...finished];
     })(),
     workers: (Array.isArray(src.workers) ? src.workers : []).filter((worker) => worker && typeof worker === "object").map((worker) => ({
       workerId: compact(worker.workerId),
@@ -178,13 +181,12 @@ function enqueueJob(store, input = {}, now = new Date().toISOString()) {
   const capability = compact(input.capability) || "text-generation";
   const payload = input.payload && typeof input.payload === "object" ? input.payload : {};
   const idempotencyKey = compact(input.idempotencyKey) || idempotencyKeyFor(type, capability, payload);
-  const existing = store.jobs.find((job) => job.idempotencyKey === idempotencyKey);
-  if (existing && ACTIVE_STATUSES.has(existing.status)) return { job: existing, duplicate: true };
-  if (existing && existing.status === "succeeded") return { job: existing, duplicate: true };
+  const matching = store.jobs.filter((job) => job.idempotencyKey === idempotencyKey || job.idempotencyKey.startsWith(`${idempotencyKey}:retry:`));
+  const existing = matching.find((job) => ACTIVE_STATUSES.has(job.status)) || matching.find((job) => job.status === "succeeded");
+  if (existing) return { job: existing, duplicate: true };
   let effectiveKey = idempotencyKey;
-  if (existing && ["failed", "cancelled"].includes(existing.status)) {
-    const attemptNumber = store.jobs.filter((job) => job.idempotencyKey === idempotencyKey || job.idempotencyKey.startsWith(`${idempotencyKey}:retry:`)).length + 1;
-    effectiveKey = `${idempotencyKey}:retry:${attemptNumber}`;
+  if (matching.some((job) => ["failed", "cancelled"].includes(job.status))) {
+    effectiveKey = `${idempotencyKey}:retry:${matching.length + 1}`;
   }
   if (jobsToday(store, now) >= store.caps.dailyJobs) {
     const error = new Error("Fleet AI daily job cap reached.");
