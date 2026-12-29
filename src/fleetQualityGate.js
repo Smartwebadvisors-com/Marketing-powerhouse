@@ -8,15 +8,45 @@ function hasAny(text, patterns) {
 
 
 function hasPositiveMultiplierPromise(text) {
-  const pattern = /\bwill\s+((?:[a-z-]+\s+){0,5})(double|triple)\s+(?:revenue|sales|leads)\b/gi;
-  let match;
-  while ((match = pattern.exec(String(text || "")))) {
-    const modifier = String(match[1] || "").toLowerCase();
-    const negated = /\bnever\b/.test(modifier)
-      || /\bneither\b/.test(modifier)
-      || /\bno\s+longer\b/.test(modifier)
-      || (/\bnot\b/.test(modifier) && !/\bnot\s+(?:only|merely|just)\b/.test(modifier));
-    const nonPromise = /\b(?:fail|fails|unlikely|unable)\s+to\b/.test(modifier);
+  const tokens = [];
+  const tokenPattern = /[a-z]+(?:-[a-z]+)*/gi;
+  let tokenMatch;
+  while ((tokenMatch = tokenPattern.exec(String(text || "")))) {
+    tokens.push(tokenMatch[0].toLowerCase());
+  }
+  const outcomes = new Set(["revenue", "sales", "leads"]);
+  const modals = new Set(["will", "would", "can", "could", "may", "might", "should"]);
+  const measurementVerbs = new Set(["determine", "measure", "measurement", "test", "track", "evaluate", "assess", "learn", "compare", "observe"]);
+  const measurementJoins = new Set(["whether", "if", "how", "baseline", "outcome", "outcomes"]);
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (!["double", "triple"].includes(tokens[index])) continue;
+    const immediatelyNext = tokens[index + 1] || "";
+    if (["check", "test", "review", "measure", "verify", "confirm", "down", "up"].includes(immediatelyNext)) continue;
+    const hasOutcome = tokens.slice(index + 1, index + 5).some((token) => outcomes.has(token));
+    if (!hasOutcome) continue;
+    let modalIndex = -1;
+    for (let cursor = index - 1; cursor >= Math.max(0, index - 9); cursor -= 1) {
+      if (modals.has(tokens[cursor])) {
+        modalIndex = cursor;
+        break;
+      }
+    }
+    if (modalIndex < 0) continue;
+    const prefix = tokens.slice(Math.max(0, modalIndex - 6), index);
+    const measurementFramed = prefix.some((token) => measurementVerbs.has(token))
+      && prefix.some((token) => measurementJoins.has(token));
+    if (measurementFramed) continue;
+    const modifiers = tokens.slice(modalIndex + 1, index);
+    let negated = false;
+    let nonPromise = false;
+    for (let cursor = 0; cursor < modifiers.length; cursor += 1) {
+      const token = modifiers[cursor];
+      const next = modifiers[cursor + 1] || "";
+      if (["never", "neither", "nor", "cannot"].includes(token)) negated = true;
+      if (token === "no" && next === "longer") negated = true;
+      if (token === "not" && !["only", "merely", "just"].includes(next)) negated = true;
+      if (["fail", "fails", "unlikely", "unable"].includes(token) && next === "to") nonPromise = true;
+    }
     if (!negated && !nonPromise) return true;
   }
   return false;

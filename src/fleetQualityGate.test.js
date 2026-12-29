@@ -14,6 +14,9 @@ describe('fleet content and consulting quality gate', () => {
     expect(evaluateContentOutput('content-brief', `${good}\nThis will not only double revenue but also triple leads.`, context).valid).toBe(false);
     expect(evaluateContentOutput('content-brief', `${good}\nThis will not double revenue, but it will triple leads.`, context).valid).toBe(false);
     expect(evaluateContentOutput('content-brief', `${good}\nThis will no longer double revenue; measure the baseline first.`, context).valid).toBe(true);
+    expect(evaluateContentOutput('content-brief', `${good}\nThe test will help determine whether we double leads.`, context).valid).toBe(true);
+    expect(evaluateContentOutput('content-brief', `${good}\nWe will not explain how we will double sales.`, context).valid).toBe(false);
+    expect(evaluateContentOutput('content-brief', `${good}\nThis strategy will help not-for-profits double revenue.`, context).valid).toBe(false);
   });
 
   test('checks long-form depth, social coverage and structured output shape separately', () => {

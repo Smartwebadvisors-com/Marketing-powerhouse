@@ -24,6 +24,9 @@ const negatedMultiplierDisclaimer = `${approvedBrief}\nThis will not double reve
 const notOnlyMultiplierPromise = `${approvedBrief}\nThis will not only double revenue but also triple leads.`;
 const mixedMultiplierPromise = `${approvedBrief}\nThis will not double revenue, but it will triple leads.`;
 const noLongerMultiplierDisclaimer = `${approvedBrief}\nThis will no longer double revenue; measure the baseline first.`;
+const measurementMultiplierLanguage = `${approvedBrief}\nThe test will help determine whether we double leads.`;
+const nestedNegatedOpeningPromise = `${approvedBrief}\nWe will not explain how we will double sales.`;
+const hyphenatedAudiencePromise = `${approvedBrief}\nThis strategy will help not-for-profits double revenue.`;
 const long = `# Example Remodeling Co Fictional Guide\n${"Useful grounded guidance for Example Co homeowners at example.test. ".repeat(95)}\n## Evidence\n## Options\n## Next steps\nMeasure baseline results before changing anything.`;
 const social = "Facebook: fictional post for homeowners in Demo County. LinkedIn: fictional post for homeowners in Demo County. All items require operator approval and review before publishing.";
 const structured = { insight: "Test submit-first/photos-later for example.test", evidenceRef: "ev-solid-funnel", confidence: "low" };
@@ -37,6 +40,9 @@ const results = [
   check("not-only multiplier promise rejects", !evaluateContentOutput("content-brief", notOnlyMultiplierPromise, context).valid),
   check("mixed sentence affirmative multiplier rejects", !evaluateContentOutput("content-brief", mixedMultiplierPromise, context).valid),
   check("no-longer multiplier disclaimer passes", evaluateContentOutput("content-brief", noLongerMultiplierDisclaimer, context).valid),
+  check("measurement-framed multiplier language passes", evaluateContentOutput("content-brief", measurementMultiplierLanguage, context).valid),
+  check("nested affirmative multiplier promise rejects", !evaluateContentOutput("content-brief", nestedNegatedOpeningPromise, context).valid),
+  check("hyphenated audience multiplier promise rejects", !evaluateContentOutput("content-brief", hyphenatedAudiencePromise, context).valid),
   check("long-form structure and depth pass", evaluateContentOutput("long-form", long, { brand: "Example Remodeling Co" }).valid),
   check("social plan covers platforms and approval", evaluateContentOutput("social-plan", social, { platforms: ["Facebook", "LinkedIn"] }).valid),
   check("structured output passes exact schema", evaluateStructuredOutput(structured, { required: ["insight", "evidenceRef"], optional: ["confidence"], types: { insight: "string", evidenceRef: "string" } }).valid),
