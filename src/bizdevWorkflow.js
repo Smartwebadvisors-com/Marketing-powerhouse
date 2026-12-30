@@ -144,6 +144,7 @@ export function previewDiscoveryCandidates(state, candidates) {
     const decision = prospectQualification.decideProspectNext({
       suppressed,
       excluded,
+      researchHold: Boolean(candidate.researchHold),
       referralPartner: candidate.referralPartner,
       supportedOpportunity,
       missingEvidence: !supportedOpportunity,
@@ -553,30 +554,53 @@ export function processMockCheckoutEvent(state, input, now = isoNow()) {
 export function dailyPriorities(state, now = isoNow()) {
   const today = String(now).slice(0, 10);
   const items = [];
-  const push = (priority, type, organizationId, title, reason, action) => items.push({ id: `${type}-${organizationId || "workspace"}-${items.length}`, priority, type, organizationId, title, reason, action });
+  const handledOrganizations = new Set();
+  const push = (priority, type, organizationId, title, reason, action) => {
+    items.push({ id: `${type}-${organizationId || "workspace"}-${items.length}`, priority, type, organizationId, title, reason, action });
+    if (organizationId) handledOrganizations.add(organizationId);
+  };
+  const decisionFor = (org) => recommendedNext(state, org, now);
+  const orgLabel = (org) => org ? `${org.name}${org.branch ? ` — ${org.branch}` : ""}` : "unknown business";
+  const evidenceKeys = ["collect-evidence", "refresh-evidence", "reconcile-evidence"];
+  const blockedKeys = [...evidenceKeys, "do-not-contact", "review-exclusion", "research-hold"];
+  const draftLike = (task) => /draft|email|outreach|invitation|pitch/i.test(`${task.kind || ""} ${task.title || ""}`);
+  const prospectingTask = (task) => /draft|email|outreach|invitation|pitch|research|evidence|assessment|review/i.test(`${task.kind || ""} ${task.title || ""}`);
+  const emittedTaskOrganizations = new Set();
+
   state.organizations.filter((org) => org.reviewRequested || org.interested).forEach((org) => {
     const hasReview = state.assessments.some((item) => item.organizationId === org.id && item.type === "complimentary");
-    if (!hasReview) push(1, "requested-review", org.id, `Prepare the requested review for ${org.name}`, "Interested replies and inbound requests come before cold prospects.", "Open the business and choose Generate review.");
+    if (!hasReview && decisionFor(org).nextActionKey !== "research-hold") push(1, "requested-review", org.id, `Prepare the requested review for ${orgLabel(org)}`, "Interested replies and inbound requests come before cold prospects.", "Open the business and choose Generate review.");
   });
   (state.consultations || []).filter((item) => item.status === "scheduled").sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).forEach((item) => {
     const org = state.organizations.find((candidate) => candidate.id === item.organizationId);
-    if (String(item.start).slice(0, 10) <= today) push(1, "consultation", item.organizationId, `Prepare today's consultation for ${org?.name || "unknown business"}`, "A scheduled commitment outranks new prospect work.", "Review notes, evidence and the latest assessment before the appointment.");
+    if (String(item.start).slice(0, 10) <= today) push(1, "consultation", item.organizationId, `Prepare today's consultation for ${orgLabel(org)}`, "A scheduled commitment outranks new prospect work.", "Review notes, evidence and the latest assessment before the appointment.");
   });
   state.tasks.filter((task) => task.status === "open" && String(task.dueDate || "") <= today).forEach((task) => {
+    if (!task.organizationId || emittedTaskOrganizations.has(task.organizationId)) return;
     const org = state.organizations.find((candidate) => candidate.id === task.organizationId);
-    push(2, "due-task", task.organizationId, task.title, `${task.kind || "task"} is due for ${org?.name || "the workspace"}.`, "Complete, reschedule or cancel the task explicitly.");
+    const next = org ? decisionFor(org) : null;
+    if (org && next && ((draftLike(task) && blockedKeys.includes(next.nextActionKey)) || (next.nextActionKey === "research-hold" && prospectingTask(task)))) return;
+    push(2, "due-task", task.organizationId, task.title, `${task.kind || "task"} is due for ${org ? orgLabel(org) : "the workspace"}.`, "Complete, reschedule or cancel the task explicitly.");
+    emittedTaskOrganizations.add(task.organizationId);
+    if (!prospectingTask(task)) handledOrganizations.delete(task.organizationId);
   });
   (state.outbox || []).filter((entry) => entry.status === "unknown").forEach((entry) => {
     const message = state.outreachMessages.find((item) => item.id === entry.messageId);
+    if (message?.organizationId && handledOrganizations.has(message.organizationId)) return;
     push(2, "unknown-outcome", message?.organizationId || "", "Review an unknown simulated outreach outcome", "Follow-up is blocked until the uncertain outcome is reconciled or overridden.", "Open Outreach and reconcile unknowns without guessing.");
   });
-  state.organizations.filter((org) => !["rejected", "suppressed"].includes(org.status) && !(org.reviewRequested || org.interested)).forEach((org) => {
+  state.organizations.filter((org) => !["rejected", "suppressed"].includes(org.status) && (!(org.reviewRequested || org.interested) || decisionFor(org).nextActionKey === "research-hold") && !handledOrganizations.has(org.id)).forEach((org) => {
     const score = scoreOrganization(state, org);
-    const next = recommendedNext(state, org);
-    if (["collect-evidence", "refresh-evidence", "reconcile-evidence"].includes(next.nextActionKey)) push(3, "needs-evidence", org.id, `${next.step} for ${org.name}`, next.reason || score.components.find((item) => item.key === "observedOpportunity")?.reason || "No supported opportunity evidence is available.", "Use manual evidence or operator-initiated research; do not fill quota with weak prospects.");
-    else if (["warm-introduction", "review-opportunity", "prepare-assessment"].includes(next.nextActionKey) && !state.drafts.some((draft) => draft.organizationId === org.id) && !state.outreachMessages.some((message) => message.organizationId === org.id)) push(4, next.nextActionKey === "warm-introduction" ? "warm-introduction" : "evidence-review", org.id, `${next.step} for ${org.name}`, `Research priority is ${score.total}/100 with ${score.evidenceSufficiency}; this is not sales qualification.`, next.nextActionKey === "warm-introduction" ? "Use the partner introduction path; do not treat referral context as a cold pitch." : "Read the evidence and score explanation, then mark the evidence reviewed before any draft.");
+    const next = decisionFor(org);
+    if (next.nextActionKey === "research-hold") {
+      push(5, "research-hold", org.id, `Research is on hold for ${orgLabel(org)}`, next.reason, "Review evidence or release the hold explicitly; do not fill the gap with outreach.");
+    } else if (evidenceKeys.includes(next.nextActionKey)) {
+      push(4, "needs-evidence", org.id, `${next.step} for ${orgLabel(org)}`, next.reason || score.components.find((item) => item.key === "observedOpportunity")?.reason || "No supported opportunity evidence is available.", "Use approved-source research or manual evidence; do not fill quota with weak prospects.");
+    } else if (["warm-introduction", "review-opportunity", "prepare-assessment"].includes(next.nextActionKey) && !state.drafts.some((draft) => draft.organizationId === org.id) && !state.outreachMessages.some((message) => message.organizationId === org.id)) {
+      push(3, next.nextActionKey === "warm-introduction" ? "warm-introduction" : "evidence-review", org.id, `${next.step} for ${orgLabel(org)}`, `Research priority is ${score.total}/100 with ${score.evidenceSufficiency}; this is not sales qualification.`, next.nextActionKey === "warm-introduction" ? "Use the partner introduction path; do not treat referral context as a cold pitch." : "Read the evidence and score explanation, then mark the evidence reviewed before any draft.");
+    }
   });
-  const weight = { 1: 1, 2: 2, 3: 3, 4: 4 };
+  const weight = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 };
   return items.sort((a, b) => weight[a.priority] - weight[b.priority] || a.title.localeCompare(b.title)).slice(0, 12);
 }
 

@@ -23,7 +23,7 @@ export function isoNow() {
 
 const CLIENT_BLOCK_KINDS = new Set(["heading", "paragraph", "emphasis", "bullet"]);
 
-const SAMPLE_DISCLOSURE = "Sample report: all businesses and observations are fictional. Demo URLs were not visited or retrieved.";
+const SAMPLE_DISCLOSURE = "Sample report: all businesses and observations are fictional. Demo URLs are not live public websites; any isolated retrieval is disclosed per source.";
 const CONSULTATION_PRINT_URL = "smartwebadvisors.com/contact/";
 
 function consultationBlocks(type) {
@@ -726,12 +726,14 @@ export function classifyEvidence(evidence) {
   const text = `${e.fact || ""} ${e.implication || ""}`.toLowerCase();
   const status = String(e.extractionStatus || "unavailable").toLowerCase();
   const aspects = [];
+  const missingOrNegativeObservation = /no clear customer action|missing action text|insufficient evidence|missing evidence|does not show enough evidence/.test(text);
   if (/asked|requested|request.*review|inbound/.test(text)) aspects.push("intent");
-  if (/below|buried|miss|missing|quiet|hard|difficult|unclear|slow|confusing|not notice/.test(text)) aspects.push("opportunity");
-  if (/explains|publishes|visible|clear|specific|proof|strength|works/.test(text)) aspects.push("strength");
+  if (!missingOrNegativeObservation && /below|buried|miss|missing|quiet|hard|difficult|unclear|slow|confusing|not notice/.test(text)) aspects.push("opportunity");
+  if (!missingOrNegativeObservation && /explains|publishes|visible|clear|specific|proof|strength|works/.test(text)) aspects.push("strength");
   if (!aspects.length) aspects.push("context");
   const evidenceType = status === "observed" ? "observed" : status === "owner-reported" ? "owner-reported" : status === "calculated" ? "calculated" : status === "hypothetical" ? "hypothetical" : "unavailable";
   const reasons = [];
+  if (missingOrNegativeObservation) reasons.push("missing or negative evidence is an evidence limit, not a positive strength or supported opportunity");
   if (!e.fact) reasons.push("missing observed fact");
   if (!e.sourceUrl) reasons.push("missing source URL");
   if (!e.observedAt && !e.retrievedAt) reasons.push("missing source date");
@@ -901,6 +903,7 @@ export function recommendedNext(state, org, now = isoNow()) {
   const decision = decideProspectNext({
     reviewRequested: org.reviewRequested,
     inbound: org.inbound,
+    researchHold: Boolean(org.researchHold),
     suppressed: isSuppressed(state, org),
     excluded: isExcluded(state, org) || score.blocked,
     referralPartner: org.referralPartner,

@@ -2,6 +2,7 @@
 /* Private Fleet AI worker: outbound polling only; loopback/private local inference only; never downloads models. */
 const { privateIp, cloudBackedModelName } = require("../server/zeroAiPolicy");
 const prospectCore = require("../src/prospectSourcesCore.mjs");
+const { pinnedDispatcher, resolvePublicAddresses } = require("../server/research");
 
 function compact(value) {
   return String(value || "").trim();
@@ -95,6 +96,12 @@ function privatePilotEnv(env = process.env) {
   return String(env.MP_PRIVATE_PILOT || "1") !== "0";
 }
 
+async function pinnedRetrievalDispatcher(url, env) {
+  if (privatePilotEnv(env) || String(env.MP_ALLOW_LIVE_PROSPECT_RETRIEVAL || "0") !== "1") return null;
+  const addresses = await resolvePublicAddresses(url);
+  return pinnedDispatcher(url, addresses);
+}
+
 async function fetchPermitted(url, env, fetchImpl, options = {}) {
   const common = {
     fetchImpl,
@@ -102,6 +109,8 @@ async function fetchPermitted(url, env, fetchImpl, options = {}) {
     allowPublicLive: String(env.MP_ALLOW_LIVE_PROSPECT_RETRIEVAL || "0") === "1",
     maxBytes: options.maxBytes || 128 * 1024,
     timeoutMs: options.timeoutMs || 4000,
+    throttleState: options.throttleState,
+    dispatcherFactory: options.dispatcherFactory || ((target) => pinnedRetrievalDispatcher(target, env)),
   };
   const target = prospectCore.validateRetrievalUrl(url, common);
   const robotsUrl = `${target.origin}/robots.txt`;
@@ -117,16 +126,91 @@ async function fetchPermitted(url, env, fetchImpl, options = {}) {
   return prospectCore.fetchBoundedUntrusted(target.toString(), common);
 }
 
+function boundedInteger(value, fallback, min, max) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.max(min, Math.min(max, Math.round(numeric))) : fallback;
+}
+
+
+function mergeWebsiteEvidence(pages, errors) {
+  const seenFacts = new Set();
+  const facts = [];
+  const missingInfo = [];
+  const excerpts = [];
+  for (const page of pages) {
+    for (const fact of page.evidence.facts || []) {
+      const key = `${fact.kind}:${fact.fact}`;
+      if (!seenFacts.has(key) && facts.length < 8) {
+        seenFacts.add(key);
+        facts.push({ ...fact, pageMissingInfo: Array.isArray(page.evidence.missingInfo) ? [...page.evidence.missingInfo] : [], extractionStatus: "observed", retrievalStatus: "retrieved" });
+      }
+    }
+    for (const item of page.evidence.missingInfo || []) if (!missingInfo.includes(item)) missingInfo.push(item);
+    if (page.evidence.excerpt && excerpts.join(" ").length < 1000) excerpts.push(page.evidence.excerpt);
+  }
+  return {
+    retrievedAt: pages[pages.length - 1]?.page.retrievedAt || new Date().toISOString(),
+    finalUrl: pages[pages.length - 1]?.page.url || "",
+    pages: pages.map((page) => ({ url: page.page.url, status: page.page.status, bytes: page.page.bytes, retrievedAt: page.page.retrievedAt })),
+    pageCount: pages.length,
+    followUpErrors: errors,
+    filteredInstructionLikeText: pages.some((page) => page.evidence.filteredInstructionLikeText),
+    excerpt: excerpts.join(" ").slice(0, 1200),
+    facts,
+    missingInfo,
+  };
+}
+
+async function researchWebsite(startUrl, env, fetchImpl, options = {}) {
+  const maxPages = boundedInteger(options.maxPagesPerSite, 3, 1, 5);
+  const maxRetrievalSeconds = boundedInteger(options.maxRetrievalSeconds, 20, 5, 60);
+  const throttleState = options.throttleState || { minIntervalMs: 0, lastRequestAt: 0 };
+  const startedAt = Date.now();
+  const deadline = startedAt + maxRetrievalSeconds * 1000;
+  const queue = [startUrl];
+  const seen = new Set();
+  const pages = [];
+  const errors = [];
+  while (queue.length && pages.length < maxPages) {
+    if (Date.now() >= deadline) {
+      errors.push("website research time budget reached");
+      break;
+    }
+    const url = queue.shift();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const remainingMs = deadline - Date.now();
+    try {
+      const page = await fetchPermitted(url, env, fetchImpl, { maxBytes: 128 * 1024, timeoutMs: Math.min(5000, Math.max(250, remainingMs)), throttleState });
+      const evidence = prospectCore.extractWebsiteEvidence(page.text, page.url, page.retrievedAt);
+      pages.push({ page, evidence });
+      if (pages.length === 1 && maxPages > 1) {
+        const links = prospectCore.extractSameOriginResearchLinks(page.text, page.url, Math.max(0, maxPages - 1));
+        for (const link of links) if (!seen.has(link)) queue.push(link);
+      }
+    } catch (error) {
+      if (!pages.length) throw error;
+      errors.push(`follow-up page unavailable: ${error.message}`);
+    }
+  }
+  if (!pages.length) throw new Error(errors.join("; ") || "website research retrieved no pages");
+  return mergeWebsiteEvidence(pages, errors);
+}
+
 async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = process.env) {
   const payload = job.payload || {};
   const source = payload.source && typeof payload.source === "object" ? payload.source : {};
   const maxRows = Math.max(1, Math.min(25, Number(payload.maxRows) || 10));
+  const retrievalLimits = {
+    maxPagesPerSite: boundedInteger(payload.maxPagesPerSite, 3, 1, 5),
+    maxRetrievalSeconds: boundedInteger(payload.maxRetrievalSeconds, 20, 5, 60),
+    throttleState: { minIntervalMs: boundedInteger(payload.minRequestIntervalMs, 250, 0, 5000), lastRequestAt: 0 },
+  };
   const errors = [];
   if (payload.jobKind === "website-evidence") {
     try {
-      const page = await fetchPermitted(payload.url, env, fetchImpl, { maxBytes: 128 * 1024, timeoutMs: 5000 });
-      const evidence = prospectCore.extractWebsiteEvidence(page.text, page.url, page.retrievedAt);
-      return { deterministic: true, jobKind: "website-evidence", transport: "fleet-worker", retrievalStatus: "retrieved", url: page.url, evidence, errors: [], fetchedAt: new Date().toISOString() };
+      const evidence = await researchWebsite(payload.url, env, fetchImpl, retrievalLimits);
+      return { deterministic: true, jobKind: "website-evidence", transport: "fleet-worker", retrievalStatus: "retrieved", url: evidence.finalUrl, evidence, errors: evidence.followUpErrors || [], fetchedAt: new Date().toISOString() };
     } catch (error) {
       return { deterministic: true, jobKind: "website-evidence", transport: "fleet-worker", retrievalStatus: "failed", url: payload.url || "", evidence: null, errors: [error.message], fetchedAt: new Date().toISOString() };
     }
@@ -138,7 +222,7 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
     retrieved = { url: source.url || "inline-manual-content", status: 200, bytes: Buffer.byteLength(rawText), redirects: [], retrievedAt: new Date().toISOString(), inline: true };
   } else {
     try {
-      retrieved = await fetchPermitted(source.url || payload.url, env, fetchImpl, { maxBytes: 128 * 1024, timeoutMs: 5000 });
+      retrieved = await fetchPermitted(source.url || payload.url, env, fetchImpl, { maxBytes: 128 * 1024, timeoutMs: 5000, throttleState: retrievalLimits.throttleState });
       rawText = retrieved.text;
     } catch (error) {
       return {
@@ -181,11 +265,12 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
     }
     if (payload.retrieveWebsites !== false && normalized.website && candidates.length < Math.min(maxRows, 5)) {
       try {
-        const page = await fetchPermitted(normalized.website, env, fetchImpl, { maxBytes: 128 * 1024, timeoutMs: 5000 });
-        const evidence = prospectCore.extractWebsiteEvidence(page.text, page.url, page.retrievedAt);
+        const evidence = await researchWebsite(normalized.website, env, fetchImpl, retrievalLimits);
         normalized.websiteEvidence = evidence;
-        evidence.facts.slice(0, 3).forEach((fact) => normalized.evidence.push({ ...fact, extractionStatus: "observed", retrievalStatus: "retrieved" }));
+        evidence.facts.slice(0, 5).forEach((fact) => normalized.evidence.push({ ...fact, extractionStatus: "observed", retrievalStatus: "retrieved" }));
         normalized.websiteRetrievalStatus = "retrieved";
+        normalized.websitePages = evidence.pageCount;
+        normalized.websiteFollowUpErrors = evidence.followUpErrors || [];
         normalized.missingInfo = [...new Set([...(normalized.missingInfo || []), ...(evidence.missingInfo || [])])];
       } catch (error) {
         normalized.websiteRetrievalStatus = "failed";
@@ -253,32 +338,41 @@ async function pollOnce(env = process.env, fetchImpl = fetch) {
   if (!cfg.token) return { ok: false, error: "FLEET_AI_WORKER_TOKEN is required." };
   if (cloudBackedModelName(cfg.model)) return { ok: false, error: "cloud-backed model selection is blocked; choose an installed local model." };
   let detected;
+  let modelUnavailable = "";
   try {
     detected = await detectCapabilities(cfg, fetchImpl);
+    if (!detected.ok) modelUnavailable = "local model endpoint unavailable";
   } catch (error) {
-    return { ok: false, error: `local model capability detection failed: ${error.message}` };
+    modelUnavailable = `local model capability detection failed: ${error.message}`;
   }
-  if (!detected.ok) return { ok: false, error: "local model endpoint unavailable; no job leased" };
+  if (modelUnavailable) {
+    detected = { ok: false, interface: "model-unavailable", models: [], capabilities: ["prospect-evidence-retrieval"], modelError: modelUnavailable };
+  }
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${cfg.token}` };
-  const lease = await fetchJson(`${cfg.serverUrl}/api/fleet-ai/worker/poll`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      workerId: cfg.workerId,
-      capabilities: detected.capabilities,
-      models: detected.models,
-      maxConcurrent: cfg.maxConcurrent,
-      privateNetwork: true,
-      publicInferencePortExposed: false,
-      routePolicy: `${detected.interface}-self-hosted`,
-    }),
-  }, 10000, fetchImpl);
+  let lease;
+  try {
+    lease = await fetchJson(`${cfg.serverUrl}/api/fleet-ai/worker/poll`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        workerId: cfg.workerId,
+        capabilities: detected.capabilities,
+        models: detected.models,
+        maxConcurrent: cfg.maxConcurrent,
+        privateNetwork: true,
+        publicInferencePortExposed: false,
+        routePolicy: `${detected.interface}-self-hosted`,
+      }),
+    }, 10000, fetchImpl);
+  } catch (error) {
+    return { ok: false, error: `${modelUnavailable ? `${modelUnavailable}; ` : ""}worker control poll failed: ${error.message}` };
+  }
   if (!lease.ok) return { ok: false, error: `poll failed with HTTP ${lease.status}` };
   const job = lease.data && lease.data.job;
   if (!job) return { ok: true, leased: false, detected };
   try {
     if (job.capability === "prospect-evidence-retrieval") {
-      const output = await executeProspectRetrieval(job, cfg, fetchImpl, process.env);
+      const output = await executeProspectRetrieval(job, cfg, fetchImpl, env);
       const completion = await fetchJson(`${cfg.serverUrl}/api/fleet-ai/worker/complete`, {
         method: "POST",
         headers,
@@ -346,4 +440,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, executeProspectRetrieval, fetchPermitted, pollOnce, chatPrompt };
+module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, executeProspectRetrieval, researchWebsite, fetchPermitted, pollOnce, chatPrompt };

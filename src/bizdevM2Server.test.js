@@ -309,6 +309,24 @@ else:
     }
   });
 
+  test("public website research fails closed without separate live activation outside the private pilot", async () => {
+    const prior = process.env.MP_PRIVATE_PILOT;
+    process.env.MP_PRIVATE_PILOT = "0";
+    try {
+      const port = await start();
+      const headers = await authHeaders(port);
+      const workspace = emptyState();
+      workspace.organizations.push({ id: "org1", name: "Demo Co", website: "https://demo-invalid.example", domain: "demo-invalid.example", branch: "Main" });
+      await request(port, "PUT", "/api/bizdev", workspace, headers);
+      const result = await request(port, "POST", "/api/bizdev/research", { organizationId: "org1" }, headers);
+      expect(result.status).toBe(403);
+      expect(JSON.parse(result.body.toString())).toMatchObject({ activationRequired: true, liveExternalAccess: false });
+    } finally {
+      if (prior == null) delete process.env.MP_PRIVATE_PILOT;
+      else process.env.MP_PRIVATE_PILOT = prior;
+    }
+  });
+
   test("research on a reserved demo domain records unavailable evidence instead of fabricating findings", async () => {
     const port = await start();
     const headers = await authHeaders(port);
