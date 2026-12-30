@@ -487,6 +487,7 @@ function mountFleetAi(app, { policyStatus = () => ({}) } = {}) {
     res.json({ job: result || null });
   });
   app.post("/api/fleet-ai/worker/complete", express.json({ limit: "2mb" }), (req, res) => {
+    if (process.env.FLEET_AI_DEBUG === "1") console.error(`fleet-complete received job=${req.body?.jobId} bytes=${JSON.stringify(req.body || {}).length}`);
     if (!workerAuthorized(req)) {
       res.status(401).json({ error: "Fleet AI worker authentication failed." });
       return;
@@ -496,6 +497,7 @@ function mountFleetAi(app, { policyStatus = () => ({}) } = {}) {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    if (process.env.FLEET_AI_DEBUG === "1") console.error(`fleet-complete response job=${result.job.id} status=${result.job.status}`);
     res.json({ ok: true, job: { id: result.job.id, status: result.job.status } });
   });
 }

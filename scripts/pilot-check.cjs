@@ -134,6 +134,8 @@ async function main() {
     const anonymousFleet = await request(port, "GET", "/api/bizdev/fleet-status");
     const fleetStatus = json(await request(port, "GET", "/api/bizdev/fleet-status", null, headers));
     check("fleet-status-adapter-disabled", anonymousFleet.status === 401 && fleetStatus.enabled === false && fleetStatus.status === "disabled" && fleetStatus.endpointsRead === 0 && fleetStatus.endpointsRejected === 0 && !JSON.stringify(fleetStatus).match(/https?:\/\//), `anonymous HTTP ${anonymousFleet.status}; authenticated adapter ${fleetStatus.status}`);
+    const preflightProbe = json(await request(port, "GET", "/api/bizdev/prospect-discovery/preflight", null, headers));
+    check("prospect-preflight-endpoint", preflightProbe.preflight && Array.isArray(preflightProbe.preflight.checks) && preflightProbe.secretsRedacted === true && preflightProbe.deterministic === true && !JSON.stringify(preflightProbe).match(/https?:\/\//), `status=${preflightProbe.preflight?.status || "missing"}; checks=${preflightProbe.preflight?.checks?.length || 0}`);
 
     let workspace = logic.seedDemoState();
     workspace = await saveWorkspace(port, workspace, headers);
