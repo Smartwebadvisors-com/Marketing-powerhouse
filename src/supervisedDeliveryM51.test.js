@@ -198,3 +198,30 @@ test("target validation fails closed for edits, missing consent, suppression, st
   stale.workspace.approvals[0] = { ...stale.workspace.approvals[0], ...stale.workspace.outreachMessages[0].approvedSnapshot, approvalHash: stale.workspace.outreachMessages[0].approvalHash };
   expect(delivery.validateDeliveryTarget(stale.workspace, stale.workspace.outreachMessages[0]).reason).toBe("stale-approved-step-requires-review");
 });
+
+test("target validation enforces step order and configured sender identity", () => {
+  const prior = workspaceWithApprovedMessage();
+  prior.workspace.outreachMessages[0].step = 5;
+  prior.workspace.outreachMessages[0].approvedSnapshot = delivery.outreachSnapshot(prior.workspace.outreachMessages[0]);
+  prior.workspace.outreachMessages[0].approvalHash = delivery.outreachApprovalHash(prior.workspace.outreachMessages[0]);
+  prior.workspace.outreachMessages[0].idempotencyKey = delivery.outreachIdempotencyKey(prior.workspace.outreachMessages[0]);
+  prior.workspace.approvals[0] = { ...prior.workspace.approvals[0], ...prior.workspace.outreachMessages[0].approvedSnapshot, approvalHash: prior.workspace.outreachMessages[0].approvalHash };
+  expect(delivery.validateDeliveryTarget(prior.workspace, prior.workspace.outreachMessages[0]).reason).toBe("prior-confirmed-delivery-missing");
+
+  const sender = workspaceWithApprovedMessage();
+  process.env.MP_OUTREACH_DELIVERY_ENABLED = "1";
+  process.env.MP_OUTREACH_DELIVERY_ACTIVATION = delivery.ACTIVATION_PHRASE;
+  process.env.MP_OUTREACH_SENDER_EMAIL = "other@smartwebadvisors.example";
+  process.env.MP_OUTREACH_SENDER_NAME = "Larry";
+  process.env.MP_OUTREACH_MOCK_OUTBOX_PATH = path.join(os.tmpdir(), `m51-unused-${Date.now()}.jsonl`);
+  const blocked = delivery.deliverApprovedMessage(sender.workspace, {
+    messageId: sender.message.id,
+    approvalHash: sender.message.approvalHash,
+    recipient: sender.message.recipient,
+    subject: sender.message.subject,
+    body: sender.message.body,
+    confirmation: delivery.SEND_CONFIRMATION,
+  }, process.env);
+  expect(blocked.ok).toBe(false);
+  expect(blocked.reason).toBe("configured-sender-mismatch");
+});

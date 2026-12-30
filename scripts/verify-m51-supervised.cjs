@@ -149,6 +149,26 @@ async function main() {
     workspace.approvals[0] = { ...workspace.approvals[0], ...message.approvedSnapshot, approvalHash: message.approvalHash };
   });
   check("stale-approved-step-blocked", directStale.ok === false && directStale.reason === "stale-approved-step-requires-review", directStale.reason);
+  const directPriorMissing = directEdgeWorkspace((workspace) => {
+    const message = workspace.outreachMessages[0];
+    message.step = 5;
+    message.approvedSnapshot = delivery.outreachSnapshot(message);
+    message.approvalHash = delivery.outreachApprovalHash(message);
+    message.idempotencyKey = delivery.outreachIdempotencyKey(message);
+    workspace.approvals[0] = { ...workspace.approvals[0], ...message.approvedSnapshot, approvalHash: message.approvalHash };
+  });
+  check("followup-step-order-enforced", directPriorMissing.ok === false && directPriorMissing.reason === "prior-confirmed-delivery-missing", directPriorMissing.reason);
+  const senderMismatchSeed = seedWorkspace();
+  const senderEnv = {
+    ...process.env,
+    MP_OUTREACH_DELIVERY_ENABLED: "1",
+    MP_OUTREACH_DELIVERY_ACTIVATION: delivery.ACTIVATION_PHRASE,
+    MP_OUTREACH_SENDER_EMAIL: "other@smartwebadvisors.example",
+    MP_OUTREACH_SENDER_NAME: "Larry",
+    MP_OUTREACH_MOCK_OUTBOX_PATH: path.join(root, "unused-sender-mismatch.jsonl"),
+  };
+  const senderMismatch = delivery.deliverApprovedMessage(senderMismatchSeed.workspace, { messageId: senderMismatchSeed.message.id, approvalHash: senderMismatchSeed.message.approvalHash, recipient: senderMismatchSeed.message.recipient, subject: senderMismatchSeed.message.subject, body: senderMismatchSeed.message.body, confirmation: delivery.SEND_CONFIRMATION }, senderEnv);
+  check("configured-sender-identity-enforced", senderMismatch.ok === false && senderMismatch.reason === "configured-sender-mismatch" && !fs.existsSync(senderEnv.MP_OUTREACH_MOCK_OUTBOX_PATH), senderMismatch.reason);
 
   const access = createQueueAccess();
   access.enqueue({ idempotencyKey: "m51-retrieval-check", type: "prospect-source-retrieval", capability: "prospect-evidence-retrieval", payload: { fictional: true }, fictional: true }, startedAt);

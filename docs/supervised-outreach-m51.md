@@ -31,6 +31,8 @@ Immediately before mock delivery the server rechecks:
 - separate delivery enablement and exact activation phrase;
 - sender identity configuration and private-pilot `.example` address policy;
 - exact immutable approval snapshot and hash;
+- exact configured sender identity;
+- prior-step confirmed delivery before day 5 or day 12;
 - documented marketing consent basis and capture date;
 - suppression/unsubscribe state;
 - reply, opt-out, bounce, complaint, booking or conversion stop events;

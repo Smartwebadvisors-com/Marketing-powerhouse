@@ -135,6 +135,11 @@ function validateDeliveryTarget(workspace, message, now = new Date().toISOString
   const nowMs = Date.parse(now);
   if (!Number.isFinite(due) || due > nowMs) return { ok: false, status: 409, reason: "not-due" };
   if (nowMs - due > 14 * 86400000) return { ok: false, status: 409, reason: "stale-approved-step-requires-review" };
+  const priorStep = message.step === 5 ? 1 : message.step === 12 ? 5 : null;
+  if (priorStep) {
+    const prior = (workspace.outreachMessages || []).find((item) => item.organizationId === message.organizationId && item.step === priorStep);
+    if (!prior || prior.status !== "delivered") return { ok: false, status: 409, reason: "prior-confirmed-delivery-missing" };
+  }
   if ((workspace.outbox || []).some((entry) => entry.idempotencyKey === message.idempotencyKey && !["failed", "suppressed"].includes(entry.status))) return { ok: false, status: 409, reason: "already-queued-idempotent" };
   if ((workspace.deliveryLog || []).some((entry) => entry.idempotencyKey === message.idempotencyKey && entry.status === "delivered")) return { ok: false, status: 409, reason: "already-delivered-idempotent" };
   if ((message.attempts || 0) >= (message.maxAttempts || 2)) return { ok: false, status: 409, reason: "attempt-limit" };
@@ -149,6 +154,7 @@ function deliverApprovedMessage(workspace, input = {}, env = process.env, now = 
   const message = (workspace.outreachMessages || []).find((item) => item.id === clean(input.messageId));
   const target = validateDeliveryTarget(workspace, message, now);
   if (!target.ok) return { ...target, readiness };
+  if (normalizeEmail(env.MP_OUTREACH_SENDER_EMAIL) !== normalizeEmail(message.sender)) return { ok: false, status: 409, reason: "configured-sender-mismatch", readiness };
   if (clean(input.approvalHash) !== message.approvalHash) return { ok: false, status: 409, reason: "approval-hash-mismatch", readiness };
   if (normalizeEmail(input.recipient) !== normalizeEmail(message.recipient) || clean(input.subject) !== clean(message.subject) || clean(input.body) !== clean(message.body)) {
     return { ok: false, status: 409, reason: "operator-confirmed-copy-mismatch", readiness };
