@@ -47,7 +47,7 @@ In Discovery choose **Load fictional Allentown pilot**. It loads exactly three f
 - Steady Home Maintenance — no clearly visible after-hours intake for phone-led estimates.
 - Small Fix Remodeling — repair and remodel quote paths are not clearly separated.
 
-These are hypotheses only. The button does not approve sources, confirm permission, retrieve live websites, import rows or enable live activation. Review the boxes, save setup, preview, inspect evidence and explicitly select rows before import. Inline CSV remains single-preview-only by design; paste/reload it again after restart.
+These are hypotheses only. The button does not approve sources, confirm permission, retrieve live websites, import rows or enable live activation. Review the boxes and preview directly from the visible form (or save setup first for repeatable URL sources), inspect evidence and explicitly select rows before import. Inline CSV remains single-preview-only by design; paste/reload it again after restart.
 
 ## Windows private test outline
 
