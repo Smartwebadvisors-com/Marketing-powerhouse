@@ -151,6 +151,19 @@ describe("fleet AI queue", () => {
     expect(replay.job.status).toBe("succeeded");
   });
 
+  test("prospect retrieval can reuse terminal failure instead of hiding it behind endless retries", () => {
+    const store = emptyQueue();
+    const first = enqueueJob(store, { type: "prospect-source-retrieval", capability: "prospect-evidence-retrieval", payload: { a: 1 }, idempotencyKey: "prospect-terminal", maxAttempts: 1 }, "2026-01-01T00:00:00.000Z").job;
+    const leased = leaseJob(store, { workerId: "w1", capabilities: ["prospect-evidence-retrieval"] }, "2026-01-01T00:00:01.000Z");
+    completeJob(store, { jobId: first.id, leaseToken: leased.leaseToken, workerId: "w1", ok: false, error: "Cross-origin redirects are not trusted for prospect evidence retrieval." }, "2026-01-01T00:00:02.000Z");
+    const again = enqueueJob(store, { type: "prospect-source-retrieval", capability: "prospect-evidence-retrieval", payload: { a: 1 }, idempotencyKey: "prospect-terminal", reuseTerminalFailure: true }, "2026-01-01T00:00:04.000Z");
+    expect(again.duplicate).toBe(true);
+    expect(again.terminalFailure).toBe(true);
+    expect(again.job.id).toBe(first.id);
+    expect(again.job.status).toBe("failed");
+    expect(store.jobs.filter((job) => job.idempotencyKey.startsWith("prospect-terminal"))).toHaveLength(1);
+  });
+
   test("job-targeted leases do not claim older queued work", () => {
     const store = emptyQueue();
     const older = enqueueJob(store, { type: "chat", payload: { a: 1 }, idempotencyKey: "older" }, "2026-01-01T00:00:00.000Z").job;

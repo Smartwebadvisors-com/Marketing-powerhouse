@@ -1,4 +1,4 @@
-import { isSuppressed, isoNow, makeDraft, normalizeDomain, normalizeEmail, uid } from "./bizdevLogic";
+import { isSuppressed, isoNow, makeDraft, normalizeDomain, normalizeEmail, recommendedNext, scoreOrganization, uid } from "./bizdevLogic";
 
 export const OUTREACH_STATUSES = ["draft", "approved", "queued", "accepted", "delivered", "failed", "unknown", "suppressed"];
 export const OUTREACH_STOP_EVENTS = new Set(["reply", "optout", "bounce", "complaint", "booking", "conversion"]);
@@ -131,6 +131,10 @@ export function outreachEligibility(state, message, now = isoNow(), adapters = n
   if (stop) return { ok: false, final: true, reason: `${stop.type}-stop`, event: stop };
   if (["suppressed", "rejected", "booked", "converted"].includes(org.status)) return { ok: false, final: true, reason: `organization-${org.status}` };
   if (org.interested || org.reviewRequested) return { ok: false, final: true, reason: "reply-or-review-request-stop" };
+  const nextAction = recommendedNext(state, org, now);
+  if (!["warm-introduction", "prepare-assessment", "review-warm-draft", "review-draft"].includes(nextAction.nextActionKey)) {
+    return { ok: false, final: true, reason: `evidence-gate-${nextAction.nextActionKey || "insufficient"}` };
+  }
   const prior = priorMessage(state, message);
   if (prior && prior.status !== "delivered") return { ok: false, final: false, reason: "prior-confirmed-simulated-send-missing" };
   const due = Date.parse(message.scheduledFor || "") <= Date.parse(now);
@@ -188,6 +192,10 @@ export function createOutreachSequence(state, organizationId, now = isoNow()) {
     throw new Error("This business already has an active supervised outreach sequence.");
   }
   if (org.interested || org.reviewRequested) throw new Error("Interested or requested-review businesses go to the review lane, not an outreach sequence.");
+  const nextAction = recommendedNext(next, org, now);
+  if (!["warm-introduction", "prepare-assessment", "review-warm-draft", "review-draft"].includes(nextAction.nextActionKey)) {
+    throw new Error(`Cannot create outreach: ${nextAction.step}. A contact address or score alone never qualifies a buyer.`);
+  }
   const sender = "larry@smartwebadvisors.example";
   const probe = { organizationId, recipient: contact.email, sender, scheduledFor: now, step: 1, status: "draft", attempts: 0 };
   const eligibility = outreachEligibility(next, probe, now);
@@ -530,6 +538,17 @@ export function recordOutreachEvent(state, event, now = isoNow()) {
   audit(next, message || { organizationId }, `stop-${type}`, `${type} event recorded; all remaining follow-up is stopped`, now);
   emitLocalAdapters(next, message || { organizationId }, `outreach-${type}`, record.detail, null, now);
   return next;
+}
+
+export function outreachEligibleOrganizations(state, now = isoNow()) {
+  const activeByOrg = new Set((state.outreachMessages || []).filter((item) => !["failed", "suppressed"].includes(item.status)).map((item) => item.organizationId));
+  return (state.organizations || []).filter((org) => {
+    const score = scoreOrganization(state, org);
+    const decision = recommendedNext(state, org, now);
+    const contactReady = (state.contacts || []).some((contact) => contact.organizationId === org.id && contact.email);
+    const laneAllowed = ["warm-introduction", "review-warm-draft", "prepare-assessment", "prepare-requested-review", "review-draft"].includes(decision.nextActionKey);
+    return contactReady && !score.blocked && !org.interested && !org.reviewRequested && !activeByOrg.has(org.id) && laneAllowed;
+  });
 }
 
 export function outreachFunnelMetrics(state) {

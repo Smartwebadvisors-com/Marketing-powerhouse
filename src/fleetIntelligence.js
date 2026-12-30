@@ -7,6 +7,8 @@ import {
   isSuppressed,
   isExcluded,
 } from "./bizdevLogic";
+import prospectQualification from "./prospectQualification.mjs";
+import prospectSourcesCore from "./prospectSourcesCore.mjs";
 
 function compact(value) {
   return String(value || "").trim();
@@ -460,23 +462,37 @@ export function analyzeFleetCandidateEvidence(candidate) {
   if (evidence.some((item) => item.unsupported)) { score -= 20; reasons.push("unsupported causal/superiority claims are excluded"); }
   if (!supported.length) reasons.push("no supported reportable evidence remains");
   score = Math.max(0, Math.min(100, score));
+  const supportedOpportunity = supported.some((item) => prospectSourcesCore.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
+  const evidenceAges = evidence.map((item) => Number.isFinite(Number(item.observedDaysAgo)) ? Number(item.observedDaysAgo) : prospectQualification.evidenceAgeDays(item.observedAt));
+  const stale = evidence.length > 0 && Math.min(...evidenceAges, Infinity) > 90;
+  const decision = prospectQualification.decideProspectNext({
+    referralPartner: candidate.referralPartner,
+    supportedOpportunity,
+    missingEvidence: !supportedOpportunity,
+    evidenceStale: stale,
+    conflictingEvidence: conflicts.length > 0,
+    score,
+    humanReviewed: false,
+  });
   return {
     evidence,
     gaps,
     conflicts,
     supportedEvidenceCount: supported.length,
     unsupportedEvidenceCount: evidence.filter((item) => item.unsupported).length,
+    supportedOpportunity,
+    evidenceStrength: supportedOpportunity && !stale && !conflicts.length ? "supported" : supported.length ? "limited" : "missing",
+    evidenceStale: stale,
     researchPriorityScore: score,
     rankingReasons: reasons,
     qualificationStatus: "unverified-research-only",
-    qualificationNote: "Research priority is not verified interest, sales qualification or permission to contact.",
-    nextAction: conflicts.length
-      ? "Reconcile conflicting source dates before importing or drafting."
-      : !supported.length
-        ? "Collect supported evidence before importing or drafting."
-        : score >= 60
-          ? "Review explicitly, then import only if the fit is real; prepare a complimentary review before any draft."
-          : "Keep as low-priority research; do not fill quota with weak prospects.",
+    qualificationNote: "Research priority is not verified interest, sales qualification or permission to contact. A contact address or score alone never qualifies a buyer.",
+    buyerIntent: decision.buyerIntent,
+    salesQualification: decision.salesQualification,
+    nextActionKey: decision.nextActionKey,
+    contactQualifiesBuyer: false,
+    scoreQualifiesBuyer: false,
+    nextAction: decision.step,
   };
 }
 

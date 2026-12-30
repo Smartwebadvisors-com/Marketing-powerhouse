@@ -104,6 +104,9 @@ test('explicit approval is required before import and imported candidates connec
   expect(review.sections.join('\n')).toMatch(/request-a-call action appears after several long sections/);
   const draft = makeDraft(org, state.evidence.find((item) => item.organizationId === org.id));
   expect(draft.body).toMatch(/request-a-call action appears/);
+  expect(() => createOutreachSequence(state, org.id, NOW)).toThrow(/Review the supported opportunity/);
+  org.evidenceReviewedAt = NOW;
+  org.evidenceReviewedBy = "operator test evidence review";
   const outreach = createOutreachSequence(state, org.id, NOW);
   expect(outreach.outreachMessages).toHaveLength(3);
   expect(outreach.outreachMessages[0].status).toBe('draft');
@@ -159,7 +162,7 @@ test('evidence analyzer excludes unsupported causal claims rather than treating 
   const analysis = analyzeFleetCandidateEvidence(fixture);
   expect(analysis.unsupportedEvidenceCount).toBe(1);
   expect(analysis.supportedEvidenceCount).toBe(0);
-  expect(analysis.nextAction).toMatch(/Collect supported evidence/);
+  expect(analysis.nextAction).toBe("Collect evidence");
 });
 
 test('fixture filters do not relabel canonical businesses into unrelated industries or geographies', () => {

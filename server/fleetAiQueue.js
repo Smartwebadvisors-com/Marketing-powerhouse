@@ -184,6 +184,10 @@ function enqueueJob(store, input = {}, now = new Date().toISOString()) {
   const matching = store.jobs.filter((job) => job.idempotencyKey === idempotencyKey || job.idempotencyKey.startsWith(`${idempotencyKey}:retry:`));
   const existing = matching.find((job) => ACTIVE_STATUSES.has(job.status)) || matching.find((job) => job.status === "succeeded");
   if (existing) return { job: existing, duplicate: true };
+  if (input.reuseTerminalFailure === true) {
+    const terminal = matching.find((job) => ["failed", "cancelled"].includes(job.status));
+    if (terminal) return { job: terminal, duplicate: true, terminalFailure: true };
+  }
   let effectiveKey = idempotencyKey;
   if (matching.some((job) => ["failed", "cancelled"].includes(job.status))) {
     effectiveKey = `${idempotencyKey}:retry:${matching.length + 1}`;
@@ -271,11 +275,13 @@ function completeJob(store, completion = {}, now = new Date().toISOString()) {
     job.status = "succeeded";
     job.completedAt = now;
     job.result = completion.result && typeof completion.result === "object" ? completion.result : {};
-    const qualityReview = reviewAiOutput(job.result, job.capability);
+    const qualityReview = job.capability === "prospect-evidence-retrieval"
+      ? { status: "not-applicable-deterministic-retrieval", findings: [], checkedAt: now, gate: "deterministic-no-ai-output" }
+      : reviewAiOutput(job.result, job.capability);
     job.result = { ...job.result, qualityReview };
     job.route = completion.route && typeof completion.route === "object" ? completion.route : null;
     job.model = compact(completion.model);
-    job.error = qualityReview.status === "passed" ? "" : `quality review required: ${qualityReview.findings.join("; ")}`;
+    job.error = qualityReview.status === "passed" || qualityReview.status === "not-applicable-deterministic-retrieval" ? "" : `quality review required: ${qualityReview.findings.join("; ")}`;
     audit(store, "job-succeeded", { jobId: job.id, workerId: job.workerId, model: job.model, quality: qualityReview.status }, now);
   } else {
     const error = compact(completion.error) || "worker failed";

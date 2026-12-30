@@ -385,6 +385,10 @@ const styles = {
     fontWeight: 600,
     cursor: "pointer",
     fontSize: 13,
+    minHeight: 44,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
   },
   btnGhost: {
     background: "transparent",
@@ -394,6 +398,10 @@ const styles = {
     borderRadius: 8,
     cursor: "pointer",
     fontSize: 13,
+    minHeight: 44,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
   },
   card: {
     background: COLORS.card,

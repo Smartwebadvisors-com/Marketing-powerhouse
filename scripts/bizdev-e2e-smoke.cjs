@@ -73,6 +73,8 @@ check("fictional discovery imports selected sources", discovery.run.imported >= 
 check("deduplication is enforced", discovery.run.skippedDuplicates >= 1, `${discovery.run.skippedDuplicates} duplicate rows skipped`);
 const lead = state.organizations.find((org) => org.name === "Riverbend Plumbing");
 check("discovered lead is fictional", Boolean(lead && lead.domain.endsWith(".example")), lead?.domain || "missing");
+lead.evidenceReviewedAt = NOW;
+lead.evidenceReviewedBy = "smoke operator evidence review";
 const score = logic.scoreOrganization(state, lead);
 check("lead ranking is explainable and not sales qualification", score.components.length >= 5 && /not sales qualification/.test(score.note), `${score.total}/100`);
 
