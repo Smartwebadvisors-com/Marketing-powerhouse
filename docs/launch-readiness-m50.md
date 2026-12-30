@@ -4,7 +4,7 @@ Milestone 5.0 adds a minimal public health endpoint, an authenticated launch-rea
 
 ## What the server verifies
 
-`GET /api/health` is intentionally public and minimal: service name, liveness and time only. It contains no workspace data, local paths, model endpoints, tokens or provider details.
+`GET /api/health` is intentionally public and minimal: service name, liveness/status and time only. It contains no workspace data, local paths, model endpoints, tokens or provider details.
 
 `GET /api/bizdev/launch-readiness` requires the operator session. It reports:
 

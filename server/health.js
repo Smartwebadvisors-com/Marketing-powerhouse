@@ -5,8 +5,6 @@ function mountHealth(app) {
       status: "up",
       service: "marketing-powerhouse",
       time: new Date().toISOString(),
-      public: true,
-      detail: "Minimal liveness response only; detailed readiness requires operator authentication.",
     });
   });
 }

@@ -2201,7 +2201,7 @@ export default function BusinessDevelopment() {
         <p><code>npm run build</code></p>
         <p><code>npm run smoke:bizdev</code></p>
         <p><code>npm run verify:m45</code>, <code>npm run verify:m46</code>, then <code>npm run verify:m50</code> for repeatable isolated worker, customer-journey and launch-readiness checks.</p>
-        <p><code>PILOT_ROOT=/tmp/swa-pilot MP_PLUGIN_PATH=&lt;authorized-local-path&gt; BGA_RUNTIME_PATH=&lt;authorized-local-path&gt; node scripts/pilot-check.cjs</code></p>
+        <p><code>PILOT_ROOT=&lt;disposable-pilot-folder&gt; MP_PLUGIN_PATH=&lt;authorized-local-path&gt; BGA_RUNTIME_PATH=&lt;authorized-local-path&gt; node scripts/pilot-check.cjs</code></p>
         <p><code>npm start</code>, sign in locally, open Business Development, then run the fictional discovery → assessment → simulated outreach → consultation → mock checkout smoke path.</p>
       </div>
     </section> : null}
