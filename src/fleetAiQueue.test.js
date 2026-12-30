@@ -113,6 +113,11 @@ describe("fleet AI queue", () => {
     expect(failed.ok).toBe(true);
     expect(queued.status).toBe("queued");
     expect(queued.error).toBe("local model unavailable");
+    expect(store.workers[0]).toMatchObject({ workerId: "worker-a", registeredAt: "2026-02-03T14:01:00.000Z", lastFailureAt: "2026-02-03T14:02:00.000Z", lastFailureReason: "local model unavailable" });
+    const retryLease = leaseJob(store, { workerId: "worker-a", capabilities: ["text-generation"] }, "2026-02-03T14:03:00.000Z");
+    const completed = completeJob(store, { jobId: queued.id, leaseToken: retryLease.leaseToken, workerId: "worker-a", ok: true, result: { content: [{ type: "text", text: "grounded fictional answer" }] } }, "2026-02-03T14:04:00.000Z");
+    expect(completed.ok).toBe(true);
+    expect(store.workers[0]).toMatchObject({ lastSuccessAt: "2026-02-03T14:04:00.000Z", lastSuccessJobId: queued.id, lastFailureReason: "" });
   });
 
   test("rejects workers that declare a public inference port", () => {
@@ -207,6 +212,12 @@ describe("fleet AI worker endpoints", () => {
     const denied = await requestJson(port, "/api/fleet-ai/worker/poll", { workerId: "w1", capabilities: ["text-generation"] });
     expect(denied.status).toBe(401);
 
+    const deniedHeartbeat = await requestJson(port, "/api/fleet-ai/worker/heartbeat", { workerId: "w1", capabilities: ["text-generation"] });
+    expect(deniedHeartbeat.status).toBe(401);
+    const heartbeat = await requestJson(port, "/api/fleet-ai/worker/heartbeat", { workerId: "w1", capabilities: ["text-generation"], models: ["qwen2.5:7b-instruct"], privateNetwork: true }, "test-worker-token");
+    expect(heartbeat.status).toBe(200);
+    expect(JSON.parse(heartbeat.body)).toMatchObject({ ok: true, workerId: "w1" });
+
     const enqueued = await requestJson(port, "/api/fleet-ai/jobs", { type: "chat", capability: "text-generation", payload: { prompt: "fictional example.test" } });
     expect(enqueued.status).toBe(201);
     const first = await requestJson(port, "/api/fleet-ai/worker/poll", { workerId: "w1", capabilities: ["text-generation"], privateNetwork: true }, "test-worker-token");
@@ -219,6 +230,9 @@ describe("fleet AI worker endpoints", () => {
     expect(stale.status).toBe(409);
     const complete = await requestJson(port, "/api/fleet-ai/worker/complete", { jobId: job.id, leaseToken: job.leaseToken, workerId: "w1", ok: true, result: { content: [{ text: "done" }] }, route: { provider: "fleet-worker-self-hosted" }, model: "qwen2.5:7b-instruct" }, "test-worker-token");
     expect(complete.status).toBe(200);
+    const store = readQueue(process.env.FLEET_AI_QUEUE_PATH);
+    expect(store.workers.find((worker) => worker.workerId === "w1")).toMatchObject({ lastSuccessJobId: job.id, models: ["qwen2.5:7b-instruct"] });
+    expect(store.events.some((event) => event.type === "worker-registered")).toBe(true);
   });
 });
 });

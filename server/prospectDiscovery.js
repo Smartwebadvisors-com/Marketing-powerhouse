@@ -629,8 +629,14 @@ function workerDiagnosticRows(queue, now) {
       retryLimit: worker.retryLimit ?? 2,
       modelError: worker.modelError || "",
       routePolicy: worker.routePolicy || "unverified",
-      actualModelUsed: completedByWorker?.model || "none completed",
-      actualModelCompletedAt: completedByWorker?.completedAt || "",
+      registeredAt: worker.registeredAt || "",
+      lastSuccessAt: worker.lastSuccessAt || "",
+      lastSuccessJobId: worker.lastSuccessJobId || "",
+      lastFailureAt: worker.lastFailureAt || "",
+      lastFailureReason: worker.lastFailureReason || "",
+      actionableFailure: worker.modelError || worker.lastFailureReason || (heartbeatStatus === "fresh" ? "" : "Start or recover the outbound-polling worker; queued jobs remain safe."),
+      actualModelUsed: completedByWorker?.model || worker.lastSuccessJobId && (queue.jobs || []).find((job) => job.id === worker.lastSuccessJobId)?.model || "none completed",
+      actualModelCompletedAt: completedByWorker?.completedAt || worker.lastSuccessAt || "",
     };
   });
 }

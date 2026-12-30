@@ -111,7 +111,12 @@ function sanitizeQueue(input) {
       capabilities: Array.isArray(worker.capabilities) ? worker.capabilities.map(compact).filter(Boolean).slice(0, 30) : [],
       models: Array.isArray(worker.models) ? worker.models.map(compact).filter(Boolean).slice(0, 30) : [],
       maxConcurrent: intInRange(worker.maxConcurrent, 1, 1, 8),
+      registeredAt: compact(worker.registeredAt),
       lastSeenAt: compact(worker.lastSeenAt),
+      lastSuccessAt: compact(worker.lastSuccessAt),
+      lastSuccessJobId: compact(worker.lastSuccessJobId),
+      lastFailureAt: compact(worker.lastFailureAt),
+      lastFailureReason: compact(worker.lastFailureReason),
       routePolicy: compact(worker.routePolicy) || "declared-self-hosted",
       modelInterface: compact(worker.modelInterface),
       timeoutMs: intInRange(worker.timeoutMs, 120000, 1000, 180000),
@@ -223,17 +228,18 @@ function workerCapabilities(worker) {
   return new Set((Array.isArray(worker.capabilities) ? worker.capabilities : []).map(compact).filter(Boolean));
 }
 
-function leaseJob(store, workerInput = {}, now = new Date().toISOString(), leaseMs = 120000) {
-  recoverExpiredLeases(store, now);
-  if (store.paused) return null;
-  const workerId = compact(workerInput.workerId);
-  if (!workerId) return null;
-  const worker = {
-    workerId,
-    capabilities: Array.isArray(workerInput.capabilities) ? workerInput.capabilities.map(compact).filter(Boolean) : [],
-    models: Array.isArray(workerInput.models) ? workerInput.models.map(compact).filter(Boolean) : [],
+function workerRegistration(workerInput = {}, now = new Date().toISOString(), existingWorker = null) {
+  return {
+    workerId: compact(workerInput.workerId),
+    capabilities: Array.isArray(workerInput.capabilities) ? workerInput.capabilities.map(compact).filter(Boolean) : (existingWorker?.capabilities || []),
+    models: Array.isArray(workerInput.models) ? workerInput.models.map(compact).filter(Boolean) : (existingWorker?.models || []),
     maxConcurrent: intInRange(workerInput.maxConcurrent, 1, 1, 8),
+    registeredAt: existingWorker?.registeredAt || compact(workerInput.registeredAt) || now,
     lastSeenAt: now,
+    lastSuccessAt: existingWorker?.lastSuccessAt || compact(workerInput.lastSuccessAt),
+    lastSuccessJobId: existingWorker?.lastSuccessJobId || compact(workerInput.lastSuccessJobId),
+    lastFailureAt: existingWorker?.lastFailureAt || compact(workerInput.lastFailureAt),
+    lastFailureReason: existingWorker?.lastFailureReason || compact(workerInput.lastFailureReason),
     routePolicy: compact(workerInput.routePolicy) || "declared-self-hosted",
     modelInterface: compact(workerInput.modelInterface),
     timeoutMs: intInRange(workerInput.timeoutMs, 120000, 1000, 180000),
@@ -242,9 +248,29 @@ function leaseJob(store, workerInput = {}, now = new Date().toISOString(), lease
     privateNetwork: workerInput.privateNetwork !== false,
     publicInferencePortExposed: Boolean(workerInput.publicInferencePortExposed),
   };
+}
+
+function upsertWorkerHeartbeat(store, workerInput = {}, now = new Date().toISOString()) {
+  const workerId = compact(workerInput.workerId);
+  if (!workerId) return null;
   const existingWorker = store.workers.find((item) => item.workerId === workerId);
-  if (existingWorker) Object.assign(existingWorker, worker);
-  else store.workers.unshift(worker);
+  const worker = workerRegistration(workerInput, now, existingWorker);
+  if (!existingWorker) {
+    store.workers.unshift(worker);
+    audit(store, "worker-registered", { workerId, capabilities: worker.capabilities }, now);
+  } else {
+    Object.assign(existingWorker, worker);
+  }
+  return worker;
+}
+
+function leaseJob(store, workerInput = {}, now = new Date().toISOString(), leaseMs = 120000) {
+  recoverExpiredLeases(store, now);
+  if (store.paused) return null;
+  const workerId = compact(workerInput.workerId);
+  if (!workerId) return null;
+  const worker = upsertWorkerHeartbeat(store, workerInput, now);
+  if (!worker) return null;
   if (worker.publicInferencePortExposed) {
     audit(store, "worker-rejected-public-inference-port", { workerId }, now);
     return null;
@@ -267,6 +293,20 @@ function leaseJob(store, workerInput = {}, now = new Date().toISOString(), lease
   job.updatedAt = now;
   audit(store, "job-leased", { jobId: job.id, workerId, attempt: job.attempts }, now);
   return job;
+}
+
+function recordWorkerOutcome(store, workerId, outcome, now) {
+  const worker = store.workers.find((item) => item.workerId === compact(workerId));
+  if (!worker) return;
+  worker.lastSeenAt = now;
+  if (outcome.ok) {
+    worker.lastSuccessAt = now;
+    worker.lastSuccessJobId = compact(outcome.jobId);
+    worker.lastFailureReason = "";
+  } else {
+    worker.lastFailureAt = now;
+    worker.lastFailureReason = compact(outcome.error, 240);
+  }
 }
 
 function completeJob(store, completion = {}, now = new Date().toISOString()) {
@@ -306,6 +346,7 @@ function completeJob(store, completion = {}, now = new Date().toISOString()) {
     }
     job.workerId = "";
   }
+  recordWorkerOutcome(store, completion.workerId, { ok: completion.ok !== false, jobId: job.id, error: compact(completion.error) || job.error }, now);
   return { ok: true, job };
 }
 
@@ -391,7 +432,16 @@ function publicQueueStatus(store, policy = {}) {
       succeeded: store.jobs.filter((job) => job.status === "succeeded").length,
       failed: store.jobs.filter((job) => job.status === "failed").length,
     },
-    workers: store.workers.map((worker) => ({ ...worker })),
+    workers: store.workers.map((worker) => {
+      const seenMs = Date.parse(worker.lastSeenAt || "");
+      const heartbeatAgeSeconds = Number.isFinite(seenMs) ? Math.max(0, Math.round((Date.now() - seenMs) / 1000)) : null;
+      return {
+        ...worker,
+        heartbeatAgeSeconds,
+        heartbeatStatus: heartbeatAgeSeconds == null ? "missing" : heartbeatAgeSeconds <= 300 ? "fresh" : heartbeatAgeSeconds <= 1800 ? "stale" : "offline",
+        activeJobs: store.jobs.filter((job) => job.status === "leased" && job.workerId === worker.workerId).length,
+      };
+    }),
     schedules: store.schedules.map((schedule) => ({ ...schedule, payload: undefined })),
     recentJobs: store.jobs.slice(0, 20).map((job) => ({ id: job.id, type: job.type, capability: job.capability, status: job.status, attempts: job.attempts, createdAt: job.createdAt, completedAt: job.completedAt, model: job.model, fictional: job.fictional, error: job.error })),
     events: store.events.slice(-30),
@@ -407,8 +457,10 @@ function workerToken() {
 function workerAuthorized(req) {
   const expected = workerToken();
   if (!expected) return false;
-  const header = req.headers.authorization || "";
-  return header === `Bearer ${expected}`;
+  const header = String(req.headers.authorization || "");
+  const wanted = `Bearer ${expected}`;
+  if (header.length !== wanted.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(header), Buffer.from(wanted));
 }
 
 function createQueueAccess(file = queuePath()) {
@@ -485,6 +537,19 @@ function mountFleetAi(app, { policyStatus = () => ({}) } = {}) {
     const { payload, leaseToken, ...safeJob } = job;
     res.json({ job: safeJob });
   });
+  app.post("/api/fleet-ai/worker/heartbeat", express.json({ limit: "100kb" }), (req, res) => {
+    if (!workerAuthorized(req)) {
+      res.status(401).json({ error: "Fleet AI worker authentication failed." });
+      return;
+    }
+    const { result } = access().mutate((store) => upsertWorkerHeartbeat(store, req.body || {}, nowIso()));
+    if (!result) {
+      res.status(400).json({ error: "workerId is required." });
+      return;
+    }
+    res.json({ ok: true, workerId: result.workerId, registeredAt: result.registeredAt, lastSeenAt: result.lastSeenAt, capabilities: result.capabilities });
+  });
+
   app.post("/api/fleet-ai/worker/poll", express.json({ limit: "100kb" }), (req, res) => {
     if (!workerAuthorized(req)) {
       res.status(401).json({ error: "Fleet AI worker authentication failed." });
@@ -521,6 +586,7 @@ module.exports = {
   recoverExpiredLeases,
   runDueSchedules,
   configureSchedule,
+  upsertWorkerHeartbeat,
   publicQueueStatus,
   createQueueAccess,
   mountFleetAi,

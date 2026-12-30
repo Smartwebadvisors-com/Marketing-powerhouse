@@ -87,6 +87,7 @@ describe("Milestone 5.1 supervised delivery controls", () => {
     delete process.env.MP_OUTREACH_SENDER_EMAIL;
     delete process.env.MP_OUTREACH_SENDER_NAME;
     delete process.env.MP_OUTREACH_MOCK_OUTBOX_PATH;
+    delete process.env.MP_OUTREACH_KILL_SWITCH;
   });
 
   afterAll(async () => {
@@ -102,7 +103,8 @@ describe("Milestone 5.1 supervised delivery controls", () => {
     expect(status.status).toBe(200);
     const readiness = JSON.parse(status.body);
     expect(readiness.deliverable).toBe(false);
-    expect(readiness.externalDeliveryImplemented).toBe(false);
+    expect(readiness.externalDeliveryImplemented).toBe(true);
+    expect(readiness.externalDeliveryPermittedInCurrentMode).toBe(false);
     expect(readiness.checks.find((item) => item.id === "automatic-send").status).toBe("pass");
     const attempt = await request(port, "POST", "/api/bizdev/outreach-deliver", {
       messageId: approvedMessage.id,
@@ -115,6 +117,20 @@ describe("Milestone 5.1 supervised delivery controls", () => {
     expect(attempt.status).toBe(403);
     expect(attempt.body).toMatch(/delivery-controls-blocked/);
     expect(fs.existsSync(path.join(dir, "mock-outbox.jsonl"))).toBe(false);
+  });
+
+  test("server kill switch blocks even fully configured mock delivery", async () => {
+    process.env.MP_OUTREACH_DELIVERY_ENABLED = "1";
+    process.env.MP_OUTREACH_DELIVERY_ACTIVATION = delivery.ACTIVATION_PHRASE;
+    process.env.MP_OUTREACH_SENDER_EMAIL = "larry@smartwebadvisors.example";
+    process.env.MP_OUTREACH_SENDER_NAME = "Larry";
+    process.env.MP_OUTREACH_MOCK_OUTBOX_PATH = path.join(dir, "mock-outbox.jsonl");
+    process.env.MP_OUTREACH_KILL_SWITCH = "1";
+    const status = await request(port, "GET", "/api/bizdev/outreach-delivery-status", null, { Cookie: cookie });
+    const readiness = JSON.parse(status.body);
+    expect(readiness.deliverable).toBe(false);
+    expect(readiness.killSwitchActive).toBe(true);
+    expect(readiness.checks.find((item) => item.id === "kill-switch").status).toBe("blocked");
   });
 
   test("enabled mock delivery requires exact copy and writes only local mock output with redacted audit", async () => {

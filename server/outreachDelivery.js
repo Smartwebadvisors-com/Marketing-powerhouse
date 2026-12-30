@@ -83,6 +83,7 @@ function verificationFor(workspace, config, nowMs = Date.now()) {
 function deliveryReadiness(workspace, env = process.env) {
   const enabled = env.MP_OUTREACH_DELIVERY_ENABLED === "1";
   const activation = env.MP_OUTREACH_DELIVERY_ACTIVATION === ACTIVATION_PHRASE;
+  const killSwitch = env.MP_OUTREACH_KILL_SWITCH === "1";
   const senderEmail = normalizeEmail(env.MP_OUTREACH_SENDER_EMAIL || "");
   const senderName = clean(env.MP_OUTREACH_SENDER_NAME || "");
   const mockPath = clean(env.MP_OUTREACH_MOCK_OUTBOX_PATH || "");
@@ -120,6 +121,7 @@ function deliveryReadiness(workspace, env = process.env) {
     { id: "delivery-adapter", status: adapterReady ? "pass" : "blocked", detail: adapterDetail },
     { id: "unsubscribe-handling", status: "pass", detail: "Approved copy must retain reply-no-or-unsubscribe instructions; reply/opt-out/bounce/booking events stop future steps before dispatch." },
     { id: "automatic-send", status: "pass", detail: "No startup job, schedule or activation hook sends; only a separate deliberate POST can attempt delivery." },
+    { id: "kill-switch", status: killSwitch ? "blocked" : "pass", detail: killSwitch ? "MP_OUTREACH_KILL_SWITCH=1 blocks every delivery attempt immediately." : "No server kill switch is active." },
   ];
   return {
     enabled,
@@ -131,7 +133,10 @@ function deliveryReadiness(workspace, env = process.env) {
     redacted: true,
     requiredActivationPhrase: ACTIVATION_PHRASE,
     requiredSendConfirmation: SEND_CONFIRMATION,
-    externalDeliveryImplemented: false,
+    externalDeliveryImplemented: true,
+    externalDeliveryPermittedInCurrentMode: !fictionalPilot && env.MP_OUTREACH_LIVE_TRANSPORT_ENABLED === "1",
+    adapterCapability: smtpSelected ? "production-capable-smtp-disabled-unless-verified-and-authorized" : mockPath ? "isolated-mock-file" : "none",
+    killSwitchActive: killSwitch,
     smtpTransportImplemented: true,
     smtpConfigured: smtpSelected && smtp.configured,
     smtpVerified: smtpSelected && verification.fresh,

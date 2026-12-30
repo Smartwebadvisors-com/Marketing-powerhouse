@@ -98,7 +98,7 @@ function privatePilotEnv(env = process.env) {
 }
 
 async function pinnedRetrievalDispatcher(url, env) {
-  if (privatePilotEnv(env) || String(env.MP_ALLOW_LIVE_PROSPECT_RETRIEVAL || "0") !== "1") return null;
+  if (privatePilotEnv(env) || String(env.MP_ALLOW_LIVE_PROSPECT_RETRIEVAL || "0") !== "1" || String(env.MP_LIVE_DISCOVERY_ENABLED || "0") !== "1") return null;
   const addresses = await resolvePublicAddresses(url);
   return pinnedDispatcher(url, addresses);
 }
@@ -107,7 +107,7 @@ async function fetchPermitted(url, env, fetchImpl, options = {}) {
   const common = {
     fetchImpl,
     privatePilot: privatePilotEnv(env),
-    allowPublicLive: String(env.MP_ALLOW_LIVE_PROSPECT_RETRIEVAL || "0") === "1",
+    allowPublicLive: String(env.MP_ALLOW_LIVE_PROSPECT_RETRIEVAL || "0") === "1" && String(env.MP_LIVE_DISCOVERY_ENABLED || "0") === "1",
     maxBytes: options.maxBytes || 128 * 1024,
     timeoutMs: options.timeoutMs || 4000,
     throttleState: options.throttleState,
@@ -350,24 +350,31 @@ async function pollOnce(env = process.env, fetchImpl = fetch) {
     detected = { ok: false, interface: "model-unavailable", models: [], capabilities: ["prospect-evidence-retrieval"], modelError: modelUnavailable };
   }
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${cfg.token}` };
+  const registration = {
+    workerId: cfg.workerId,
+    capabilities: detected.capabilities,
+    models: detected.models,
+    maxConcurrent: cfg.maxConcurrent,
+    privateNetwork: true,
+    publicInferencePortExposed: false,
+    routePolicy: `${detected.interface}-self-hosted`,
+    modelInterface: detected.interface,
+    timeoutMs: cfg.timeoutMs,
+    retryLimit: cfg.retryLimit,
+    modelError: detected.modelError || "",
+  };
   let lease;
   try {
+    const heartbeat = await fetchJson(`${cfg.serverUrl}/api/fleet-ai/worker/heartbeat`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(registration),
+    }, 10000, fetchImpl);
+    if (!heartbeat.ok) return { ok: false, error: `worker heartbeat failed with HTTP ${heartbeat.status}` };
     lease = await fetchJson(`${cfg.serverUrl}/api/fleet-ai/worker/poll`, {
       method: "POST",
       headers,
-      body: JSON.stringify({
-        workerId: cfg.workerId,
-        capabilities: detected.capabilities,
-        models: detected.models,
-        maxConcurrent: cfg.maxConcurrent,
-        privateNetwork: true,
-        publicInferencePortExposed: false,
-        routePolicy: `${detected.interface}-self-hosted`,
-        modelInterface: detected.interface,
-        timeoutMs: cfg.timeoutMs,
-        retryLimit: cfg.retryLimit,
-        modelError: detected.modelError || "",
-      }),
+      body: JSON.stringify(registration),
     }, 10000, fetchImpl);
   } catch (error) {
     return { ok: false, error: `${modelUnavailable ? `${modelUnavailable}; ` : ""}worker control poll failed: ${error.message}` };

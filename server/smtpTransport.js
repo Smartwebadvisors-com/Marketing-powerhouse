@@ -74,6 +74,7 @@ class SmtpSession {
     this.lineBuffer = [];
     this.queue = [];
     this.timer = null;
+    this.authMechanisms = new Set();
   }
 
   async connect() {
@@ -171,6 +172,12 @@ class SmtpSession {
 
   async authenticate() {
     if (!this.config.username) return;
+    if (this.authMechanisms.has("PLAIN")) {
+      const payload = Buffer.concat([Buffer.from([0]), Buffer.from(this.config.username, "utf8"), Buffer.from([0]), Buffer.from(this.config.password, "utf8")]).toString("base64");
+      await this.command(`AUTH PLAIN ${payload}`, 235);
+      return;
+    }
+    if (!this.authMechanisms.has("LOGIN")) throw new Error("SMTP server does not advertise AUTH PLAIN or LOGIN");
     await this.command("AUTH LOGIN", 334);
     await this.command(base64(this.config.username), 334);
     await this.command(base64(this.config.password), 235);
@@ -178,14 +185,16 @@ class SmtpSession {
 
   async prepare() {
     await this.connect();
-    const ehlo = await this.command(`EHLO smartwebadvisors.local`, 250);
+    let ehlo = await this.command(`EHLO smartwebadvisors.local`, 250);
     const supportsStarttls = ehlo.lines.some((line) => /^250[ -]STARTTLS(?:\s|$)/i.test(line));
     let tlsActive = this.config.secure;
     if (!this.config.secure && this.config.starttls && supportsStarttls) {
       await this.upgradeToTls();
       tlsActive = true;
-      await this.command(`EHLO smartwebadvisors.local`, 250);
+      ehlo = await this.command(`EHLO smartwebadvisors.local`, 250);
     }
+    const authLine = ehlo.lines.find((line) => /^250[ -]AUTH(?:\s|=)/i.test(line)) || "";
+    authLine.replace(/^250[ -]AUTH(?:\s|=)?/i, "").split(/\s+/).map((item) => item.trim().toUpperCase()).filter(Boolean).forEach((item) => this.authMechanisms.add(item));
     if (!tlsActive && !this.config.loopbackOrPrivate && !this.config.allowPlaintext) {
       throw new Error("SMTP transport refused plaintext external delivery; enable STARTTLS/TLS or use an isolated private test sink");
     }

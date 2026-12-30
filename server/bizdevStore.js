@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const express = require("express");
+const crypto = require("crypto");
 const { verifySession, COOKIE } = require("./studio");
 const { validateRecord, capabilities, generateReport, intakeRecord, calculate } = require("./bgaAdapter");
 const mpAdapter = require("./mpAdapter");
@@ -14,6 +15,13 @@ const { validateNewDraftGate, validateNewOutreachGate, validateNewComplimentaryA
 const { privatePilotEnabled } = require("./zeroAiPolicy");
 
 const VERSION = 1;
+
+function bearerTokenMatches(header, expected) {
+  const supplied = String(header || "");
+  const wanted = `Bearer ${String(expected || "")}`;
+  if (!expected || supplied.length !== wanted.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(wanted));
+}
 
 function storageMode() {
   return process.env.BIZDEV_DEMO === "0" ? "live" : "demo";
@@ -706,8 +714,8 @@ function mountBizdev(app) {
 
   app.post("/api/bizdev/outreach-provider-event", express.json({ limit: "64kb" }), (req, res) => {
     const expected = String(process.env.MP_OUTREACH_EVENT_TOKEN || "");
-    const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-    if (!expected || supplied !== expected) {
+    const supplied = String(req.headers.authorization || "");
+    if (!bearerTokenMatches(supplied, expected)) {
       res.status(403).json({ error: "provider event token missing or invalid" });
       return;
     }
@@ -1029,6 +1037,9 @@ function mountBizdev(app) {
         liveEnabled: !privatePilotEnabled() && prospectDiscovery.liveRetrievalAuthorized(config),
         separateActivationRequired: true,
         demoDataIsolated: privatePilotEnabled(),
+        adapterCapability: "production-capable-fleet-worker-retrieval-disabled-by-default",
+        serverLiveSwitchConfigured: process.env.MP_LIVE_DISCOVERY_ENABLED === "1",
+        workerLiveSwitchRequired: true,
       },
       jobs: prospectJobs,
       events,

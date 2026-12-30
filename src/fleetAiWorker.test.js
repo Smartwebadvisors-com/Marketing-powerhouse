@@ -62,6 +62,7 @@ describe("private fleet AI worker", () => {
     const fetchImpl = jest.fn((url, options = {}) => {
       calls.push([String(url), options.method || "GET"]);
       if (String(url).endsWith("/api/tags")) return json({ models: [{ name: "qwen2.5:7b-instruct" }] });
+      if (String(url).endsWith("/api/fleet-ai/worker/heartbeat")) return json({ ok: true, workerId: "windows-test" });
       if (String(url).endsWith("/api/fleet-ai/worker/poll")) return json({ job: { id: "job1", leaseToken: "lease", payload: { messages: [{ role: "user", content: "fictional example.test" }] } } });
       if (String(url).endsWith("/api/generate")) return json({ response: "local fictional output" });
       if (String(url).endsWith("/api/fleet-ai/worker/complete")) return json({ ok: true });
@@ -69,6 +70,7 @@ describe("private fleet AI worker", () => {
     });
     const result = await pollOnce(env, fetchImpl);
     expect(result).toMatchObject({ ok: true, leased: true, jobId: "job1", completed: true });
+    expect(calls.filter(([url]) => url.endsWith("/api/fleet-ai/worker/heartbeat"))).toHaveLength(1);
     expect(calls.filter(([url]) => url.endsWith("/api/fleet-ai/worker/poll"))).toHaveLength(1);
     expect(calls.filter(([url]) => url.endsWith("/api/fleet-ai/worker/complete"))).toHaveLength(1);
     const completion = JSON.parse(fetchImpl.mock.calls.find(([url]) => String(url).endsWith("/api/fleet-ai/worker/complete"))[1].body);
@@ -93,6 +95,7 @@ describe("private fleet AI worker", () => {
     const fetchImpl = jest.fn((url) => {
       const target = String(url);
       if (target.endsWith("/api/tags")) return Promise.reject(new Error("fictional offline model endpoint"));
+      if (target.endsWith("/api/fleet-ai/worker/heartbeat")) return json({ ok: true, workerId: "windows-test" });
       if (target.endsWith("/api/fleet-ai/worker/poll")) return json({ job: { id: "retrievaljob", leaseToken: "lease", capability: "prospect-evidence-retrieval", payload: { jobKind: "prospect-source", source: { id: "source", url: "http://127.0.0.1:43981/directory.csv", format: "csv" } } } });
       if (target.endsWith("/robots.txt")) return response(404, "not found", "text/plain");
       if (target.endsWith("/directory.csv")) return response(500, "fictional source failure", "text/csv");

@@ -58,7 +58,8 @@ function startSmtpSink() {
         const line = buffer.slice(0, lineEnd);
         buffer = buffer.slice(lineEnd + 2);
         const command = line.split(/\s+/)[0].toUpperCase();
-        if (command === "EHLO" || command === "HELO") socket.write("250-sink.example\r\n250 AUTH LOGIN\r\n");
+        if (command === "EHLO" || command === "HELO") socket.write("250-sink.example\r\n250 AUTH PLAIN LOGIN\r\n");
+        else if (command === "AUTH" && /^AUTH\s+PLAIN\s+/i.test(line)) { authState = ""; socket.write("235 2.7.0 authenticated\r\n"); }
         else if (command === "AUTH") { authState = "user"; socket.write("334 VXNlcm5hbWU6\r\n"); }
         else if (command === "MAIL") socket.write("250 2.1.0 sender accepted\r\n");
         else if (command === "RCPT") socket.write("250 2.1.5 recipient accepted\r\n");
