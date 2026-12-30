@@ -393,6 +393,12 @@ function describeReviewValue(value) {
   return String(value);
 }
 
+
+const ALLENTOWN_HANDYMAN_PILOT_CSV = `name,industry,servicearea,website,email,fact,implication,ownerquestion,observedat
+Keystone Detail Services,Handyman,Allentown PA,https://keystone-detail.example,owner@keystone-detail.example,The name/email/message form does not ask service type or qualification questions.,A customer may not know whether the job fits the service mix; business impact is unverified.,Would service-type and qualification questions help you respond faster?,2026-12-30
+Steady Home Maintenance,Handyman,Allentown PA,https://steady-home.example,owner@steady-home.example,There is no clearly visible after-hours intake for phone-led estimate requests.,A customer with an evening repair need may delay the request; business impact is unverified.,Would after-hours intake be useful for your job mix?,2026-12-30
+Small Fix Remodeling,Handyman,Allentown PA,https://small-fix.example,owner@small-fix.example,Separate quote paths for repairs and remodels are not clearly visible.,A customer may be unsure which path fits a small repair versus a remodel; business impact is unverified.,Would separate repair and remodel quote paths make inquiries clearer?,2026-12-30`;
+
 export function addImportRows(draft, valid, totalRows, fileName) {
   const batch = { id: uid("batch"), fileName, createdAt: isoNow(), organizationIds: [], contactIds: [], skipped: totalRows - valid.length, undone: false };
   valid.forEach((row) => {
@@ -1037,6 +1043,41 @@ export default function BusinessDevelopment() {
     setDiscoveryPreview(previewDiscoveryCandidates(working, fictionalDiscoverySources().flatMap((source) => source.candidates.map((candidate) => ({ ...candidate, sourceAdapter: source.id, sourceAdapterLabel: source.label })))));
     setDiscoverySelected({});
     setNotice(`${result.run.imported} fictional candidates imported with source tracking; ${result.run.skippedDuplicates} duplicates, ${result.run.skippedSuppressed} suppressed and ${result.run.skippedInvalid} invalid rows were not imported.`);
+  };
+
+
+  const loadAllentownPilotExample = () => {
+    mutateWorkspace((draft) => {
+      draft.prospectDiscoveryConfig = {
+        ...(draft.prospectDiscoveryConfig || {}),
+        enabled: true,
+        operatorApproved: false,
+        targetIndustries: ["Handyman"],
+        serviceArea: "Allentown PA",
+        exclusions: draft.prospectDiscoveryConfig?.exclusions || draft.setup?.excludedCompanies || "",
+        approvedSources: [{
+          id: "fictional-allentown-handyman-pilot",
+          label: "Fictional Allentown PA handyman pilot — 3 rows",
+          type: "manual-csv",
+          format: "csv",
+          inlineContent: ALLENTOWN_HANDYMAN_PILOT_CSV,
+          enabled: true,
+          permissionConfirmed: false,
+          operatorApproved: false,
+          maxRows: 3,
+          retrieveWebsites: true,
+          notes: "Fictional .example pilot rows modeled on anonymized handyman website patterns; no real prospect data.",
+        }],
+        maxRowsPerSource: 3,
+        maxPagesPerSite: 3,
+        maxRetrievalSeconds: 20,
+        minRequestIntervalMs: 250,
+        retrieveWebsites: true,
+        schedule: { enabled: false, intervalMinutes: 1440, paused: true, lastRunAt: "" },
+        liveActivation: { enabled: false, attestation: "", territoryApproved: false },
+        updatedAt: isoNow(),
+      };
+    }, "Loaded a 3-result fictional Allentown PA handyman pilot. Review the source permission boxes yourself before preview; no live retrieval or real prospect data is enabled.");
   };
 
   const saveProspectDiscoverySetup = (event) => {
@@ -1689,9 +1730,28 @@ export default function BusinessDevelopment() {
     return latest;
   };
 
+
+  const verifyDeliveryTransport = async () => {
+    if (!serverSynced) return;
+    try {
+      const res = await fetch("/api/bizdev/outreach-transport-verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || data.detail || "transport verification failed safely");
+      setDeliveryReadiness(data.readiness || null);
+      setNotice("SMTP sender envelope verified for the exact server-only configuration against the configured isolated/private sink. Credentials are never stored or exposed; live delivery remains off.");
+    } catch (error) {
+      setNotice(`Transport verification blocked safely: ${error.message}`);
+      try {
+        const status = await fetch("/api/bizdev/outreach-delivery-status");
+        if (status.ok) setDeliveryReadiness(await status.json());
+      } catch {}
+    }
+  };
+
   const deliverApprovedCopy = async (item) => {
     if (!serverSynced || !deliveryReadiness?.deliverable) return;
-    const confirmed = window.confirm("Send exact approved message through the configured mock local delivery adapter? No external delivery is implemented in this milestone.");
+    const adapterLabel = deliveryReadiness?.adapter === "smtp" ? "configured SMTP transport" : "configured mock local delivery adapter";
+    const confirmed = window.confirm(`Send exact approved message through the ${adapterLabel}? Approval alone does not send; this separate action is the only dispatch path. Live external delivery remains disabled unless separately authorized.`);
     if (!confirmed) return;
     try {
       const res = await fetch("/api/bizdev/outreach-deliver", {
@@ -1709,7 +1769,7 @@ export default function BusinessDevelopment() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "delivery blocked");
       await refreshServerWorkspace();
-      setNotice("Deliberate mock delivery recorded locally after server-side rechecks. No external delivery occurred.");
+      setNotice(data.externalDelivery ? "Deliberate delivery recorded after server-side rechecks." : "Deliberate supervised delivery recorded in the isolated/mock transport after server-side rechecks. No external delivery occurred.");
     } catch (error) {
       setNotice(`Delivery blocked safely: ${error.message}`);
     }
@@ -1802,7 +1862,7 @@ export default function BusinessDevelopment() {
           <Field label="Schedule interval minutes"><input {...numberInputWheelProps} name="intervalMinutes" type="number" min="60" max="10080" defaultValue={prospectConfig.schedule?.intervalMinutes || 1440} /></Field>
           <label className="bd-check"><input name="schedulePaused" type="checkbox" defaultChecked={prospectConfig.schedule?.paused} /> Pause scheduled discovery</label>
         </div>
-        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" onClick={previewApprovedProspects} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length}>Import selected approved rows</button></div>
+        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={previewApprovedProspects} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length}>Import selected approved rows</button></div>
         <p className="bd-muted">Empty, offline, stale or failed results are shown honestly. Retrieval jobs are bounded, read-only, deduplicated and queued for trusted local Fleet workers; no paid AI, external inference, outreach or send occurs. Future live use requires separate operator activation, source permission review, production safeguards and deployment prerequisites.</p>
       </form>
       {prospectPreview ? <div className="bd-form"><h3>Approved-source preview</h3>
@@ -1945,7 +2005,7 @@ export default function BusinessDevelopment() {
         </div>
         <p className="bd-muted">Follow-up requires explicit recorded marketing consent in addition to evidence review. It cannot queue or dispatch until the prior step has confirmed simulated delivery. Dispatch rechecks pause, suppression, consent, eligibility, adapter health and exact approval. Uncertainty fails closed.</p>
         {consentBlockedCandidates.length ? <p className="bd-muted"><strong>Consent needed before follow-up:</strong> {consentBlockedCandidates.slice(0, 4).map((org) => org.name).join(", ")}{consentBlockedCandidates.length > 4 ? ` and ${consentBlockedCandidates.length - 4} more` : ""}. Evidence review or a contact address is not consent; import or record explicit consent before these appear in the selector.</p> : null}
-        {deliveryReadiness ? <div className="bd-next"><strong>Supervised delivery control: {deliveryReadiness.deliverable ? "mock adapter ready" : "blocked/off"}</strong> <span>{deliveryReadiness.deliverable ? "Server controls and mock local adapter are configured for fictional verification only." : "Separate server controls, sender readiness, exact activation and mock adapter are incomplete or off."} Approval alone never sends; activation sends nothing; only the explicit per-message button can attempt local mock delivery. External delivery implemented: no.</span>{deliveryReadiness.checks?.filter((check) => check.status !== "pass").length ? <><br /><em>Blocked checks: {deliveryReadiness.checks.filter((check) => check.status !== "pass").map((check) => check.id).join(", ")}</em></> : null}</div> : null}
+        {deliveryReadiness ? <div className="bd-next"><strong>Supervised delivery control: {deliveryReadiness.deliverable ? `${deliveryReadiness.adapter} ready` : "blocked/off"}</strong> <span>{deliveryReadiness.deliverable ? `Server controls and the ${deliveryReadiness.adapter} adapter are configured for the permitted test mode.` : "Separate server controls, sender readiness, exact activation or adapter verification are incomplete or off."} Approval alone never sends; activation sends nothing; only the explicit per-message button can attempt dispatch. Live external delivery implemented/enabled: no; SMTP transport code is present for isolated verification only.</span>{deliveryReadiness.adapter === "smtp" ? <> <button type="button" className="secondary" onClick={verifyDeliveryTransport}>Verify SMTP sender transport</button></> : null}{deliveryReadiness.checks?.filter((check) => check.status !== "pass").length ? <><br /><em>Blocked checks: {deliveryReadiness.checks.filter((check) => check.status !== "pass").map((check) => check.id).join(", ")}</em></> : null}</div> : null}
       </div>
       <div className="bd-metrics">
         <div><strong>{outreachMetrics.byStatus.draft}</strong><span>draft</span></div>
@@ -1974,7 +2034,7 @@ export default function BusinessDevelopment() {
           <div className="bd-actions">
             {item.status === "draft" && !stopped ? <button type="button" onClick={() => applyOutreachState((draft) => approveOutreachMessage(draft, item.id, isoNow()), "Exact copy approved locally. Approval sent nothing.")}>Approve exact copy</button> : null}
             {item.status === "approved" && !stopped ? <button type="button" onClick={() => applyOutreachState((draft) => queueOutreachMessage(draft, item.id, isoNow()), "Exact approved copy queued in the simulated outbox. Nothing external was sent.")}>Queue approved copy</button> : null}
-            {item.status === "approved" && !stopped ? <button type="button" className="secondary" disabled={!serverSynced || !deliveryReadiness?.deliverable} onClick={() => deliverApprovedCopy(item)}>Send exact approved mock copy</button> : null}
+            {item.status === "approved" && !stopped ? <button type="button" className="secondary" disabled={!serverSynced || !deliveryReadiness?.deliverable} onClick={() => deliverApprovedCopy(item)}>Send exact approved copy</button> : null}
             {item.status === "unknown" ? <><button type="button" className="secondary" onClick={() => applyOutreachState((draft) => overrideOutreachMessage(draft, item.id, "delivered", "operator reviewed simulated receipt", isoNow()), "Unknown outcome manually marked delivered after simulated receipt review.")}>Override delivered</button><button type="button" className="danger" onClick={() => applyOutreachState((draft) => overrideOutreachMessage(draft, item.id, "failed", "operator reviewed simulated receipt", isoNow()), "Unknown outcome manually marked failed after simulated receipt review.")}>Override failed</button></> : null}
           </div>
           {firstInGroup && deliveredMessage ? <div className="bd-actions">

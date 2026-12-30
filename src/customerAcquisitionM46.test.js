@@ -51,7 +51,8 @@ describe('Milestone 4.6 acquisition consent and local-preview regressions', () =
     expect(first.suppressionChecked).toBe(true);
     expect(first.unsubscribeHandling).toMatch(/unsubscribe/);
     expect(first.body).toMatch(/reply “no” or “unsubscribe”/);
-    expect(first.body).toMatch(/checked before every simulated step/);
+    expect(first.body).toMatch(/checked before every step/);
+    expect(first.body).not.toMatch(/simulation|simulated/i);
   });
 
   test('a contact address or referral context without marketing consent cannot create or approve outreach', () => {

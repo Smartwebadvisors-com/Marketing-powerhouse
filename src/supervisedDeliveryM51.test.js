@@ -199,7 +199,7 @@ test("target validation fails closed for edits, missing consent, suppression, st
   expect(delivery.validateDeliveryTarget(stale.workspace, stale.workspace.outreachMessages[0]).reason).toBe("stale-approved-step-requires-review");
 });
 
-test("target validation enforces step order and configured sender identity", () => {
+test("target validation enforces step order and configured sender identity", async () => {
   const prior = workspaceWithApprovedMessage();
   prior.workspace.outreachMessages[0].step = 5;
   prior.workspace.outreachMessages[0].approvedSnapshot = delivery.outreachSnapshot(prior.workspace.outreachMessages[0]);
@@ -214,7 +214,7 @@ test("target validation enforces step order and configured sender identity", () 
   process.env.MP_OUTREACH_SENDER_EMAIL = "other@smartwebadvisors.example";
   process.env.MP_OUTREACH_SENDER_NAME = "Larry";
   process.env.MP_OUTREACH_MOCK_OUTBOX_PATH = path.join(os.tmpdir(), `m51-unused-${Date.now()}.jsonl`);
-  const blocked = delivery.deliverApprovedMessage(sender.workspace, {
+  const blocked = await delivery.deliverApprovedMessage(sender.workspace, {
     messageId: sender.message.id,
     approvalHash: sender.message.approvalHash,
     recipient: sender.message.recipient,

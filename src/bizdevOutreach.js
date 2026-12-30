@@ -160,15 +160,15 @@ export function outreachEligibility(state, message, now = isoNow(), adapters = n
 }
 
 function withComplianceFooter(body) {
-  return `${body}\n\nIf this is not useful, reply “no” or “unsubscribe” and Larry will stop. Consent, opt-outs and replies are checked before every simulated step.`;
+  return `${body}\n\nIf this is not useful, reply “no” or “unsubscribe” and I will stop. Consent, opt-outs and replies are checked before every step.`;
 }
 
 function outreachCopy(state, org, evidence, step) {
   const first = makeDraft(org, evidence);
   if (step === 1) return { subject: first.subject, body: withComplianceFooter(first.body) };
   const evidenceSentence = evidence?.fact
-    ? `The specific observation Larry reviewed was that ${ownerFacingEvidenceFact(evidence)}. He would verify it with you before treating it as a problem.`
-    : "Larry does not yet have a verified observation and would say that plainly rather than invent one.";
+    ? `The specific observation I reviewed was that ${ownerFacingEvidenceFact(evidence)}. I would verify it with you before treating it as a problem.`
+    : "I do not yet have a verified observation and would say that plainly rather than invent one.";
   if (step === 5) {
     return {
       subject: `Re: ${first.subject}`,
@@ -176,7 +176,7 @@ function outreachCopy(state, org, evidence, step) {
 
 I wanted to check whether the complimentary review idea for ${org.name} would be useful. ${evidenceSentence}
 
-If it is not a fit, a short no is fine and Larry will stop.
+If it is not a fit, a short no is fine and I will stop.
 
 Larry
 Smart Web Advisors`),
@@ -188,7 +188,7 @@ Smart Web Advisors`),
 
 This is the final follow-up about the complimentary written review for ${org.name}. ${evidenceSentence}
 
-Larry will close the task unless you ask for the review. No call is required.
+I will close the task unless you ask for the review. No call is required.
 
 Larry
 Smart Web Advisors`),
@@ -525,9 +525,17 @@ export function recordOutreachEvent(state, event, now = isoNow()) {
   next.outcomes.unshift({ id: uid("outcome"), organizationId, type: `outreach-${type}`, at: now, simulated: true, attributionMessageId: message?.id || "", note: record.detail });
   next.activities.unshift({ id: uid("act"), organizationId, type: `outreach-${type}`, note: `${record.detail}; sequence stopped`, at: now });
   if (type === "reply") {
+    const explicitReviewRequest = /\b(please send|send me|send the|yes,? please|i would like|i'd like|requesting|requested)\b[\s\S]{0,80}\b(review|assessment)\b|\b(review|assessment)\b[\s\S]{0,60}\b(please|yes)\b/i.test(record.detail);
     org.interested = true;
-    org.reviewRequested = true;
+    org.reviewRequested = explicitReviewRequest;
+    org.replyClassification = explicitReviewRequest ? "explicit-review-request" : "generic-reply";
     org.status = "interested";
+    if (explicitReviewRequest) {
+      next.tasks = next.tasks.filter((task) => !(task.organizationId === organizationId && task.kind === "requested-review" && task.status === "open"));
+      next.tasks.unshift({ id: uid("task"), organizationId, kind: "requested-review", title: "Prepare requested complimentary review", owner: "Larry", dueDate: now.slice(0, 10), status: "open", createdAt: now, sourceEventId: record.id });
+    } else if (!next.tasks.some((task) => task.organizationId === organizationId && task.kind === "reply-triage" && task.status === "open")) {
+      next.tasks.unshift({ id: uid("task"), organizationId, kind: "reply-triage", title: "Read the reply and choose the next human response", owner: "Larry", dueDate: now.slice(0, 10), status: "open", createdAt: now, sourceEventId: record.id });
+    }
   }
   if (type === "booking") org.status = "booked";
   if (type === "conversion") org.status = "converted";

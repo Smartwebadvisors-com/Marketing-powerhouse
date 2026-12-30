@@ -607,6 +607,31 @@ export function processMockCheckoutEvent(state, input, now = isoNow()) {
   return { order, event, duplicate: false };
 }
 
+
+export function reconcileObsoleteTasks(state, now = isoNow()) {
+  const next = JSON.parse(JSON.stringify(state));
+  next.tasks = Array.isArray(next.tasks) ? next.tasks : [];
+  next.activities = Array.isArray(next.activities) ? next.activities : [];
+  const obsolete = [];
+  next.tasks = next.tasks.map((task) => {
+    if (task.status !== "open") return task;
+    const org = (next.organizations || []).find((item) => item.id === task.organizationId);
+    if (!org || !(org.reviewRequested || org.interested)) return task;
+    const text = `${task.kind || ""} ${task.title || ""}`;
+    const protectedTask = /requested-review|consultation|paid-delivery|reply-triage/i.test(text);
+    const obsoleteProspectTask = /review-draft|draft|outreach|invitation|pitch/i.test(text);
+    if (!protectedTask && obsoleteProspectTask) {
+      obsolete.push(task);
+      return { ...task, status: "cancelled", cancelledAt: now, cancellationReason: "reply-or-requested-review-obsolete", note: "Cancelled because the reply/requested-review lane superseded this older draft task; audit history is preserved.", updatedAt: now };
+    }
+    return task;
+  });
+  obsolete.forEach((task) => {
+    next.activities.unshift({ id: uid("act"), organizationId: task.organizationId || "", type: "obsolete-task-reconciled", note: `${task.title || task.kind || "task"} cancelled because a reply or requested review superseded it`, at: now });
+  });
+  return next;
+}
+
 export function dailyPriorities(state, now = isoNow()) {
   const today = String(now).slice(0, 10);
   const items = [];
@@ -623,9 +648,13 @@ export function dailyPriorities(state, now = isoNow()) {
   const prospectingTask = (task) => /draft|email|outreach|invitation|pitch|research|evidence|assessment|review/i.test(`${task.kind || ""} ${task.title || ""}`);
   const emittedTaskOrganizations = new Set();
 
-  state.organizations.filter((org) => org.reviewRequested || org.interested).forEach((org) => {
+  state.organizations.filter((org) => org.reviewRequested).forEach((org) => {
     const hasReview = state.assessments.some((item) => item.organizationId === org.id && item.type === "complimentary");
     if (!hasReview && decisionFor(org).nextActionKey !== "research-hold") push(1, "requested-review", org.id, `Prepare the requested review for ${orgLabel(org)}`, "Interested replies and inbound requests come before cold prospects.", "Open the business and choose Generate review.");
+  });
+  state.organizations.filter((org) => org.interested && !org.reviewRequested && !["suppressed", "rejected"].includes(org.status)).forEach((org) => {
+    const openTriage = (state.tasks || []).some((task) => task.organizationId === org.id && task.kind === "reply-triage" && task.status === "open");
+    if (openTriage) push(2, "reply-triage", org.id, `Read the reply from ${orgLabel(org)}`, "A generic reply stops follow-up but is not an explicit review request.", "Read the exact reply, answer it humanly, or mark it handled; do not restart outreach automatically.");
   });
   (state.consultations || []).filter((item) => item.status === "scheduled").sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).forEach((item) => {
     const org = state.organizations.find((candidate) => candidate.id === item.organizationId);
@@ -633,6 +662,7 @@ export function dailyPriorities(state, now = isoNow()) {
   });
   state.tasks.filter((task) => task.status === "open" && String(task.dueDate || "") <= today).forEach((task) => {
     if (!task.organizationId || emittedTaskOrganizations.has(task.organizationId)) return;
+    if (handledOrganizations.has(task.organizationId) && prospectingTask(task)) return;
     const org = state.organizations.find((candidate) => candidate.id === task.organizationId);
     const next = org ? decisionFor(org) : null;
     if (org && next && ((draftLike(task) && blockedKeys.includes(next.nextActionKey)) || (next.nextActionKey === "research-hold" && prospectingTask(task)))) return;

@@ -72,6 +72,7 @@ function emptyState() {
     outreachEvents: [],
     outreachAudit: [],
     deliveryLog: [],
+    emailTransportVerification: null,
     simulatedCrmRecords: [],
     simulatedWebhookEvents: [],
     simulatedBookingEvents: [],
@@ -131,11 +132,33 @@ function bool(value) {
   return value === true;
 }
 
+
+function reconcileLegacyTasksInPlace(workspace, now = new Date().toISOString()) {
+  workspace.tasks = arr(workspace.tasks);
+  workspace.activities = arr(workspace.activities);
+  const cancelled = [];
+  workspace.tasks = workspace.tasks.map((task) => {
+    if (task.status !== "open") return task;
+    const org = (workspace.organizations || []).find((item) => item.id === task.organizationId);
+    if (!org || !(org.reviewRequested || org.interested)) return task;
+    const text = `${task.kind || ""} ${task.title || ""}`;
+    if (/requested-review|consultation|paid-delivery|reply-triage/i.test(text)) return task;
+    if (!/review-draft|draft|outreach|invitation|pitch/i.test(text)) return task;
+    cancelled.push(task);
+    return { ...task, status: "cancelled", cancelledAt: task.cancelledAt || now, cancellationReason: task.cancellationReason || "reply-or-requested-review-obsolete", note: task.note || "Cancelled because the reply/requested-review lane superseded this older draft task; audit history is preserved.", updatedAt: now };
+  });
+  cancelled.slice(0, 20).forEach((task) => {
+    if (!(workspace.activities || []).some((item) => item.type === "obsolete-task-reconciled" && String(item.note || "").includes(String(task.title || task.kind || "task")))) {
+      workspace.activities.unshift({ id: uid("act"), organizationId: task.organizationId || "", type: "obsolete-task-reconciled", note: `${task.title || task.kind || "task"} cancelled because a reply or requested review superseded it`, at: now });
+    }
+  });
+}
+
 function sanitizeState(input) {
   const base = emptyState();
   const src = input && typeof input === "object" ? input : {};
   const setup = src.setup && typeof src.setup === "object" ? src.setup : {};
-  return {
+  const clean = {
     version: VERSION,
     revision: Math.max(1, Number(src.revision) || 1),
     mode: ["demo", "manual"].includes(src.mode) ? src.mode : base.mode,
@@ -181,6 +204,18 @@ function sanitizeState(input) {
     outreachEvents: arr(src.outreachEvents),
     outreachAudit: arr(src.outreachAudit),
     deliveryLog: arr(src.deliveryLog),
+    emailTransportVerification: src.emailTransportVerification && typeof src.emailTransportVerification === "object" ? {
+      adapter: str(src.emailTransportVerification.adapter),
+      configHash: str(src.emailTransportVerification.configHash),
+      senderEmail: str(src.emailTransportVerification.senderEmail),
+      senderName: str(src.emailTransportVerification.senderName),
+      hostClass: str(src.emailTransportVerification.hostClass),
+      verifiedAt: str(src.emailTransportVerification.verifiedAt),
+      lastFailureAt: str(src.emailTransportVerification.lastFailureAt),
+      lastFailureReason: str(src.emailTransportVerification.lastFailureReason),
+      externalDeliveryApproved: false,
+      credentialStored: false,
+    } : null,
     simulatedCrmRecords: arr(src.simulatedCrmRecords),
     simulatedWebhookEvents: arr(src.simulatedWebhookEvents),
     simulatedBookingEvents: arr(src.simulatedBookingEvents),
@@ -224,6 +259,8 @@ function sanitizeState(input) {
       windows: arr(src.availability.windows).slice(0, 21),
     } : base.availability,
   };
+  reconcileLegacyTasksInPlace(clean);
+  return clean;
 }
 
 function emptyStore() {
@@ -280,6 +317,7 @@ function readCookie(req, name) {
 }
 
 function requireBizdevAuth(req, res, next) {
+  if ((req.originalUrl || req.path || "").split("?")[0] === "/api/bizdev/outreach-provider-event") return next();
   if (!verifySession(readCookie(req, COOKIE))) {
     res.status(401).json({ error: "Sign in required for business development records." });
     return;
@@ -321,6 +359,89 @@ function inboundAllowed(ip) {
 
 function addActivity(workspace, organizationId, type, note) {
   workspace.activities.unshift({ id: uid("act"), organizationId, type, note, at: new Date().toISOString() });
+}
+
+
+function compactDetail(value, limit = 240) {
+  return String(value || "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+function recordProviderEvent(workspace, input = {}, now = new Date().toISOString()) {
+  const type = compactDetail(input.type, 40).toLowerCase();
+  if (!["reply", "optout", "bounce", "complaint", "booking", "conversion"].includes(type)) throw new Error("Unsupported provider event type.");
+  const organizationId = compactDetail(input.organizationId, 120);
+  const org = (workspace.organizations || []).find((item) => item.id === organizationId);
+  if (!org) throw new Error("Organization not found for provider event.");
+  const suppliedDetail = compactDetail(input.detail, 500);
+  const explicitReviewRequest = /\b(please send|send me|send the|yes,? please|i would like|i'd like|requesting|requested)\b[\s\S]{0,80}\b(review|assessment)\b|\b(review|assessment)\b[\s\S]{0,60}\b(please|yes)\b/i.test(suppliedDetail);
+  const classification = type === "reply" ? explicitReviewRequest ? "explicit-review-request" : "generic-reply" : type;
+  const message = input.messageId
+    ? (workspace.outreachMessages || []).find((item) => item.id === input.messageId)
+    : [...(workspace.outreachMessages || [])].filter((item) => item.organizationId === organizationId && item.status === "delivered").sort((a, b) => b.step - a.step)[0];
+  const record = {
+    id: uid("event"),
+    organizationId,
+    messageId: message?.id || "",
+    step: message?.step || null,
+    type,
+    detail: `provider ${type} received; content redacted; classified as ${classification}`,
+    simulated: false,
+    providerEvent: true,
+    contentRedacted: true,
+    at: now,
+  };
+  workspace.outreachEvents = arr(workspace.outreachEvents);
+  workspace.outreachEvents.unshift(record);
+  workspace.outcomes = arr(workspace.outcomes);
+  workspace.outcomes.unshift({ id: uid("outcome"), organizationId, type: `outreach-${type}`, at: now, simulated: false, attributionMessageId: message?.id || "", note: record.detail });
+  addActivity(workspace, organizationId, `provider-${type}`, `${classification}; remaining supervised follow-up stopped`);
+  if (type === "reply") {
+    org.interested = true;
+    org.reviewRequested = explicitReviewRequest;
+    org.replyClassification = classification;
+    org.status = "interested";
+    workspace.tasks = arr(workspace.tasks);
+    if (explicitReviewRequest) {
+      workspace.tasks = workspace.tasks.filter((task) => !(task.organizationId === organizationId && task.kind === "requested-review" && task.status === "open"));
+      workspace.tasks.unshift({ id: uid("task"), organizationId, kind: "requested-review", title: "Prepare requested complimentary review", owner: "Larry", dueDate: now.slice(0, 10), status: "open", createdAt: now, sourceEventId: record.id });
+    } else if (!workspace.tasks.some((task) => task.organizationId === organizationId && task.kind === "reply-triage" && task.status === "open")) {
+      workspace.tasks.unshift({ id: uid("task"), organizationId, kind: "reply-triage", title: "Read the reply and choose the next human response", owner: "Larry", dueDate: now.slice(0, 10), status: "open", createdAt: now, sourceEventId: record.id });
+    }
+  }
+  if (type === "booking") org.status = "booked";
+  if (type === "conversion") org.status = "converted";
+  if (type === "optout" || type === "complaint") {
+    const contact = (workspace.contacts || []).find((item) => item.organizationId === organizationId);
+    workspace.suppressions = arr(workspace.suppressions);
+    workspace.suppressions.push({ id: uid("sup"), email: contact?.email || "", phone: contact?.phone || "", domain: normalizeDomain(org.domain), reason: type === "optout" ? "opt-out" : "complaint", createdAt: now, source: "provider event" });
+    org.status = "suppressed";
+  }
+  (workspace.outreachMessages || []).filter((item) => item.organizationId === organizationId).forEach((item) => {
+    if (["draft", "approved", "queued"].includes(item.status)) {
+      item.stoppedAt = now;
+      item.stopReason = type;
+      item.approvalValid = false;
+      if (type === "optout" || type === "complaint") item.status = "suppressed";
+      const entry = (workspace.outbox || []).find((outbox) => outbox.messageId === item.id && ["queued", "unknown"].includes(outbox.status));
+      if (entry) {
+        entry.status = type === "optout" || type === "complaint" ? "suppressed" : "failed";
+        entry.lastError = `${type} stop event`;
+        entry.updatedAt = now;
+      }
+    }
+  });
+  workspace.tasks = arr(workspace.tasks).map((task) => {
+    if (task.organizationId !== organizationId || task.status !== "open") return task;
+    const text = `${task.kind || ""} ${task.title || ""}`;
+    if (/outreach-day-|review-draft|draft|invitation|pitch/i.test(text) && !/requested-review|reply-triage/i.test(text)) {
+      return { ...task, status: "cancelled", cancelledAt: now, cancellationReason: `${type}-stop-event`, note: `Cancelled after provider ${type}; no further follow-up is allowed`, updatedAt: now };
+    }
+    return task;
+  });
+  workspace.outreachAudit = arr(workspace.outreachAudit);
+  workspace.outreachAudit.unshift({ id: uid("audit"), messageId: message?.id || "", organizationId, type: `provider-stop-${type}`, detail: `${type} provider event recorded with content redacted; remaining follow-up stopped`, simulated: false, at: now });
+  org.updatedAt = now;
+  return { record, classification, explicitReviewRequest };
 }
 
 function numericInput(value) {
@@ -570,17 +691,51 @@ function mountBizdev(app) {
     res.json(outreachDelivery.deliveryReadiness(workspace));
   });
 
-  app.post("/api/bizdev/outreach-deliver", express.json({ limit: "200kb" }), (req, res) => {
+  app.post("/api/bizdev/outreach-transport-verify", async (req, res) => {
     const store = readStore();
     const workspace = store.workspaces.operator;
-    const result = outreachDelivery.deliverApprovedMessage(workspace, req.body || {}, process.env);
+    const result = await outreachDelivery.verifyTransport(workspace, process.env);
+    store.workspaces.operator = workspace;
+    writeStore(store);
     if (!result.ok) {
-      res.status(result.status || 422).json({ error: result.reason, readiness: result.readiness, status: result.status || 422 });
+      res.status(result.status || 400).json({ error: result.reason, detail: result.detail || "", readiness: outreachDelivery.deliveryReadiness(workspace, process.env) });
+      return;
+    }
+    res.json({ ok: true, verification: result.verification, readiness: outreachDelivery.deliveryReadiness(workspace, process.env) });
+  });
+
+  app.post("/api/bizdev/outreach-provider-event", express.json({ limit: "64kb" }), (req, res) => {
+    const expected = String(process.env.MP_OUTREACH_EVENT_TOKEN || "");
+    const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (!expected || supplied !== expected) {
+      res.status(403).json({ error: "provider event token missing or invalid" });
+      return;
+    }
+    const store = readStore();
+    const workspace = store.workspaces.operator;
+    try {
+      const result = recordProviderEvent(workspace, req.body || {});
+      store.workspaces.operator = workspace;
+      writeStore(store);
+      res.json({ ok: true, event: { id: result.record.id, type: result.record.type, classification: result.classification, contentRedacted: true } });
+    } catch (error) {
+      res.status(422).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/bizdev/outreach-deliver", express.json({ limit: "200kb" }), async (req, res) => {
+    const store = readStore();
+    const workspace = store.workspaces.operator;
+    const result = await outreachDelivery.deliverApprovedMessage(workspace, req.body || {}, process.env);
+    if (!result.ok) {
+      store.workspaces.operator = workspace;
+      writeStore(store);
+      res.status(result.status || 422).json({ error: result.reason, detail: result.detail || "", readiness: result.readiness, status: result.status || 422 });
       return;
     }
     store.workspaces.operator = workspace;
     writeStore(store);
-    res.json({ ok: true, status: "delivered", simulated: true, externalDelivery: false, message: { id: result.message.id, organizationId: result.message.organizationId, step: result.message.step, status: result.message.status, deliveredAt: result.message.deliveredAt, deliveryMode: result.message.deliveryMode }, delivery: result.logEntry, readiness: result.readiness });
+    res.json({ ok: true, status: "delivered", simulated: result.message.externalDelivery !== true, externalDelivery: result.message.externalDelivery === true, message: { id: result.message.id, organizationId: result.message.organizationId, step: result.message.step, status: result.message.status, deliveredAt: result.message.deliveredAt, deliveryMode: result.message.deliveryMode }, delivery: result.logEntry, readiness: result.readiness });
   });
 
   app.get("/api/bizdev/launch-readiness", (req, res) => {

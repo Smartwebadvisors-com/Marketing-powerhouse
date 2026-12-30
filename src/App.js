@@ -37,6 +37,13 @@ const COLORS = {
 };
 
 const BUILD_LANE_MARKER = "marketing_powerhouse_image_enhance_20261210";
+const BUILD_IDENTITY = {
+  version: process.env.REACT_APP_APP_VERSION || "dev",
+  commit: process.env.REACT_APP_BUILD_COMMIT || "uncommitted-local",
+  environment: process.env.REACT_APP_BUILD_ENVIRONMENT || "development",
+  releaseTargetMode: process.env.REACT_APP_RELEASE_TARGET_MODE || "review-build-only",
+  expectedReleaseHost: process.env.REACT_APP_EXPECTED_RELEASE_HOST || "larry-powerhouse.p2psites.com",
+};
 
 const PRIMARY_SECTIONS = [
   { id: "dashboard", label: "Home / Dashboard", shortLabel: "Home", icon: "▦", group: "Core" },
@@ -4146,6 +4153,13 @@ export default function App() {
           <button style={styles.btnGhost} onClick={signOut}>Sign out</button>
           <span style={{ alignSelf: "center", color: "#9fb0ca", fontSize: 12 }}>
             Zero paid AI: browser key overrides blocked · self-hosted Fleet/local routes only
+          </span>
+          <span
+            data-testid="build-identity"
+            style={{ alignSelf: "center", color: "#b8c7df", fontSize: 11, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: "6px 8px", maxWidth: "100%", overflowWrap: "anywhere" }}
+            title={`Expected release target: ${BUILD_IDENTITY.expectedReleaseHost}`}
+          >
+            {BUILD_IDENTITY.environment} · v{BUILD_IDENTITY.version} · build {BUILD_IDENTITY.commit.slice(0, 12)} · {BUILD_IDENTITY.releaseTargetMode}
           </span>
         </div>
         {renderSection()}

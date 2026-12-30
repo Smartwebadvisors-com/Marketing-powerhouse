@@ -69,7 +69,8 @@ test('walkthrough qualification separates research priority from drafts and buye
   expect(harborlightNext.step).toMatch(/warm introduction/);
   const warmDraft = makeDraft(harborlight, state.evidence.find((item) => item.organizationId === harborlight.id), 'warm');
   expect(warmDraft.variant).toBe('warm');
-  expect(warmDraft.body).toMatch(/comfortable introducing Larry/i);
+  expect(warmDraft.body).toMatch(/comfortable introducing me/i);
+  expect(warmDraft.body).not.toMatch(/\bLarry (reviewed|will|does|can|would)\b/i);
   expect(warmDraft.body).toMatch(/not a cold pitch/i);
   expect(warmDraft.body).toMatch(/unverified referral note/i);
   expect(harborlightNext.buyerIntent).toBe('unverified-referral');
@@ -214,9 +215,11 @@ test('daily priorities favor requested reviews consultations and uncertainty ove
   const state = seedDemoState();
   const slots = availableConsultationSlots(state, new Date().toISOString().slice(0, 10));
   if (slots.length) bookConsultation(state, { organizationId: 'solidrockcontracting', start: slots[0].start, end: slots[0].end });
+  state.tasks.push({ id: "task_unrelated_due", organizationId: "cedarhilladvisors", kind: "review-evidence", title: "Review unrelated evidence", owner: "Larry", dueDate: new Date().toISOString().slice(0, 10), status: "open", createdAt: new Date().toISOString() });
   const priorities = dailyPriorities(state, new Date().toISOString());
   expect(priorities[0].type).toBe('requested-review');
-  expect(priorities.some((item) => item.type === 'due-task')).toBe(true);
+  expect(priorities.some((item) => item.type === 'due-task' && item.organizationId === 'cedarhilladvisors')).toBe(true);
+  expect(priorities.some((item) => item.type === 'due-task' && item.organizationId === 'solidrockcontracting')).toBe(false);
   expect(priorities.find((item) => item.type === 'requested-review').reason).toMatch(/before cold prospects/);
 });
 
