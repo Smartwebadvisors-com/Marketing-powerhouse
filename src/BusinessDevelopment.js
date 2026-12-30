@@ -44,6 +44,7 @@ import {
   dailyPriorities,
   operatorOnboarding,
   releaseReadinessAudit,
+  reconcileObsoleteTasks,
 } from "./bizdevWorkflow";
 import {
   approveFleetCandidate,
@@ -987,14 +988,10 @@ export default function BusinessDevelopment() {
   const simulateInterested = (org) => update((draft) => {
     const current = draft.organizations.find((item) => item.id === org.id);
     if (!current) return;
-    current.interested = true;
-    current.reviewRequested = true;
-    current.status = "interested";
-    current.updatedAt = isoNow();
-    draft.tasks = draft.tasks.map((t) => t.organizationId === org.id ? { ...t, status: "cancelled" } : t);
-    draft.tasks.unshift({ id: uid("task"), organizationId: org.id, kind: "requested-review", title: "Prepare requested complimentary review", owner: "Larry", dueDate: isoNow().slice(0, 10), status: "open", createdAt: isoNow() });
-    addActivity(draft, org.id, "interested-reply", "Simulated interested reply received; remaining follow-up cancelled");
-  }, "Interested reply simulated. It is now in the requested-review lane in Today.");
+    const replied = recordOutreachEvent(draft, { organizationId: org.id, type: "reply", detail: "Please send the complimentary review" }, isoNow());
+    const reconciled = reconcileObsoleteTasks(replied, isoNow());
+    Object.keys(reconciled).forEach((key) => { draft[key] = reconciled[key]; });
+  }, "Interested reply simulated. It is now in the requested-review lane in Today; obsolete draft follow-up tasks were cancelled with audit preserved.");
 
   const applyOutreachState = (producer, message) => {
     try {
