@@ -743,7 +743,7 @@ function importApprovedProspects(workspace, input = {}, now = new Date().toISOSt
     const contactIds = [];
     if (evaluated.email || evaluated.phone) {
       const contactId = uid("ct");
-      workspace.contacts.push({ id: contactId, organizationId, name: "Primary contact", email: normalizeEmail(evaluated.email), phone: normalizePhone(evaluated.phone), role: "unknown", createdAt: now, source: evaluated.sourceAdapter || "approved-discovery-source" });
+      workspace.contacts.push({ id: contactId, organizationId, name: "Primary contact", email: normalizeEmail(evaluated.email), phone: normalizePhone(evaluated.phone), role: "unknown", createdAt: now, source: evaluated.sourceAdapter || "approved-discovery-source", ...(evaluated.marketingConsent === true ? { marketingConsent: true, consent: { marketing: true, basis: evaluated.consentBasis || `${evaluated.sourceAdapterLabel || "approved source"} consent field`, capturedAt: evaluated.consentCapturedAt || now, wording: "Optional Smart Web Advisors marketing messages" } } : {}) });
       contactIds.push(contactId);
     }
     evaluated.evidence.slice(0, 8).forEach((item) => {

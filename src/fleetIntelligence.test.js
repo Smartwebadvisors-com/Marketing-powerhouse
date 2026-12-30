@@ -107,6 +107,9 @@ test('explicit approval is required before import and imported candidates connec
   expect(() => createOutreachSequence(state, org.id, NOW)).toThrow(/Review the supported opportunity/);
   org.evidenceReviewedAt = NOW;
   org.evidenceReviewedBy = "operator test evidence review";
+  const contact = state.contacts.find((item) => item.organizationId === org.id);
+  contact.marketingConsent = true;
+  contact.consent = { marketing: true, basis: "fictional test consent", capturedAt: NOW, wording: "Optional marketing messages" };
   const outreach = createOutreachSequence(state, org.id, NOW);
   expect(outreach.outreachMessages).toHaveLength(3);
   expect(outreach.outreachMessages[0].status).toBe('draft');

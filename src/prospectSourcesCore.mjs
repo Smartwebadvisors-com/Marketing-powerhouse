@@ -125,6 +125,9 @@ const FIELD_ALIASES = {
   ownerQuestion: ["ownerquestion", "question"],
   observedAt: ["observedat", "date", "dated", "updatedat", "sourceDate".toLowerCase()],
   sourceNote: ["sourcenote", "sourceid", "rowid", "id"],
+  marketingConsent: ["marketingconsent", "emailconsent", "consent"],
+  consentBasis: ["consentbasis", "consentsource"],
+  consentCapturedAt: ["consentcapturedat", "consentdate"],
 };
 
 function lowerKeys(row) {
@@ -188,6 +191,9 @@ function normalizeProspectRow(row, source = {}, index = 0) {
     sourceAdapter: source.id || "",
     sourceAdapterLabel: source.label || source.id || "approved source",
     sourceUrl: source.url || "",
+    marketingConsent: /^(true|yes|granted|explicit)$/i.test(compact(pick(row, FIELD_ALIASES.marketingConsent))),
+    consentBasis: sanitizeUntrusted(pick(row, FIELD_ALIASES.consentBasis), 240),
+    consentCapturedAt: compact(pick(row, FIELD_ALIASES.consentCapturedAt), 80),
     missingInfo: [name ? "" : "missing business name", website ? "" : "missing website"].filter(Boolean),
   };
 }

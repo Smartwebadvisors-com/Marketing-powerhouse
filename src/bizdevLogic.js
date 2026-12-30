@@ -660,7 +660,7 @@ export function seedDemoState() {
     { ...demoOrganization("inboundreviewrequest", "Inbound Review Request Co", "Home Services", "Main", { source: "inbound", inbound: true, interested: true, reviewRequested: true }), requestedService: "Complimentary website review" },
   ];
   state.contacts = [
-    { id: "ct_solid", organizationId: "solidrockcontracting", name: "Demo Owner", email: "owner@solidrockcontracting.example", phone: "5550101", role: "owner", createdAt: isoNow() },
+    { id: "ct_solid", organizationId: "solidrockcontracting", name: "Demo Owner", email: "owner@solidrockcontracting.example", phone: "5550101", role: "owner", createdAt: isoNow(), marketingConsent: true, consent: { marketing: true, basis: "fictional demo consent record", capturedAt: isoNow(), wording: "Optional Smart Web Advisors marketing messages" } },
     { id: "ct_optout", organizationId: "mapleoptout", name: "Opted Out", email: "owner@mapleoptout.example", phone: "", role: "owner", createdAt: isoNow() },
     { id: "ct_inbound", organizationId: "inboundreviewrequest", name: "Inbound Owner", email: "owner@inboundreviewrequest.example", phone: "", role: "owner", createdAt: isoNow() },
   ];

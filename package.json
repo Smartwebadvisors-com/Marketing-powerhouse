@@ -27,7 +27,8 @@
     "benchmark:m42:qwen": "node scripts/check-m42-qwen-benchmark.cjs",
     "worker:fleet-ai": "node scripts/fleet-ai-worker.cjs",
     "benchmark:m42:content": "node scripts/check-m42-content-benchmark.cjs",
-    "verify:m45": "node scripts/verify-m45-fleet.cjs"
+    "verify:m45": "node scripts/verify-m45-fleet.cjs",
+    "verify:m46": "node scripts/verify-m46-journey.cjs"
   },
   "eslintConfig": {
     "extends": [

@@ -108,6 +108,9 @@ test('supervised outreach choices mirror evidence gates instead of offering unre
   expect(names).not.toContain(supported.name);
   supported.evidenceReviewedAt = now;
   supported.evidenceReviewedBy = "operator";
+  const supportedContact = state.contacts.find((contact) => contact.organizationId === supported.id);
+  supportedContact.marketingConsent = true;
+  supportedContact.consent = { marketing: true, basis: "fictional test consent", capturedAt: now, wording: "Optional marketing messages" };
   const reviewedNames = outreachEligibleOrganizations(state, now).map((org) => org.name);
   expect(reviewedNames).toContain(supported.name);
 });
@@ -123,7 +126,7 @@ test('stale referral evidence routes to refresh before a warm introduction draft
 test('conflicting imported evidence consistently routes to reconciliation before drafts or outreach', () => {
   const state = seedDemoState();
   state.organizations.unshift({ id: "conflictcase", name: "Conflict Case Services", industry: "Home Services", branch: "Main", serviceArea: "Demo County", domain: "conflictcase.example", status: "new", evidenceReviewedAt: "2026-02-03T12:00:00.000Z", createdAt: "2026-02-03T12:00:00.000Z", updatedAt: "2026-02-03T12:00:00.000Z" });
-  state.contacts.push({ id: "conflictcontact", organizationId: "conflictcase", email: "owner@conflictcase.example", createdAt: "2026-02-03T12:00:00.000Z" });
+  state.contacts.push({ id: "conflictcontact", organizationId: "conflictcase", email: "owner@conflictcase.example", createdAt: "2026-02-03T12:00:00.000Z", marketingConsent: true, consent: { marketing: true, basis: "fictional test consent", capturedAt: "2026-02-03T12:00:00.000Z", wording: "Optional marketing messages" } });
   state.evidence.push(
     { id: "conflict-a", organizationId: "conflictcase", fact: "The booking path works and is clearly visible.", sourceUrl: "https://conflictcase.example/book", observedAt: "2026-02-03T12:00:00.000Z", retrievedAt: "2026-02-03T12:00:00.000Z", extractionStatus: "observed", gaps: "" },
     { id: "conflict-b", organizationId: "conflictcase", fact: "The booking path is broken and not visible in the current page.", sourceUrl: "https://conflictcase.example/status", observedAt: "2026-02-03T12:00:00.000Z", retrievedAt: "2026-02-03T12:00:00.000Z", extractionStatus: "observed", gaps: "" }

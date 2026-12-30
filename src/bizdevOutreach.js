@@ -103,6 +103,17 @@ function plainReason(reason) {
   return String(reason || "unknown").replace(/-/g, " ");
 }
 
+export function contactMarketingConsent(contact) {
+  const nested = contact?.consent && typeof contact.consent === "object" ? contact.consent : {};
+  const granted = contact?.marketingConsent === true || nested.marketing === true;
+  return {
+    granted,
+    basis: clean(contact?.consentBasis || nested.basis || nested.source || (granted ? "recorded fictional consent" : "")),
+    capturedAt: clean(contact?.consentCapturedAt || nested.capturedAt || nested.at),
+    wording: clean(contact?.consentWording || nested.wording || (granted ? "Optional Smart Web Advisors marketing messages" : "")),
+  };
+}
+
 function contactFor(state, organizationId) {
   return (state.contacts || []).find((contact) => contact.organizationId === organizationId) || null;
 }
@@ -122,6 +133,7 @@ export function outreachEligibility(state, message, now = isoNow(), adapters = n
   const org = (state.organizations || []).find((item) => item.id === message.organizationId);
   const contact = contactFor(state, message.organizationId);
   if (!org) return { ok: false, final: true, reason: "missing-organization" };
+  if (!contactMarketingConsent(contact).granted) return { ok: false, final: true, reason: "missing-marketing-consent" };
   if (!/\.example$/i.test(normalizeEmail(message.recipient)) || !/\.example$/i.test(normalizeDomain(org.domain || "")) || !/\.example$/i.test(normalizeEmail(message.sender || ""))) {
     return { ok: false, final: true, reason: "simulation-requires-fictional-example-addresses" };
   }
@@ -147,35 +159,39 @@ export function outreachEligibility(state, message, now = isoNow(), adapters = n
   return { ok: true, reason: "eligible" };
 }
 
+function withComplianceFooter(body) {
+  return `${body}\n\nIf this is not useful, reply “no” or “unsubscribe” and Larry will stop. Consent, opt-outs and replies are checked before every simulated step.`;
+}
+
 function outreachCopy(state, org, evidence, step) {
   const first = makeDraft(org, evidence);
-  if (step === 1) return { subject: first.subject, body: first.body };
+  if (step === 1) return { subject: first.subject, body: withComplianceFooter(first.body) };
   const evidenceSentence = evidence?.fact
     ? `The specific observation Larry reviewed was: ${evidence.fact} He would verify it with you before treating it as a problem.`
     : "Larry does not yet have a verified observation and would say that plainly rather than invent one.";
   if (step === 5) {
     return {
       subject: `Re: ${first.subject}`,
-      body: `Hello,
+      body: withComplianceFooter(`Hello,
 
 I wanted to check whether the complimentary review idea for ${org.name} would be useful. ${evidenceSentence}
 
 If it is not a fit, a short no is fine and Larry will stop.
 
 Larry
-Smart Web Advisors`,
+Smart Web Advisors`),
     };
   }
   return {
     subject: `Final note: ${org.name} review`,
-    body: `Hello,
+    body: withComplianceFooter(`Hello,
 
 This is the final follow-up about the complimentary written review for ${org.name}. ${evidenceSentence}
 
 Larry will close the task unless you ask for the review. No call is required.
 
 Larry
-Smart Web Advisors`,
+Smart Web Advisors`),
   };
 }
 
@@ -197,6 +213,8 @@ export function createOutreachSequence(state, organizationId, now = isoNow()) {
     throw new Error(`Cannot create outreach: ${nextAction.step}. A contact address or score alone never qualifies a buyer.`);
   }
   const sender = "larry@smartwebadvisors.example";
+  const consent = contactMarketingConsent(contact);
+  if (!consent.granted) throw new Error("Cannot create outreach: explicit marketing consent is missing. A contact address, referral context or research score is not consent.");
   const probe = { organizationId, recipient: contact.email, sender, scheduledFor: now, step: 1, status: "draft", attempts: 0 };
   const eligibility = outreachEligibility(next, probe, now);
   if (!eligibility.ok && eligibility.reason !== "not-due") throw new Error(`Cannot create outreach: ${eligibility.reason}`);
@@ -221,6 +239,9 @@ export function createOutreachSequence(state, organizationId, now = isoNow()) {
       approvalId: "",
       attempts: 0,
       maxAttempts: 2,
+      consent,
+      suppressionChecked: true,
+      unsubscribeHandling: "reply-no-or-unsubscribe-stops-sequence-before-any-further-simulated-step",
       createdAt: now,
       updatedAt: now,
     };
@@ -545,9 +566,21 @@ export function outreachEligibleOrganizations(state, now = isoNow()) {
   return (state.organizations || []).filter((org) => {
     const score = scoreOrganization(state, org);
     const decision = recommendedNext(state, org, now);
-    const contactReady = (state.contacts || []).some((contact) => contact.organizationId === org.id && contact.email);
+    const contactReady = (state.contacts || []).some((contact) => contact.organizationId === org.id && contact.email && contactMarketingConsent(contact).granted);
     const laneAllowed = ["warm-introduction", "review-warm-draft", "prepare-assessment", "prepare-requested-review", "review-draft"].includes(decision.nextActionKey);
     return contactReady && !score.blocked && !org.interested && !org.reviewRequested && !activeByOrg.has(org.id) && laneAllowed;
+  });
+}
+
+export function outreachConsentBlockedOrganizations(state, now = isoNow()) {
+  const activeByOrg = new Set((state.outreachMessages || []).filter((item) => !["failed", "suppressed"].includes(item.status)).map((item) => item.organizationId));
+  return (state.organizations || []).filter((org) => {
+    const contact = (state.contacts || []).find((item) => item.organizationId === org.id && item.email);
+    if (!contact || contactMarketingConsent(contact).granted) return false;
+    const score = scoreOrganization(state, org);
+    const decision = recommendedNext(state, org, now);
+    const laneAllowed = ["warm-introduction", "review-warm-draft", "prepare-assessment", "review-draft"].includes(decision.nextActionKey);
+    return laneAllowed && !score.blocked && !org.interested && !org.reviewRequested && !activeByOrg.has(org.id);
   });
 }
 
