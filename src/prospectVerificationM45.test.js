@@ -33,7 +33,7 @@ describe('Milestone 4.5 prospecting Fleet verification preflight', () => {
   test('reports ready diagnostics for a recent retrieval and structured-output worker without exposing endpoints or secrets', () => {
     const access = createQueueAccess();
     access.mutate((store) => {
-      store.workers.push({ workerId: 'verify-worker', capabilities: ['prospect-evidence-retrieval', 'structured-output'], models: ['qwen2.5:7b-instruct'], maxConcurrent: 1, lastSeenAt: NOW, routePolicy: 'verified-self-hosted', privateNetwork: true });
+      store.workers.push({ workerId: 'verify-worker', capabilities: ['prospect-evidence-retrieval', 'structured-output'], models: ['qwen2.5:7b-instruct'], maxConcurrent: 1, lastSeenAt: NOW, routePolicy: 'verified-self-hosted', privateNetwork: true, modelInterface: 'ollama-generate', timeoutMs: 180000, retryLimit: 2 });
       store.jobs.push({ id: 'job1', idempotencyKey: 'job1', type: 'prospect-source-retrieval', capability: 'prospect-evidence-retrieval', payload: { token: 'must-not-leak' }, status: 'queued', priority: 30, attempts: 0, maxAttempts: 2, createdAt: NOW, updatedAt: NOW, fictional: true, paidApi: false, externalProvider: false });
     });
     const preflight = prospect.prospectDiscoveryPreflight({ prospectDiscoveryConfig: config() }, NOW);
@@ -43,6 +43,9 @@ describe('Milestone 4.5 prospecting Fleet verification preflight', () => {
     expect(text).not.toMatch(/must-not-leak|https?:\/\//);
     expect(preflight.checks.find((item) => item.id === 'model-identity').status).toBe('pass');
     expect(preflight.checks.find((item) => item.id === 'worker-health').status).toBe('pass');
+    expect(preflight.diagnostics.workers[0]).toMatchObject({ heartbeatStatus: 'fresh', heartbeatAgeSeconds: 0, capabilities: ['prospect-evidence-retrieval', 'structured-output'], modelInterface: 'ollama-generate', timeoutMs: 180000, retryLimit: 2, actualModelUsed: 'none completed' });
+    expect(preflight.diagnostics.simulatedLocalRemote).toMatchObject({ simulated: { status: 'fixture-verified-only' }, local: { status: 'local-worker-heartbeat-present' }, remote: { status: 'disabled-unverified' } });
+    expect(preflight.diagnostics.workerInstructions.persistentWindows.join(' ')).toMatch(/visible PowerShell|operator-managed/);
   });
 
   test('degrades honestly when no worker heartbeat exists while preserving deterministic fallback', () => {
@@ -54,6 +57,16 @@ describe('Milestone 4.5 prospecting Fleet verification preflight', () => {
     expect(preflight.liveCollectionEnabled).toBe(false);
   });
 
+  test('detects duplicate active idempotency keys and explains offline fallback', () => {
+    createQueueAccess().mutate((store) => {
+      ['a', 'b'].forEach((id) => store.jobs.push({ id, idempotencyKey: 'same-prospect-day', type: 'prospect-source-retrieval', capability: 'prospect-evidence-retrieval', payload: {}, status: 'queued', priority: 30, attempts: 0, maxAttempts: 2, createdAt: NOW, updatedAt: NOW, fictional: true, paidApi: false, externalProvider: false }));
+    });
+    const preflight = prospect.prospectDiscoveryPreflight({ prospectDiscoveryConfig: config() }, NOW);
+    expect(preflight.checks.find((item) => item.id === 'duplicate-jobs').status).toBe('fail');
+    expect(preflight.diagnostics.duplicateActiveIdempotencyKeys).toEqual(['same-prospect-day']);
+    expect(preflight.diagnostics.offlineFallback.behavior).toMatch(/queued honestly|validates evidence/);
+  });
+
   test('blocks unsafe setup and marks pause state separately', () => {
     const bad = config();
     bad.operatorApproved = false;
@@ -63,5 +76,12 @@ describe('Milestone 4.5 prospecting Fleet verification preflight', () => {
     expect(preflight.status).toBe('blocked');
     expect(preflight.checks.find((item) => item.id === 'operator-setup').status).toBe('fail');
     expect(preflight.checks.find((item) => item.id === 'pause-state').status).toBe('warn');
+  });
+
+  test('manual inline content warning explains single-preview persistence clearly', () => {
+    const bad = config();
+    bad.approvedSources = [{ id: 'manual', label: 'Manual CSV / referral rows', type: 'manual-csv', format: 'csv', inlineContent: '', enabled: true, permissionConfirmed: true, operatorApproved: true }];
+    const errors = prospect.validateProspectDiscoverySetup(bad);
+    expect(errors.join(' ')).toMatch(/paste manual CSV\/JSON content again for this one-time preview because inline text is not stored/);
   });
 });

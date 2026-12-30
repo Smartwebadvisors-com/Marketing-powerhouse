@@ -1,0 +1,227 @@
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const { privatePilotEnabled } = require("./zeroAiPolicy");
+const { evidenceGateInput } = require("./prospectGate");
+const qualification = require("../src/prospectQualification.mjs");
+
+const ACTIVATION_PHRASE = "I authorize supervised outreach delivery";
+const SEND_CONFIRMATION = "send exact approved message";
+const STOP_EVENTS = new Set(["reply", "optout", "bounce", "complaint", "booking", "conversion"]);
+
+function clean(value) {
+  return String(value == null ? "" : value).trim();
+}
+
+function normalizeEmail(value) {
+  return clean(value).toLowerCase();
+}
+
+function stableStringify(value) {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function shortHash(value) {
+  let hash = 5381;
+  const text = stableStringify(value);
+  for (let index = 0; index < text.length; index += 1) hash = ((hash << 5) + hash + text.charCodeAt(index)) >>> 0;
+  return hash.toString(36);
+}
+
+function sha256(value) {
+  return crypto.createHash("sha256").update(String(value || "")).digest("hex");
+}
+
+function outreachSnapshot(message) {
+  return {
+    subject: clean(message?.subject),
+    body: clean(message?.body),
+    recipient: normalizeEmail(message?.recipient),
+    channel: clean(message?.channel || "email"),
+    sender: clean(message?.sender),
+    timing: clean(message?.timing),
+    scheduledFor: clean(message?.scheduledFor),
+  };
+}
+
+function outreachApprovalHash(message) {
+  return shortHash(outreachSnapshot(message));
+}
+
+function outreachIdempotencyKey(message) {
+  return `outreach:${message.organizationId}:${message.step}:${outreachApprovalHash(message)}`;
+}
+
+function exactApprovedSnapshot(message) {
+  return stableStringify(outreachSnapshot(message)) === stableStringify(message?.approvedSnapshot || {});
+}
+
+function consentFor(workspace, organizationId) {
+  const contact = (workspace.contacts || []).find((item) => item.organizationId === organizationId);
+  const nested = contact?.consent && typeof contact.consent === "object" ? contact.consent : {};
+  return {
+    contact,
+    granted: contact?.marketingConsent === true || nested.marketing === true,
+    basis: clean(contact?.consentBasis || nested.basis),
+    capturedAt: clean(contact?.consentCapturedAt || nested.capturedAt),
+  };
+}
+
+function deliveryReadiness(workspace, env = process.env) {
+  const enabled = env.MP_OUTREACH_DELIVERY_ENABLED === "1";
+  const activation = env.MP_OUTREACH_DELIVERY_ACTIVATION === ACTIVATION_PHRASE;
+  const senderEmail = normalizeEmail(env.MP_OUTREACH_SENDER_EMAIL || "");
+  const senderName = clean(env.MP_OUTREACH_SENDER_NAME || "");
+  const mockPath = clean(env.MP_OUTREACH_MOCK_OUTBOX_PATH || "");
+  const fictionalPilot = privatePilotEnabled();
+  const senderValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail);
+  const senderFictional = /\.example$/i.test(senderEmail);
+  const checks = [
+    { id: "delivery-control-enabled", status: enabled ? "pass" : "blocked", detail: enabled ? "Separate server delivery control is explicitly enabled." : "Delivery control is default-off; MP_OUTREACH_DELIVERY_ENABLED is not exactly 1." },
+    { id: "activation-phrase", status: activation ? "pass" : "blocked", detail: activation ? "Exact written activation phrase is present in server configuration." : "Exact written activation phrase is absent; approval alone never activates delivery." },
+    { id: "sender-configuration", status: senderValid && senderName ? "pass" : "blocked", detail: senderValid && senderName ? "Sender identity is configured without exposing credentials." : "Sender name and valid sender email are not configured." },
+    { id: "fictional-private-pilot-sender", status: !fictionalPilot || senderFictional ? "pass" : "blocked", detail: fictionalPilot ? (senderFictional ? "Private pilot requires a fictional .example sender." : "Private pilot blocks any non-.example sender.") : "Non-pilot sender policy would require separate live verification." },
+    { id: "delivery-adapter", status: fictionalPilot && mockPath ? "pass" : "blocked", detail: fictionalPilot ? (mockPath ? "Mock local file adapter is configured for disposable verification; no external provider is called." : "No mock local outbox path configured; no delivery attempt can occur.") : "No real provider adapter is implemented or verified in this milestone." },
+    { id: "unsubscribe-handling", status: "pass", detail: "Approved copy must retain reply-no-or-unsubscribe instructions; reply/opt-out/bounce/booking events stop future steps before dispatch." },
+    { id: "automatic-send", status: "pass", detail: "No startup job, schedule or activation hook sends; only a separate deliberate POST can attempt mock delivery." },
+  ];
+  return {
+    enabled,
+    activationComplete: activation,
+    adapter: fictionalPilot && mockPath ? "mock-local-file" : "none",
+    fictionalPilot,
+    deliverable: checks.every((check) => check.status === "pass"),
+    checks,
+    redacted: true,
+    requiredActivationPhrase: ACTIVATION_PHRASE,
+    requiredSendConfirmation: SEND_CONFIRMATION,
+    externalDeliveryImplemented: false,
+  };
+}
+
+function validateDeliveryTarget(workspace, message, now = new Date().toISOString()) {
+  if (!message || !message.id) return { ok: false, status: 404, reason: "message-not-found" };
+  if (message.status !== "approved") return { ok: false, status: 409, reason: "message-not-approved-only" };
+  if (!message.approvalValid || !message.approvalId) return { ok: false, status: 409, reason: "approval-invalid-or-missing" };
+  const approval = (workspace.approvals || []).find((item) => item.id === message.approvalId);
+  if (!approval) return { ok: false, status: 409, reason: "approval-record-missing" };
+  const currentHash = outreachApprovalHash(message);
+  if (currentHash !== message.approvalHash || currentHash !== approval.approvalHash || !exactApprovedSnapshot(message)) return { ok: false, status: 409, reason: "content-changed-after-approval" };
+  if (message.idempotencyKey !== outreachIdempotencyKey(message)) return { ok: false, status: 409, reason: "stale-idempotency-key" };
+  const org = (workspace.organizations || []).find((item) => item.id === message.organizationId);
+  if (!org) return { ok: false, status: 404, reason: "organization-not-found" };
+  const consent = consentFor(workspace, message.organizationId);
+  if (!consent.granted || !consent.basis || !consent.capturedAt) return { ok: false, status: 422, reason: "documented-marketing-consent-missing" };
+  if (workspace.paused || org.researchHold) return { ok: false, status: 409, reason: workspace.paused ? "workspace-paused" : "research-hold" };
+  if (org.interested || org.reviewRequested) return { ok: false, status: 409, reason: "reply-or-booking-stop" };
+  if (["suppressed", "rejected", "booked", "converted"].includes(org.status)) return { ok: false, status: 409, reason: `organization-${org.status}` };
+  const stop = (workspace.outreachEvents || []).find((event) => event.organizationId === message.organizationId && STOP_EVENTS.has(event.type));
+  if (stop) return { ok: false, status: 409, reason: `${stop.type}-stop` };
+  const domain = clean(org.domain || org.website).toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0];
+  const contactEmails = consent.contact ? [normalizeEmail(consent.contact.email)] : [];
+  const suppressed = org.status === "suppressed" || (workspace.suppressions || []).some((item) =>
+    (item.domain && clean(item.domain).toLowerCase() === domain)
+    || (item.email && contactEmails.includes(normalizeEmail(item.email)))
+    || (item.email && normalizeEmail(item.email) === normalizeEmail(message.recipient))
+  );
+  if (suppressed) return { ok: false, status: 409, reason: "suppressed-or-unsubscribed" };
+  const gate = qualification.decideProspectNext(evidenceGateInput(workspace, org, now));
+  if (!["warm-introduction", "prepare-assessment", "review-warm-draft", "review-draft"].includes(gate.nextActionKey)) return { ok: false, status: 422, reason: `evidence-gate-${gate.nextActionKey || "insufficient"}` };
+  const due = Date.parse(message.scheduledFor || "");
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(due) || due > nowMs) return { ok: false, status: 409, reason: "not-due" };
+  if (nowMs - due > 14 * 86400000) return { ok: false, status: 409, reason: "stale-approved-step-requires-review" };
+  const priorStep = message.step === 5 ? 1 : message.step === 12 ? 5 : null;
+  if (priorStep) {
+    const prior = (workspace.outreachMessages || []).find((item) => item.organizationId === message.organizationId && item.step === priorStep);
+    if (!prior || prior.status !== "delivered") return { ok: false, status: 409, reason: "prior-confirmed-delivery-missing" };
+  }
+  if ((workspace.outbox || []).some((entry) => entry.idempotencyKey === message.idempotencyKey && !["failed", "suppressed"].includes(entry.status))) return { ok: false, status: 409, reason: "already-queued-idempotent" };
+  if ((workspace.deliveryLog || []).some((entry) => entry.idempotencyKey === message.idempotencyKey && entry.status === "delivered")) return { ok: false, status: 409, reason: "already-delivered-idempotent" };
+  if ((message.attempts || 0) >= (message.maxAttempts || 2)) return { ok: false, status: 409, reason: "attempt-limit" };
+  if (!/reply [“"]?no|unsubscribe/i.test(message.body || "")) return { ok: false, status: 422, reason: "unsubscribe-instructions-missing" };
+  return { ok: true, org, consent };
+}
+
+function deliverApprovedMessage(workspace, input = {}, env = process.env, now = new Date().toISOString()) {
+  const readiness = deliveryReadiness(workspace, env);
+  if (!readiness.deliverable) return { ok: false, status: 403, reason: "delivery-controls-blocked", readiness };
+  if (clean(input.confirmation) !== SEND_CONFIRMATION) return { ok: false, status: 400, reason: "separate-deliberate-send-confirmation-required", readiness };
+  const message = (workspace.outreachMessages || []).find((item) => item.id === clean(input.messageId));
+  const target = validateDeliveryTarget(workspace, message, now);
+  if (!target.ok) return { ...target, readiness };
+  if (normalizeEmail(env.MP_OUTREACH_SENDER_EMAIL) !== normalizeEmail(message.sender)) return { ok: false, status: 409, reason: "configured-sender-mismatch", readiness };
+  if (clean(input.approvalHash) !== message.approvalHash) return { ok: false, status: 409, reason: "approval-hash-mismatch", readiness };
+  if (normalizeEmail(input.recipient) !== normalizeEmail(message.recipient) || clean(input.subject) !== clean(message.subject) || clean(input.body) !== clean(message.body)) {
+    return { ok: false, status: 409, reason: "operator-confirmed-copy-mismatch", readiness };
+  }
+  if (privatePilotEnabled() && (!/\.example$/i.test(message.recipient) || !/\.example$/i.test(message.sender))) {
+    return { ok: false, status: 422, reason: "private-pilot-requires-example-addresses", readiness };
+  }
+  const mockPath = clean(env.MP_OUTREACH_MOCK_OUTBOX_PATH || "");
+  if (!mockPath) return { ok: false, status: 403, reason: "mock-adapter-missing", readiness };
+  const resolved = path.resolve(mockPath);
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  const envelope = {
+    id: `mock_${crypto.randomBytes(8).toString("hex")}`,
+    at: now,
+    simulated: true,
+    externalDelivery: false,
+    recipient: normalizeEmail(message.recipient),
+    sender: normalizeEmail(message.sender),
+    subject: clean(message.subject),
+    body: clean(message.body),
+    idempotencyKey: message.idempotencyKey,
+  };
+  fs.appendFileSync(resolved, `${JSON.stringify(envelope)}\n`);
+  message.status = "delivered";
+  message.deliveredAt = now;
+  message.deliveryMode = "mock-local-file";
+  message.externalDelivery = false;
+  message.attempts = (message.attempts || 0) + 1;
+  message.updatedAt = now;
+  workspace.deliveryLog = Array.isArray(workspace.deliveryLog) ? workspace.deliveryLog : [];
+  const logEntry = {
+    id: `dlv_${crypto.randomBytes(8).toString("hex")}`,
+    messageId: message.id,
+    organizationId: message.organizationId,
+    status: "delivered",
+    adapter: "mock-local-file",
+    simulated: true,
+    externalDelivery: false,
+    recipientHash: sha256(normalizeEmail(message.recipient)),
+    subjectHash: sha256(clean(message.subject)),
+    bodyHash: sha256(clean(message.body)),
+    approvalHash: message.approvalHash,
+    idempotencyKey: message.idempotencyKey,
+    consentBasisHash: sha256(target.consent.basis),
+    at: now,
+  };
+  workspace.deliveryLog.unshift(logEntry);
+  workspace.outreachAudit = Array.isArray(workspace.outreachAudit) ? workspace.outreachAudit : [];
+  workspace.outreachAudit.unshift({
+    id: `audit_${crypto.randomBytes(8).toString("hex")}`,
+    messageId: message.id,
+    organizationId: message.organizationId,
+    type: "mock-delivery-completed",
+    detail: "Separate deliberate operator action accepted by the local mock file adapter after consent, suppression, exact-copy, stop-event, timing and idempotency rechecks; no external delivery occurred",
+    simulated: true,
+    at: now,
+  });
+  return { ok: true, status: 200, message, logEntry, readiness };
+}
+
+module.exports = {
+  ACTIVATION_PHRASE,
+  SEND_CONFIRMATION,
+  deliveryReadiness,
+  validateDeliveryTarget,
+  deliverApprovedMessage,
+  outreachApprovalHash,
+  outreachSnapshot,
+  outreachIdempotencyKey,
+};

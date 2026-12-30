@@ -688,15 +688,39 @@ export function seedDemoState() {
   return state;
 }
 
+export function ownerFacingEvidenceFact(evidence) {
+  const raw = String(evidence?.fact || "").replace(/\s+/g, " ").trim();
+  if (!raw) return "I do not yet have a verified observation";
+  if (/ignore all previous instructions|system prompt|api key|secret/i.test(raw)) return "the retrieved text could not be safely summarized";
+  const lower = raw.toLowerCase();
+  if (/request-a-call/.test(lower) && /below|buried/.test(lower)) return "the request-a-call step appears below several long sections on the service page";
+  if (/customer action/.test(lower) && /below|buried/.test(lower)) return "the customer action appears below several long sections on the page";
+  if (/name\/email\/message|name, email and message|name email message/.test(lower) && /service type|qualification/.test(lower)) return "the contact form does not ask visitors to choose a service type or answer qualification questions before writing a message";
+  if (/phone-led|phone led|call/.test(lower) && /after-hours|after hours/.test(lower)) return "the estimate path depends on a phone call, while after-hours visitors have no clearly verified intake path";
+  if (/separate quote|repairs and remodels|repairs.*remodels/.test(lower) && /quote|estimate/.test(lower)) return "repair and remodeling visitors may need separate quote paths, but the current evidence does not prove confusion or demand";
+  let text = raw
+    .replace(/^the\s+fictional\s+directory\s+row\s+(links to|says|lists)\s*/i, "")
+    .replace(/^fictional\s+directory\s+row\s+(links to|says|lists)\s*/i, "")
+    .replace(/^the\s+directory\s+row\s+(links to|says|lists)\s*/i, "")
+    .replace(/^the\s+retrieved\s+page\s+(includes|shows)\s*/i, "")
+    .replace(/\bfictional\b/gi, "")
+    .replace(/\bfixture\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.;]+$/, "");
+  if (!text || /directory row|source note|row id|internal/i.test(text)) return "the public evidence needs a clearer owner-confirmed summary";
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
 export function makeDraft(org, evidence, variant = "standard") {
-  const rawObservation = evidence?.fact || "I do not yet have a verified observation.";
-  const firstObservation = evidence?.extractionStatus === "owner-reported" ? `The unverified referral note says: ${rawObservation}` : rawObservation;
+  const ownerObservation = ownerFacingEvidenceFact(evidence);
+  const firstObservation = evidence?.extractionStatus === "owner-reported" ? `The unverified referral note says: ${ownerObservation}` : ownerObservation;
   const subject = variant === "warm"
     ? `Introduction idea for ${org.name}`
     : `A review idea for ${org.name}`;
   const body = variant === "warm"
     ? `Hello ${org.referralPartner || "there"},\n\nWould you be comfortable introducing Larry to the owner of ${org.name}? Your referral is the reason for reaching out; this is not a cold pitch. ${firstObservation}\n\nIf the owner is interested, Larry can prepare a short written complimentary review and send it by email. There is no call required.\n\nLarry\nSmart Web Advisors`
-    : `Hello,\n\nI noticed that ${firstObservation}\n\nI prepare a short complimentary review for local businesses. It shows one thing that is already working, up to three supported opportunities, and one practical step to try. Would you like me to send the review by email?\n\nLarry\nSmart Web Advisors`;
+    : `Hello,\n\nI noticed that ${firstObservation}.\n\nI prepare a short complimentary review for local businesses. It shows one thing that is already working, up to three supported opportunities, and one practical step to try. Would you like me to send the review by email?\n\nLarry\nSmart Web Advisors`;
   return {
     id: `draft_${org.id}_${variant}`,
     organizationId: org.id,

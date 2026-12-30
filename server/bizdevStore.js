@@ -9,13 +9,20 @@ const { analyzeRetrievedText, fetchLimited, researchQuotaOk } = require("./resea
 const { fetchFleetStatus } = require("./fleetStatus");
 const prospectDiscovery = require("./prospectDiscovery");
 const { createQueueAccess } = require("./fleetAiQueue");
+const outreachDelivery = require("./outreachDelivery");
 const { validateNewDraftGate, validateNewOutreachGate, validateNewComplimentaryAssessmentGate } = require("./prospectGate");
 const { privatePilotEnabled } = require("./zeroAiPolicy");
 
 const VERSION = 1;
 
+function storageMode() {
+  return process.env.BIZDEV_DEMO === "0" ? "live" : "demo";
+}
+
 function dataPath() {
-  return process.env.BIZDEV_DATA_PATH || path.join(__dirname, "..", "data", "business-development.json");
+  if (process.env.BIZDEV_DATA_PATH) return process.env.BIZDEV_DATA_PATH;
+  const filename = storageMode() === "demo" ? "business-development.demo.json" : "business-development.json";
+  return path.join(__dirname, "..", "data", filename);
 }
 
 function emptyState() {
@@ -64,6 +71,7 @@ function emptyState() {
     outbox: [],
     outreachEvents: [],
     outreachAudit: [],
+    deliveryLog: [],
     simulatedCrmRecords: [],
     simulatedWebhookEvents: [],
     simulatedBookingEvents: [],
@@ -172,6 +180,7 @@ function sanitizeState(input) {
     outbox: arr(src.outbox),
     outreachEvents: arr(src.outreachEvents),
     outreachAudit: arr(src.outreachAudit),
+    deliveryLog: arr(src.deliveryLog),
     simulatedCrmRecords: arr(src.simulatedCrmRecords),
     simulatedWebhookEvents: arr(src.simulatedWebhookEvents),
     simulatedBookingEvents: arr(src.simulatedBookingEvents),
@@ -464,6 +473,8 @@ function launchReadinessReport() {
     data: {
       workspaceRevision: workspace.revision,
       workspaceMode: workspace.mode,
+      storageMode: storageMode(),
+      storeIsolation: process.env.BIZDEV_DATA_PATH ? "explicit-test-or-operator-path" : storageMode() === "demo" ? "demo-file-default" : "live-file-explicitly-selected",
       workspaceUpdatedAt: workspace.updatedAt,
       file,
       queue: queue ? {
@@ -479,6 +490,7 @@ function launchReadinessReport() {
         suppressions: (workspace.suppressions || []).length,
         outreachMessages: (workspace.outreachMessages || []).length,
         outbox: (workspace.outbox || []).length,
+        deliveryLog: (workspace.deliveryLog || []).length,
         consultations: (workspace.consultations || []).length,
         checkoutOrders: (workspace.checkoutOrders || []).length,
         paymentEvents: (workspace.paymentEvents || []).length,
@@ -551,6 +563,24 @@ function mountBizdev(app) {
     }
     store.workspaces.operator = nextState;
     res.json(writeStore(store).workspaces.operator);
+  });
+
+  app.get("/api/bizdev/outreach-delivery-status", (req, res) => {
+    const workspace = readStore().workspaces.operator;
+    res.json(outreachDelivery.deliveryReadiness(workspace));
+  });
+
+  app.post("/api/bizdev/outreach-deliver", express.json({ limit: "200kb" }), (req, res) => {
+    const store = readStore();
+    const workspace = store.workspaces.operator;
+    const result = outreachDelivery.deliverApprovedMessage(workspace, req.body || {}, process.env);
+    if (!result.ok) {
+      res.status(result.status || 422).json({ error: result.reason, readiness: result.readiness, status: result.status || 422 });
+      return;
+    }
+    store.workspaces.operator = workspace;
+    writeStore(store);
+    res.json({ ok: true, status: "delivered", simulated: true, externalDelivery: false, message: { id: result.message.id, organizationId: result.message.organizationId, step: result.message.step, status: result.message.status, deliveredAt: result.message.deliveredAt, deliveryMode: result.message.deliveryMode }, delivery: result.logEntry, readiness: result.readiness });
   });
 
   app.get("/api/bizdev/launch-readiness", (req, res) => {
@@ -1174,4 +1204,5 @@ module.exports = {
   launchReadinessReport,
   backupStats,
   dataPath,
+  storageMode,
 };

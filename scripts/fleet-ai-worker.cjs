@@ -49,6 +49,7 @@ function config(env = process.env) {
     maxConcurrent: Math.max(1, Math.min(4, Number(env.FLEET_AI_WORKER_CONCURRENCY) || 1)),
     pollMs: Math.max(1000, Math.min(60000, Number(env.FLEET_AI_WORKER_POLL_MS) || 5000)),
     timeoutMs: Math.max(1000, Math.min(180000, Number(env.MP_MODEL_TIMEOUT_MS) || 120000)),
+    retryLimit: Math.max(0, Math.min(5, Number(env.FLEET_AI_WORKER_RETRY_LIMIT) || 2)),
   };
 }
 
@@ -362,6 +363,10 @@ async function pollOnce(env = process.env, fetchImpl = fetch) {
         privateNetwork: true,
         publicInferencePortExposed: false,
         routePolicy: `${detected.interface}-self-hosted`,
+        modelInterface: detected.interface,
+        timeoutMs: cfg.timeoutMs,
+        retryLimit: cfg.retryLimit,
+        modelError: detected.modelError || "",
       }),
     }, 10000, fetchImpl);
   } catch (error) {

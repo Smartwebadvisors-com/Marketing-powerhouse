@@ -447,6 +447,7 @@ export default function BusinessDevelopment() {
   const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
   const [integrations, setIntegrations] = useState(null);
   const [serverLaunchReadiness, setServerLaunchReadiness] = useState(null);
+  const [deliveryReadiness, setDeliveryReadiness] = useState(null);
   const [mpModelCheck, setMpModelCheck] = useState(null);
   const [mpDiscovery, setMpDiscovery] = useState(null);
   const [mpSelectionKey, setMpSelectionKey] = useState("");
@@ -568,6 +569,13 @@ export default function BusinessDevelopment() {
       if (!cancelled) setServerLaunchReadiness(data);
     }).catch(() => {
       if (!cancelled) setServerLaunchReadiness(null);
+    });
+    fetch("/api/bizdev/outreach-delivery-status").then(async (res) => {
+      if (!res.ok) throw new Error("delivery readiness unavailable");
+      const data = await res.json();
+      if (!cancelled) setDeliveryReadiness(data);
+    }).catch(() => {
+      if (!cancelled) setDeliveryReadiness(null);
     });
     return () => { cancelled = true; };
   }, [serverSynced, saveVersion]);
@@ -1670,6 +1678,43 @@ export default function BusinessDevelopment() {
     </article>;
   };
 
+  const refreshServerWorkspace = async () => {
+    const res = await fetch("/api/bizdev");
+    if (!res.ok) throw new Error("workspace refresh unavailable");
+    const latest = await res.json();
+    serverRevisionRef.current = Math.max(1, Number(latest.revision) || 1);
+    setState(latest);
+    stateRef.current = latest;
+    setSaveVersion((value) => value + 1);
+    return latest;
+  };
+
+  const deliverApprovedCopy = async (item) => {
+    if (!serverSynced || !deliveryReadiness?.deliverable) return;
+    const confirmed = window.confirm("Send exact approved message through the configured mock local delivery adapter? No external delivery is implemented in this milestone.");
+    if (!confirmed) return;
+    try {
+      const res = await fetch("/api/bizdev/outreach-deliver", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messageId: item.id,
+          approvalHash: item.approvalHash,
+          recipient: item.recipient,
+          subject: item.subject,
+          body: item.body,
+          confirmation: "send exact approved message",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "delivery blocked");
+      await refreshServerWorkspace();
+      setNotice("Deliberate mock delivery recorded locally after server-side rechecks. No external delivery occurred.");
+    } catch (error) {
+      setNotice(`Delivery blocked safely: ${error.message}`);
+    }
+  };
+
   const outreachMetrics = outreachFunnelMetrics(state);
   const outreachMessages = [...(state.outreachMessages || [])].sort((a, b) => String(a.organizationId).localeCompare(String(b.organizationId)) || a.step - b.step);
   const outreachCandidates = outreachEligibleOrganizations(state, isoNow());
@@ -1746,6 +1791,7 @@ export default function BusinessDevelopment() {
         </div>
         <Field label="Approved isolated source URLs, one per line"><textarea name="sourceUrls" rows="3" defaultValue={prospectSourceUrls} placeholder="http://127.0.0.1:43981/directory.csv" /></Field>
         <Field label="Manual CSV or referral rows (optional; fictional .example data only)"><textarea name="manualCsv" rows="5" defaultValue={prospectManualCsv} placeholder="name,industry,servicearea,website,email,referralpartner,fact,observedat" /></Field>
+        <p className="bd-muted"><strong>Manual rows are single-preview-only:</strong> pasted inline CSV/JSON is intentionally not saved to the workspace or server file. After reload or a later preview, paste it again; use an approved URL for a repeatable source.</p>
         <div className="bd-grid">
           <label className="bd-check"><input name="permissionConfirmed" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.permissionConfirmed)} /> I confirmed each source permits read-only use and checked robots/limits</label>
           <label className="bd-check"><input name="sourcesApproved" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.operatorApproved)} /> I explicitly approve these sources for preview</label>
@@ -1774,7 +1820,10 @@ export default function BusinessDevelopment() {
         {prospectPreflight ? <>
           <p className="bd-muted"><strong>{prospectPreflight.status}:</strong> {prospectPreflight.plainEnglish} Fixture success does not verify real Fleet connectivity, real Qwen quality or public data.</p>
           <div className="bd-table-wrap"><table><thead><tr><th>Check</th><th>Status</th><th>Plain-English result</th><th>Next step</th></tr></thead><tbody>{prospectPreflight.checks.map((check) => <tr key={check.id}><td>{check.label}</td><td>{check.status}</td><td>{check.detail}</td><td>{check.nextStep}</td></tr>)}</tbody></table></div>
-          <p className="bd-muted">Diagnostics: {prospectPreflight.diagnostics.retrievalWorkerCount} retrieval worker(s), {prospectPreflight.diagnostics.structuredWorkerCount} structured-output worker(s), models {prospectPreflight.diagnostics.modelNames.join(", ") || "unverified"}, active prospect jobs {prospectPreflight.diagnostics.activeProspectJobs}. Secrets and endpoints are redacted.</p>
+          <p className="bd-muted">Diagnostics: {prospectPreflight.diagnostics.retrievalWorkerCount} retrieval worker(s), {prospectPreflight.diagnostics.structuredWorkerCount} structured-output worker(s), models {prospectPreflight.diagnostics.modelNames.join(", ") || "unverified"}, active prospect jobs {prospectPreflight.diagnostics.activeProspectJobs}. Duplicate active keys: {prospectPreflight.diagnostics.duplicateActiveIdempotencyKeys?.length || 0}. Secrets and endpoints are redacted.</p>
+          {prospectPreflight.diagnostics.workers?.length ? <div className="bd-table-wrap"><table><thead><tr><th>Worker</th><th>Heartbeat</th><th>Capabilities</th><th>Model/timeout/retry</th><th>Actual model used</th></tr></thead><tbody>{prospectPreflight.diagnostics.workers.map((worker) => <tr key={worker.workerId}><td>{worker.workerId}</td><td>{worker.heartbeatStatus}{worker.heartbeatAgeSeconds != null ? ` · ${worker.heartbeatAgeSeconds}s ago` : ""}</td><td>{worker.capabilities.join(", ")}</td><td>{worker.models.join(", ") || "unverified"}<br />{worker.timeoutMs}ms timeout · {worker.retryLimit} retries{worker.modelError ? <><br />Model issue: {worker.modelError}</> : null}</td><td>{worker.actualModelUsed}</td></tr>)}</tbody></table></div> : null}
+          <p className="bd-muted">Status separation: simulated — {prospectPreflight.diagnostics.simulatedLocalRemote?.simulated?.status}; local — {prospectPreflight.diagnostics.simulatedLocalRemote?.local?.status}; remote — {prospectPreflight.diagnostics.simulatedLocalRemote?.remote?.status}. {prospectPreflight.diagnostics.offlineFallback?.behavior}</p>
+          <details className="bd-muted"><summary>Worker start/stop instructions</summary><p>{prospectPreflight.diagnostics.workerInstructions?.persistentWindows?.join(" ")}</p><p>Stop: {prospectPreflight.diagnostics.workerInstructions?.stopWindows?.join(" ")}</p><p>{prospectPreflight.diagnostics.workerInstructions?.restartNote}</p></details>
         </> : <p className="bd-empty">Preflight is available after connecting to the authenticated server. It checks setup, source permissions, limits, queue, worker health, model identity, pause state and zero-paid boundaries without exposing secrets.</p>}
       </div>
       <div className="bd-form"><div className="bd-section-head"><h3>Discovery audit</h3><button type="button" className="secondary" onClick={loadProspectAudit} disabled={!serverSynced}>Refresh audit</button></div>
@@ -1896,6 +1945,7 @@ export default function BusinessDevelopment() {
         </div>
         <p className="bd-muted">Follow-up requires explicit recorded marketing consent in addition to evidence review. It cannot queue or dispatch until the prior step has confirmed simulated delivery. Dispatch rechecks pause, suppression, consent, eligibility, adapter health and exact approval. Uncertainty fails closed.</p>
         {consentBlockedCandidates.length ? <p className="bd-muted"><strong>Consent needed before follow-up:</strong> {consentBlockedCandidates.slice(0, 4).map((org) => org.name).join(", ")}{consentBlockedCandidates.length > 4 ? ` and ${consentBlockedCandidates.length - 4} more` : ""}. Evidence review or a contact address is not consent; import or record explicit consent before these appear in the selector.</p> : null}
+        {deliveryReadiness ? <div className="bd-next"><strong>Supervised delivery control: {deliveryReadiness.deliverable ? "mock adapter ready" : "blocked/off"}</strong> <span>{deliveryReadiness.deliverable ? "Server controls and mock local adapter are configured for fictional verification only." : "Separate server controls, sender readiness, exact activation and mock adapter are incomplete or off."} Approval alone never sends; activation sends nothing; only the explicit per-message button can attempt local mock delivery. External delivery implemented: no.</span>{deliveryReadiness.checks?.filter((check) => check.status !== "pass").length ? <><br /><em>Blocked checks: {deliveryReadiness.checks.filter((check) => check.status !== "pass").map((check) => check.id).join(", ")}</em></> : null}</div> : null}
       </div>
       <div className="bd-metrics">
         <div><strong>{outreachMetrics.byStatus.draft}</strong><span>draft</span></div>
@@ -1924,6 +1974,7 @@ export default function BusinessDevelopment() {
           <div className="bd-actions">
             {item.status === "draft" && !stopped ? <button type="button" onClick={() => applyOutreachState((draft) => approveOutreachMessage(draft, item.id, isoNow()), "Exact copy approved locally. Approval sent nothing.")}>Approve exact copy</button> : null}
             {item.status === "approved" && !stopped ? <button type="button" onClick={() => applyOutreachState((draft) => queueOutreachMessage(draft, item.id, isoNow()), "Exact approved copy queued in the simulated outbox. Nothing external was sent.")}>Queue approved copy</button> : null}
+            {item.status === "approved" && !stopped ? <button type="button" className="secondary" disabled={!serverSynced || !deliveryReadiness?.deliverable} onClick={() => deliverApprovedCopy(item)}>Send exact approved mock copy</button> : null}
             {item.status === "unknown" ? <><button type="button" className="secondary" onClick={() => applyOutreachState((draft) => overrideOutreachMessage(draft, item.id, "delivered", "operator reviewed simulated receipt", isoNow()), "Unknown outcome manually marked delivered after simulated receipt review.")}>Override delivered</button><button type="button" className="danger" onClick={() => applyOutreachState((draft) => overrideOutreachMessage(draft, item.id, "failed", "operator reviewed simulated receipt", isoNow()), "Unknown outcome manually marked failed after simulated receipt review.")}>Override failed</button></> : null}
           </div>
           {firstInGroup && deliveredMessage ? <div className="bd-actions">
@@ -1937,6 +1988,8 @@ export default function BusinessDevelopment() {
         {(state.outbox || []).length ? <div className="bd-table-wrap"><table><thead><tr><th>Message</th><th>Status</th><th>Attempts</th><th>Idempotency key</th><th>Last error</th></tr></thead><tbody>{state.outbox.map((entry) => <tr key={entry.id}><td>{entry.messageId}</td><td>{entry.status}</td><td>{entry.attempts || 0}</td><td>{entry.idempotencyKey}</td><td>{entry.lastError || ""}</td></tr>)}</tbody></table></div> : <p className="bd-empty">No queued simulated mail.</p>}
         <h3>Attribution</h3>
         {outreachMetrics.attribution.length ? outreachMetrics.attribution.map((item) => <p key={`${item.messageId}-${item.organizationId}`}>{item.organizationId}: message {item.messageId || "unattributed"} — replies {item.replies}, bookings {item.bookings}, conversions {item.conversions}</p>) : <p className="bd-empty">No attributed simulated outcomes yet.</p>}
+        <h3>Redacted delivery log</h3>
+        {(state.deliveryLog || []).length ? (state.deliveryLog || []).slice(0, 20).map((entry) => <p key={entry.id}><strong>{entry.status}</strong> — adapter {entry.adapter}; simulated {entry.simulated ? "yes" : "no"}; external delivery {entry.externalDelivery ? "yes" : "no"}; recipient hash {String(entry.recipientHash || "").slice(0, 12)}… · {new Date(entry.at).toLocaleString()}</p>) : <p className="bd-empty">No deliberate mock deliveries recorded.</p>}
         <h3>Audit log</h3>
         {(state.outreachAudit || []).slice(0, 30).map((entry) => <p key={entry.id}><strong>{entry.type}</strong> — {entry.detail} · {new Date(entry.at).toLocaleString()}</p>)}
       </details>

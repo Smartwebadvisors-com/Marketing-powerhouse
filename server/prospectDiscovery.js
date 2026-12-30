@@ -110,7 +110,7 @@ function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEna
   config.approvedSources.filter((source) => source.enabled).forEach((source) => {
     if (!source.permissionConfirmed) errors.push(`${source.label}: source permission/robots review is not confirmed`);
     if (!source.operatorApproved) errors.push(`${source.label}: explicit operator source approval is missing`);
-    if (!source.url && !source.inlineContent) errors.push(`${source.label}: provide a URL or manual CSV/JSON content`);
+    if (!source.url && !source.inlineContent) errors.push(`${source.label}: provide an approved URL, or paste manual CSV/JSON content again for this one-time preview because inline text is not stored`);
     if (source.url) {
       const liveAllowed = !privatePilot && liveRetrievalAuthorized(config);
       try { core.validateRetrievalUrl(source.url, { privatePilot, allowPublicLive: liveAllowed }); } catch (error) { errors.push(`${source.label}: ${error.message}`); }
@@ -609,6 +609,59 @@ function workspaceDailyShortlist(workspace, now = new Date().toISOString()) {
 }
 
 
+function workerDiagnosticRows(queue, now) {
+  const nowMs = Date.parse(now);
+  return (queue.workers || []).map((worker) => {
+    const seenMs = Date.parse(worker.lastSeenAt || "");
+    const heartbeatAgeSeconds = Number.isFinite(seenMs) ? Math.max(0, Math.round((nowMs - seenMs) / 1000)) : null;
+    const heartbeatStatus = heartbeatAgeSeconds == null ? "missing" : heartbeatAgeSeconds <= 300 ? "fresh" : heartbeatAgeSeconds <= 1800 ? "stale" : "offline";
+    const completedByWorker = (queue.jobs || []).filter((job) => job.workerId === worker.workerId && job.status === "succeeded" && job.model).sort((a, b) => String(b.completedAt || "").localeCompare(String(a.completedAt || "")))[0];
+    return {
+      workerId: worker.workerId,
+      heartbeatAgeSeconds,
+      heartbeatStatus,
+      capabilities: worker.capabilities || [],
+      models: worker.models || [],
+      modelInterface: worker.modelInterface || "unverified",
+      timeoutMs: worker.timeoutMs || 120000,
+      retryLimit: worker.retryLimit ?? 2,
+      modelError: worker.modelError || "",
+      routePolicy: worker.routePolicy || "unverified",
+      actualModelUsed: completedByWorker?.model || "none completed",
+      actualModelCompletedAt: completedByWorker?.completedAt || "",
+    };
+  });
+}
+
+function duplicateActiveKeys(jobs) {
+  const counts = new Map();
+  jobs.filter((job) => ["queued", "leased"].includes(job.status)).forEach((job) => counts.set(job.idempotencyKey, (counts.get(job.idempotencyKey) || 0) + 1));
+  return [...counts.entries()].filter(([, count]) => count > 1).map(([key]) => key);
+}
+
+function workerStartStopInstructions() {
+  return {
+    startOnceWindows: [
+      "cd <repository>",
+      "$env:MP_FLEET_SERVER_URL='<local-app-url>'",
+      "$env:MP_MODEL_ENDPOINT='<local-ollama-generate-endpoint>'",
+      "$env:MP_MODEL_NAME='qwen2.5:7b-instruct'",
+      "$env:FLEET_AI_WORKER_TOKEN='<local-test-token>'",
+      "node scripts\\fleet-ai-worker.cjs --once",
+    ],
+    persistentWindows: [
+      "Start a visible PowerShell window with the same environment, then run: node scripts\\fleet-ai-worker.cjs",
+      "For a persistent operator-managed window: Start-Process powershell -ArgumentList '-NoExit','-Command','cd <repository>; node scripts\\fleet-ai-worker.cjs'",
+      "Do not install a hidden service as part of this fictional verification; startup does not create or send work.",
+    ],
+    stopWindows: [
+      "Close the visible worker PowerShell window, or use Ctrl+C in that window.",
+      "If started with Start-Process, identify the node process for scripts\\fleet-ai-worker.cjs before stopping it; never kill unrelated node processes.",
+    ],
+    restartNote: "The worker is outbound-polling only. After reboot, start it deliberately again; the app does not auto-start it.",
+  };
+}
+
 function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
   const config = sanitizeProspectDiscoveryConfig(workspace.prospectDiscoveryConfig || {});
   const setupErrors = validateProspectDiscoverySetup(config);
@@ -635,6 +688,8 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
   add("model-identity", structuredWorkers.length && modelNames.length ? "pass" : "warn", "Local model identity", structuredWorkers.length && modelNames.length ? `Structured-output worker advertised local model(s): ${modelNames.join(", ")}.` : "No structured-output worker/model identity is currently verified; deterministic evidence fallback is expected.", "Optional Qwen enrichment is not required for retrieval or rankings.");
   add("zero-paid-boundary", paidOrExternalJobs.length ? "fail" : "pass", "Zero-paid/external boundary", paidOrExternalJobs.length ? `${paidOrExternalJobs.length} prospect job(s) are incorrectly marked paid/external.` : "No prospect job is marked paid API or external provider.", "Keep paid and hosted inference blocked server-side.");
   add("pause-state", queue.paused || workspace.paused ? "warn" : "pass", "Pause state", queue.paused || workspace.paused ? `Pause is active (${workspace.paused ? "workspace" : "queue"}); new work should remain blocked or deterministic-only.` : "Workspace and queue are not paused.", "Pause is a safe operator control, not a failure.");
+  const duplicateKeys = duplicateActiveKeys(prospectJobs);
+  add("duplicate-jobs", duplicateKeys.length ? "fail" : "pass", "No duplicate active jobs", duplicateKeys.length ? `${duplicateKeys.length} duplicate active idempotency key(s) found.` : "Active prospect jobs are idempotent; repeat previews and retries do not duplicate sends or retrieval.", "Inspect the queue before retrying if duplicates ever appear.");
   const failed = checks.filter((check) => check.status === "fail");
   const warnings = checks.filter((check) => check.status === "warn");
   return {
@@ -656,6 +711,18 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
       workspacePaused: workspace.paused === true,
       externalInference: false,
       paidApi: false,
+      workers: workerDiagnosticRows(queue, now),
+      duplicateActiveIdempotencyKeys: duplicateKeys,
+      offlineFallback: {
+        available: true,
+        behavior: retrievalWorkers.length ? "Worker available; deterministic retrieval still validates evidence and never invents missing facts." : "No recent retrieval worker: jobs remain queued honestly and deterministic rankings use only existing evidence.",
+      },
+      simulatedLocalRemote: {
+        simulated: { status: "fixture-verified-only", detail: "Loopback .example fixtures prove parser, queue, retry, fallback and UI behavior only." },
+        local: { status: retrievalWorkers.length ? "local-worker-heartbeat-present" : "local-worker-unverified", detail: structuredWorkers.length && modelNames.length ? `Local structured-output identity advertised: ${modelNames.join(", ")}; cold answers may take about a minute and are optional.` : "No current structured-output model identity; deterministic retrieval remains available." },
+        remote: { status: "disabled-unverified", detail: "Remote Fleet status and other machines were not probed or verified in this fictional build." },
+      },
+      workerInstructions: workerStartStopInstructions(),
     },
   };
 }
