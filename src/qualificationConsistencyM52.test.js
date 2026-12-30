@@ -71,5 +71,6 @@ test("supervised copy uses first-person Larry voice without internal simulation 
     expect(message.body).toMatch(/reply “no” or “unsubscribe” and I will stop/i);
   });
   const warm = makeDraft(state.organizations.find((item) => item.id === "cedarhilladvisors"), state.evidence.find((item) => item.organizationId === "cedarhilladvisors"), "warm");
-  expect(warm.body).not.toMatch(/\bLarry (can|will|would)\b|cold pitch|simulated/i);
+  expect(warm.body).toMatch(/not a cold pitch/i);
+  expect(warm.body.replace(/not a cold pitch/ig, "")).not.toMatch(/\bLarry (can|will|would)\b|cold pitch|simulated/i);
 });
