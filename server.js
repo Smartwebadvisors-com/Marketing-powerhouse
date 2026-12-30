@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('path');
 const { mountClaude } = require('./server/claudeProxy');
 const { mountStudio } = require('./server/studio');
+const { mountHealth } = require('./server/health');
 const { mountBizdev, mountPublicBizdev } = require('./server/bizdevStore');
 const { mountPilotSafety } = require('./server/pilotSafety');
 const { mountFleetAi } = require('./server/fleetAiQueue');
@@ -17,6 +18,7 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 
 app.set('trust proxy', 1);
+mountHealth(app);
 mountStudio(app);
 mountPilotSafety(app);
 mountBizdev(app);

@@ -446,6 +446,7 @@ export default function BusinessDevelopment() {
   const [mapping, setMapping] = useState({ name: "name", website: "website", email: "email", phone: "phone", industry: "industry", serviceArea: "serviceArea", referralPartner: "referralPartner" });
   const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
   const [integrations, setIntegrations] = useState(null);
+  const [serverLaunchReadiness, setServerLaunchReadiness] = useState(null);
   const [mpModelCheck, setMpModelCheck] = useState(null);
   const [mpDiscovery, setMpDiscovery] = useState(null);
   const [mpSelectionKey, setMpSelectionKey] = useState("");
@@ -560,6 +561,13 @@ export default function BusinessDevelopment() {
       if (!cancelled) setProspectPreflight(data.preflight || null);
     }).catch(() => {
       if (!cancelled) setProspectPreflight(null);
+    });
+    fetch("/api/bizdev/launch-readiness").then(async (res) => {
+      if (!res.ok) throw new Error("launch readiness unavailable");
+      const data = await res.json();
+      if (!cancelled) setServerLaunchReadiness(data);
+    }).catch(() => {
+      if (!cancelled) setServerLaunchReadiness(null);
     });
     return () => { cancelled = true; };
   }, [serverSynced, saveVersion]);
@@ -2164,6 +2172,13 @@ export default function BusinessDevelopment() {
           <p><strong>Persistence:</strong> {releaseAudit.persistence.finding} Backup behavior: {releaseAudit.persistence.backupBehavior}.</p>
           <p><strong>Accessibility:</strong> {releaseAudit.accessibility.finding}</p>
         </div>
+        <div className="bd-form"><h3>Server launch-readiness verification</h3>
+          {serverLaunchReadiness ? <>
+            <p><strong>{serverLaunchReadiness.status}</strong> — {serverLaunchReadiness.plainEnglish}</p>
+            <p>Launch authorized: <strong>{serverLaunchReadiness.launchAuthorized ? "yes" : "no"}</strong>; activation: <strong>{serverLaunchReadiness.activationStatus}</strong>; workspace revision {serverLaunchReadiness.data?.workspaceRevision}; backups {serverLaunchReadiness.data?.file?.backupCount}.</p>
+            {serverLaunchReadiness.checks.map((item) => <p key={item.id}><strong>{item.status}:</strong> {item.plainEnglish}</p>)}
+          </> : <p>Server launch-readiness is unavailable in offline/manual mode. Do not treat offline state as launch verified.</p>}
+        </div>
       </div>
       <div className="bd-form"><h3>Concise operator guide</h3>
         <ol>
@@ -2185,6 +2200,7 @@ export default function BusinessDevelopment() {
         <p><code>npm test -- --runInBand --watchAll=false</code></p>
         <p><code>npm run build</code></p>
         <p><code>npm run smoke:bizdev</code></p>
+        <p><code>npm run verify:m45</code>, <code>npm run verify:m46</code>, then <code>npm run verify:m50</code> for repeatable isolated worker, customer-journey and launch-readiness checks.</p>
         <p><code>PILOT_ROOT=/tmp/swa-pilot MP_PLUGIN_PATH=&lt;authorized-local-path&gt; BGA_RUNTIME_PATH=&lt;authorized-local-path&gt; node scripts/pilot-check.cjs</code></p>
         <p><code>npm start</code>, sign in locally, open Business Development, then run the fictional discovery → assessment → simulated outreach → consultation → mock checkout smoke path.</p>
       </div>

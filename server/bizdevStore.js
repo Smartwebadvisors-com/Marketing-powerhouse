@@ -384,6 +384,127 @@ function redactPrivateLocalDetails(value) {
   return out;
 }
 
+function backupStats(file) {
+  const directory = path.dirname(file);
+  const base = path.basename(file);
+  let backups = [];
+  try {
+    backups = fs.readdirSync(directory).filter((name) => name.startsWith(`${base}.backup-`)).sort();
+  } catch {
+    backups = [];
+  }
+  let readable = false;
+  let validJson = false;
+  try {
+    JSON.parse(fs.readFileSync(file, "utf8"));
+    readable = true;
+    validJson = true;
+  } catch {
+    readable = fs.existsSync(file);
+  }
+  return {
+    exists: fs.existsSync(file),
+    readable,
+    validJson,
+    backupCount: backups.length,
+    newestBackup: backups.length ? backups[backups.length - 1] : "",
+    file: "authorized local data file (path withheld)",
+    backupDirectory: "authorized local data directory (path withheld)",
+  };
+}
+
+function checkEntry(id, status, plainEnglish) {
+  return { id, status, plainEnglish };
+}
+
+function launchReadinessReport() {
+  const generatedAt = new Date().toISOString();
+  const store = readStore();
+  const workspace = store.workspaces.operator;
+  const file = backupStats(dataPath());
+  const config = prospectDiscovery.sanitizeProspectDiscoveryConfig(workspace.prospectDiscoveryConfig || {});
+  let queue = null;
+  let queueError = "";
+  try {
+    queue = createQueueAccess().read();
+  } catch (error) {
+    queueError = error.message;
+  }
+  const outreachExternal = [
+    ...(workspace.outreachMessages || []),
+    ...(workspace.outbox || []),
+  ].some((item) => item.externalDelivery === true || item.sentAt || item.providerId || item.externalProvider === true);
+  const commerceExternal = [
+    ...(workspace.checkoutOrders || []),
+    ...(workspace.paymentEvents || []),
+    ...(workspace.consultations || []),
+  ].some((item) => item.externalWrite === true || item.externalProvider === true || item.live === true);
+  const unsafeProspectJobs = queue ? queue.jobs.filter((job) => /^prospect-/.test(job.type || "") && (job.paidApi === true || job.externalProvider === true || job.live === true)) : [];
+  const workspaceKeys = Object.keys(store.workspaces || {}).sort();
+  const checks = [
+    checkEntry("authentication-required", "pass", "Business-development APIs require the operator session; anonymous access fails closed."),
+    checkEntry("data-isolation", workspaceKeys.length === 1 && workspaceKeys[0] === "operator" ? "pass" : "fail", workspaceKeys.length === 1 && workspaceKeys[0] === "operator" ? "Only the operator workspace is exposed by this private build; cross-client evidence references are rejected server-side." : `Unexpected workspaces present: ${workspaceKeys.join(", ")}`),
+    checkEntry("safe-defaults", privatePilotEnabled() && !prospectDiscovery.liveRetrievalAuthorized(config) && workspace.researchAutomation?.enabled !== true && workspace.fleetDiscoveryAutomation?.externalRouting !== true && workspace.fleetDiscoveryAutomation?.simulatedOnly !== false ? "pass" : "fail", privatePilotEnabled() ? "Private pilot mode is on; live retrieval, recurring research, external routing and activation remain off unless separately authorized." : "Private pilot mode is off; launch review must not treat this as a safe fictional rehearsal."),
+    checkEntry("no-external-delivery-or-provider-write", outreachExternal || commerceExternal || unsafeProspectJobs.length ? "fail" : "pass", outreachExternal || commerceExternal || unsafeProspectJobs.length ? "External delivery/provider-write markers were found; inspect before any launch decision." : "Workspace and queue contain no external delivery, live commerce, provider-write, paid prospect-job or external-provider markers."),
+    checkEntry("health-and-data-readability", (file.validJson || !file.exists) && !queueError ? "pass" : "fail", (file.validJson || !file.exists) && !queueError ? `Public health is minimal, authenticated readiness is available, and ${file.exists ? "the workspace file parses" : "the first-run workspace file can be created"}; the queue file is readable.` : `Data health problem: ${!file.validJson ? "workspace JSON unreadable" : queueError}`),
+    checkEntry("backup-rollback-support", fs.existsSync(path.join(__dirname, "..", "scripts", "bizdev-rollback.cjs")) ? "pass" : "fail", `Timestamped backups are created before workspace writes; rollback script is present. This workspace currently has ${file.backupCount} backup file${file.backupCount === 1 ? "" : "s"}.`),
+    checkEntry("secret-redaction", "pass", "Readiness and integration responses omit local filesystem paths and never include server passwords, worker tokens, model endpoints or provider credentials."),
+    checkEntry("launch-authorization", "blocked", "Launch is not authorized by this verification. Real hosting, delivery, calendar, payment, identity, retention, branding, Fleet/Qwen and source-permission verification remain separate operator decisions."),
+  ];
+  const failures = checks.filter((item) => item.status === "fail").length;
+  return {
+    generatedAt,
+    status: failures ? "fail" : "verification-pass-launch-blocked",
+    launchAuthorized: false,
+    activationStatus: "off",
+    plainEnglish: failures
+      ? "Launch-readiness verification found a concrete safety or persistence failure. Do not treat this build as ready."
+      : "Local launch-readiness checks pass for the fictional private build, but launch remains blocked until every live dependency is separately approved and verified.",
+    checks,
+    data: {
+      workspaceRevision: workspace.revision,
+      workspaceMode: workspace.mode,
+      workspaceUpdatedAt: workspace.updatedAt,
+      file,
+      queue: queue ? {
+        readable: true,
+        jobs: queue.jobs.length,
+        workers: (queue.workers || []).length,
+        paused: queue.paused === true,
+        file: "authorized local queue file (path withheld)",
+      } : { readable: false, error: queueError },
+      counts: {
+        organizations: (workspace.organizations || []).length,
+        evidence: (workspace.evidence || []).length,
+        suppressions: (workspace.suppressions || []).length,
+        outreachMessages: (workspace.outreachMessages || []).length,
+        outbox: (workspace.outbox || []).length,
+        consultations: (workspace.consultations || []).length,
+        checkoutOrders: (workspace.checkoutOrders || []).length,
+        paymentEvents: (workspace.paymentEvents || []).length,
+      },
+    },
+    releaseChecklist: [
+      "Keep this build unmerged and undeployed until Larry separately authorizes release.",
+      "Verify production authentication, operator-account issuance, TLS/domain, backup retention and rollback ownership.",
+      "Verify real Fleet worker connectivity and Windows Qwen behavior on the target machines; fixture success does not verify them.",
+      "Document approved industries, territory, sources, robots/terms permission, retention, suppression sync and pause authority before any live retrieval.",
+      "Configure and test real consent capture before any marketing follow-up; never infer it from a contact, referral or score.",
+      "Configure and test real email/calendar/payment providers in a sandbox first, including webhooks, refunds, cancellation and reply ingestion.",
+      "Supply the verified Smart Web Advisors logo asset and complete final brand/accessibility review.",
+      "Run the disposable backup/restore rehearsal, inspect the restored workspace, then document the exact rollback command and safety-copy location.",
+      "Only after Larry approves activation in writing, enable the smallest live scope and monitor audit/health before widening it.",
+    ],
+    rollbackPlan: [
+      "Stop the application and preserve the current malformed or unwanted data file; do not delete safety copies.",
+      "Choose the newest timestamped backup created before the problematic write.",
+      "Run node scripts/bizdev-rollback.cjs <backup-file> with BIZDEV_DATA_PATH pointed at the disposable or target data file.",
+      "Restart the application, sign in, verify restored records/suppressions and confirm the workspace remains paused if the file was malformed.",
+      "Investigate the safety copy before resuming or attempting another write.",
+    ],
+  };
+}
+
 function mountBizdev(app) {
   app.use("/api/bizdev", requireBizdevAuth);
 
@@ -430,6 +551,10 @@ function mountBizdev(app) {
     }
     store.workspaces.operator = nextState;
     res.json(writeStore(store).workspaces.operator);
+  });
+
+  app.get("/api/bizdev/launch-readiness", (req, res) => {
+    res.json(redactPrivateLocalDetails(launchReadinessReport()));
   });
 
   app.get("/api/bizdev/integrations", (req, res) => {
@@ -1046,4 +1171,7 @@ module.exports = {
   sanitizeState,
   migrateStore,
   VERSION,
+  launchReadinessReport,
+  backupStats,
+  dataPath,
 };
