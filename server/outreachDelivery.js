@@ -4,6 +4,7 @@ const path = require("path");
 const { privatePilotEnabled } = require("./zeroAiPolicy");
 const { evidenceGateInput } = require("./prospectGate");
 const qualification = require("../src/prospectQualification.mjs");
+const { smtpConfig, verifySmtpTransport, sendSmtpMessage } = require("./smtpTransport");
 
 const ACTIVATION_PHRASE = "I authorize supervised outreach delivery";
 const SEND_CONFIRMATION = "send exact approved message";
@@ -71,6 +72,14 @@ function consentFor(workspace, organizationId) {
   };
 }
 
+function verificationFor(workspace, config, nowMs = Date.now()) {
+  const verification = workspace?.emailTransportVerification && typeof workspace.emailTransportVerification === "object" ? workspace.emailTransportVerification : null;
+  if (!verification || verification.configHash !== config.configHash || normalizeEmail(verification.senderEmail) !== normalizeEmail(config.senderEmail)) return { fresh: false, verification };
+  const verifiedMs = Date.parse(verification.verifiedAt || "");
+  const fresh = Number.isFinite(verifiedMs) && nowMs - verifiedMs <= 24 * 3600000;
+  return { fresh, verification };
+}
+
 function deliveryReadiness(workspace, env = process.env) {
   const enabled = env.MP_OUTREACH_DELIVERY_ENABLED === "1";
   const activation = env.MP_OUTREACH_DELIVERY_ACTIVATION === ACTIVATION_PHRASE;
@@ -80,19 +89,42 @@ function deliveryReadiness(workspace, env = process.env) {
   const fictionalPilot = privatePilotEnabled();
   const senderValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail);
   const senderFictional = /\.example$/i.test(senderEmail);
+  const smtp = smtpConfig(env);
+  const smtpSelected = smtp.enabled;
+  const verification = verificationFor(workspace, smtp);
+  const liveHostAllowed = smtp.loopbackOrPrivate || env.MP_OUTREACH_LIVE_TRANSPORT_ENABLED === "1";
+  const adapter = smtpSelected ? "smtp" : mockPath ? "mock-local-file" : "none";
+  const adapterReady = smtpSelected
+    ? smtp.configured && verification.fresh && (!fictionalPilot || smtp.loopbackOrPrivate) && liveHostAllowed
+    : Boolean(fictionalPilot && mockPath);
+  const adapterDetail = smtpSelected
+    ? !smtp.configured
+      ? "SMTP transport is selected but host, port, sender or authentication configuration is incomplete."
+      : fictionalPilot && !smtp.loopbackOrPrivate
+        ? "Private pilot permits SMTP transport tests only against loopback/private isolated mail sinks."
+        : !liveHostAllowed
+          ? "Non-loopback SMTP requires the separate MP_OUTREACH_LIVE_TRANSPORT_ENABLED=1 control after future authorization."
+          : verification.fresh
+            ? `SMTP sender envelope verified for this exact server configuration at ${verification.verification.verifiedAt}; credentials are never stored.`
+            : "SMTP is configured but sender verification is missing, stale or for different configuration; run transport verification first."
+    : fictionalPilot
+      ? mockPath
+        ? "Mock local file adapter is configured for disposable verification; no external provider is called."
+        : "No mock local outbox path configured; no delivery attempt can occur."
+      : "No real provider adapter is enabled or verified.";
   const checks = [
     { id: "delivery-control-enabled", status: enabled ? "pass" : "blocked", detail: enabled ? "Separate server delivery control is explicitly enabled." : "Delivery control is default-off; MP_OUTREACH_DELIVERY_ENABLED is not exactly 1." },
     { id: "activation-phrase", status: activation ? "pass" : "blocked", detail: activation ? "Exact written activation phrase is present in server configuration." : "Exact written activation phrase is absent; approval alone never activates delivery." },
     { id: "sender-configuration", status: senderValid && senderName ? "pass" : "blocked", detail: senderValid && senderName ? "Sender identity is configured without exposing credentials." : "Sender name and valid sender email are not configured." },
-    { id: "fictional-private-pilot-sender", status: !fictionalPilot || senderFictional ? "pass" : "blocked", detail: fictionalPilot ? (senderFictional ? "Private pilot requires a fictional .example sender." : "Private pilot blocks any non-.example sender.") : "Non-pilot sender policy would require separate live verification." },
-    { id: "delivery-adapter", status: fictionalPilot && mockPath ? "pass" : "blocked", detail: fictionalPilot ? (mockPath ? "Mock local file adapter is configured for disposable verification; no external provider is called." : "No mock local outbox path configured; no delivery attempt can occur.") : "No real provider adapter is implemented or verified in this milestone." },
+    { id: "fictional-private-pilot-sender", status: !fictionalPilot || senderFictional ? "pass" : "blocked", detail: fictionalPilot ? (senderFictional ? "Private pilot requires a fictional .example sender." : "Private pilot blocks any non-.example sender.") : "Non-pilot sender policy requires separate live verification." },
+    { id: "delivery-adapter", status: adapterReady ? "pass" : "blocked", detail: adapterDetail },
     { id: "unsubscribe-handling", status: "pass", detail: "Approved copy must retain reply-no-or-unsubscribe instructions; reply/opt-out/bounce/booking events stop future steps before dispatch." },
-    { id: "automatic-send", status: "pass", detail: "No startup job, schedule or activation hook sends; only a separate deliberate POST can attempt mock delivery." },
+    { id: "automatic-send", status: "pass", detail: "No startup job, schedule or activation hook sends; only a separate deliberate POST can attempt delivery." },
   ];
   return {
     enabled,
     activationComplete: activation,
-    adapter: fictionalPilot && mockPath ? "mock-local-file" : "none",
+    adapter,
     fictionalPilot,
     deliverable: checks.every((check) => check.status === "pass"),
     checks,
@@ -100,7 +132,47 @@ function deliveryReadiness(workspace, env = process.env) {
     requiredActivationPhrase: ACTIVATION_PHRASE,
     requiredSendConfirmation: SEND_CONFIRMATION,
     externalDeliveryImplemented: false,
+    smtpTransportImplemented: true,
+    smtpConfigured: smtpSelected && smtp.configured,
+    smtpVerified: smtpSelected && verification.fresh,
+    smtpLoopbackOrPrivateOnly: fictionalPilot,
+    liveTransportEnabled: env.MP_OUTREACH_LIVE_TRANSPORT_ENABLED === "1",
   };
+}
+
+async function verifyTransport(workspace, env = process.env, now = new Date().toISOString()) {
+  const enabled = env.MP_OUTREACH_DELIVERY_ENABLED === "1";
+  const activation = env.MP_OUTREACH_DELIVERY_ACTIVATION === ACTIVATION_PHRASE;
+  if (!enabled || !activation) return { ok: false, status: 403, reason: "delivery-controls-blocked-before-verification" };
+  const config = smtpConfig(env);
+  if (!config.enabled || !config.configured) return { ok: false, status: 422, reason: "smtp-configuration-incomplete" };
+  if (privatePilotEnabled() && !config.loopbackOrPrivate) return { ok: false, status: 422, reason: "private-pilot-smtp-requires-loopback-or-private-sink" };
+  if (!config.loopbackOrPrivate && env.MP_OUTREACH_LIVE_TRANSPORT_ENABLED !== "1") return { ok: false, status: 403, reason: "live-smtp-transport-requires-separate-enablement" };
+  try {
+    const result = await verifySmtpTransport(config);
+    workspace.emailTransportVerification = {
+      adapter: "smtp",
+      configHash: config.configHash,
+      senderEmail: normalizeEmail(config.senderEmail),
+      senderName: clean(config.senderName),
+      hostClass: config.loopbackOrPrivate ? "loopback-or-private-test-sink" : "external-unverified-live-host",
+      verifiedAt: now,
+      externalDeliveryApproved: false,
+      credentialStored: false,
+    };
+    return { ok: true, status: 200, verification: workspace.emailTransportVerification, serverResponse: result.response };
+  } catch (error) {
+    workspace.emailTransportVerification = {
+      adapter: "smtp",
+      configHash: config.configHash,
+      senderEmail: normalizeEmail(config.senderEmail),
+      verifiedAt: "",
+      lastFailureAt: now,
+      lastFailureReason: clean(error.message).replace(/password|token|secret/gi, "[redacted]").slice(0, 180),
+      credentialStored: false,
+    };
+    return { ok: false, status: 502, reason: "smtp-sender-verification-failed", detail: workspace.emailTransportVerification.lastFailureReason };
+  }
 }
 
 function validateDeliveryTarget(workspace, message, now = new Date().toISOString()) {
@@ -147,7 +219,7 @@ function validateDeliveryTarget(workspace, message, now = new Date().toISOString
   return { ok: true, org, consent };
 }
 
-function deliverApprovedMessage(workspace, input = {}, env = process.env, now = new Date().toISOString()) {
+async function deliverApprovedMessage(workspace, input = {}, env = process.env, now = new Date().toISOString()) {
   const readiness = deliveryReadiness(workspace, env);
   if (!readiness.deliverable) return { ok: false, status: 403, reason: "delivery-controls-blocked", readiness };
   if (clean(input.confirmation) !== SEND_CONFIRMATION) return { ok: false, status: 400, reason: "separate-deliberate-send-confirmation-required", readiness };
@@ -162,26 +234,49 @@ function deliverApprovedMessage(workspace, input = {}, env = process.env, now = 
   if (privatePilotEnabled() && (!/\.example$/i.test(message.recipient) || !/\.example$/i.test(message.sender))) {
     return { ok: false, status: 422, reason: "private-pilot-requires-example-addresses", readiness };
   }
-  const mockPath = clean(env.MP_OUTREACH_MOCK_OUTBOX_PATH || "");
-  if (!mockPath) return { ok: false, status: 403, reason: "mock-adapter-missing", readiness };
-  const resolved = path.resolve(mockPath);
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  const envelope = {
-    id: `mock_${crypto.randomBytes(8).toString("hex")}`,
-    at: now,
-    simulated: true,
-    externalDelivery: false,
-    recipient: normalizeEmail(message.recipient),
-    sender: normalizeEmail(message.sender),
-    subject: clean(message.subject),
-    body: clean(message.body),
-    idempotencyKey: message.idempotencyKey,
-  };
-  fs.appendFileSync(resolved, `${JSON.stringify(envelope)}\n`);
+  const smtp = smtpConfig(env);
+  const smtpSelected = smtp.enabled;
+  let envelope = null;
+  let adapter = "mock-local-file";
+  let externalDelivery = false;
+  let providerMessageId = "";
+  let providerResponse = "";
+  if (smtpSelected) {
+    try {
+      const sent = await sendSmtpMessage(smtp, message);
+      adapter = smtp.loopbackOrPrivate ? "smtp-loopback-sink" : "smtp";
+      externalDelivery = !smtp.loopbackOrPrivate && !privatePilotEnabled();
+      providerMessageId = sent.providerMessageId;
+      providerResponse = sent.response;
+    } catch (error) {
+      message.attempts = (message.attempts || 0) + 1;
+      message.status = "failed";
+      message.updatedAt = now;
+      return { ok: false, status: 502, reason: "smtp-send-failed", detail: clean(error.message).replace(/password|token|secret/gi, "[redacted]").slice(0, 180), readiness };
+    }
+  } else {
+    const mockPath = clean(env.MP_OUTREACH_MOCK_OUTBOX_PATH || "");
+    if (!mockPath) return { ok: false, status: 403, reason: "mock-adapter-missing", readiness };
+    const resolved = path.resolve(mockPath);
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    envelope = {
+      id: `mock_${crypto.randomBytes(8).toString("hex")}`,
+      at: now,
+      simulated: true,
+      externalDelivery: false,
+      recipient: normalizeEmail(message.recipient),
+      sender: normalizeEmail(message.sender),
+      subject: clean(message.subject),
+      body: clean(message.body),
+      idempotencyKey: message.idempotencyKey,
+    };
+    fs.appendFileSync(resolved, `${JSON.stringify(envelope)}\n`);
+  }
   message.status = "delivered";
   message.deliveredAt = now;
-  message.deliveryMode = "mock-local-file";
-  message.externalDelivery = false;
+  message.deliveryMode = adapter;
+  message.externalDelivery = externalDelivery;
+  message.providerMessageId = providerMessageId || message.providerMessageId || "";
   message.attempts = (message.attempts || 0) + 1;
   message.updatedAt = now;
   workspace.deliveryLog = Array.isArray(workspace.deliveryLog) ? workspace.deliveryLog : [];
@@ -190,9 +285,9 @@ function deliverApprovedMessage(workspace, input = {}, env = process.env, now = 
     messageId: message.id,
     organizationId: message.organizationId,
     status: "delivered",
-    adapter: "mock-local-file",
-    simulated: true,
-    externalDelivery: false,
+    adapter,
+    simulated: !externalDelivery,
+    externalDelivery,
     recipientHash: sha256(normalizeEmail(message.recipient)),
     subjectHash: sha256(clean(message.subject)),
     bodyHash: sha256(clean(message.body)),
@@ -207,9 +302,9 @@ function deliverApprovedMessage(workspace, input = {}, env = process.env, now = 
     id: `audit_${crypto.randomBytes(8).toString("hex")}`,
     messageId: message.id,
     organizationId: message.organizationId,
-    type: "mock-delivery-completed",
-    detail: "Separate deliberate operator action accepted by the local mock file adapter after consent, suppression, exact-copy, stop-event, timing and idempotency rechecks; no external delivery occurred",
-    simulated: true,
+    type: "supervised-delivery-completed",
+    detail: `Separate deliberate operator action accepted by the ${adapter} adapter after consent, suppression, exact-copy, stop-event, timing and idempotency rechecks; ${externalDelivery ? "external transport was used" : "no external delivery occurred"}${providerResponse ? "; server response redacted" : ""}`,
+    simulated: !externalDelivery,
     at: now,
   });
   return { ok: true, status: 200, message, logEntry, readiness };
@@ -221,6 +316,7 @@ module.exports = {
   deliveryReadiness,
   validateDeliveryTarget,
   deliverApprovedMessage,
+  verifyTransport,
   outreachApprovalHash,
   outreachSnapshot,
   outreachIdempotencyKey,

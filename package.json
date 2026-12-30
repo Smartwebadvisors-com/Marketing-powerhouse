@@ -18,7 +18,7 @@
   },
   "scripts": {
     "start": "react-scripts start",
-    "build": "react-scripts build",
+    "build": "node scripts/build-with-identity.cjs",
     "sync:plugin": "node scripts/sync-plugin.cjs",
     "test": "react-scripts test",
     "eject": "react-scripts eject",
@@ -29,7 +29,12 @@
     "benchmark:m42:content": "node scripts/check-m42-content-benchmark.cjs",
     "verify:m45": "node scripts/verify-m45-fleet.cjs",
     "verify:m46": "node scripts/verify-m46-journey.cjs",
-    "verify:m50": "node scripts/verify-m50-launch.cjs"
+    "verify:m50": "node scripts/verify-m50-launch.cjs",
+    "release:check": "node scripts/check-release-target.cjs",
+    "verify:m52": "node scripts/verify-m52-supervised-email.cjs",
+    "pilot": "node scripts/pilot-check.cjs",
+    "pilot:check": "node scripts/pilot-check.cjs",
+    "verify:m51": "node scripts/verify-m51-supervised.cjs"
   },
   "eslintConfig": {
     "extends": [

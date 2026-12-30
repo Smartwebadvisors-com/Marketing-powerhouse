@@ -167,7 +167,7 @@ async function main() {
     MP_OUTREACH_SENDER_NAME: "Larry",
     MP_OUTREACH_MOCK_OUTBOX_PATH: path.join(root, "unused-sender-mismatch.jsonl"),
   };
-  const senderMismatch = delivery.deliverApprovedMessage(senderMismatchSeed.workspace, { messageId: senderMismatchSeed.message.id, approvalHash: senderMismatchSeed.message.approvalHash, recipient: senderMismatchSeed.message.recipient, subject: senderMismatchSeed.message.subject, body: senderMismatchSeed.message.body, confirmation: delivery.SEND_CONFIRMATION }, senderEnv);
+  const senderMismatch = await delivery.deliverApprovedMessage(senderMismatchSeed.workspace, { messageId: senderMismatchSeed.message.id, approvalHash: senderMismatchSeed.message.approvalHash, recipient: senderMismatchSeed.message.recipient, subject: senderMismatchSeed.message.subject, body: senderMismatchSeed.message.body, confirmation: delivery.SEND_CONFIRMATION }, senderEnv);
   check("configured-sender-identity-enforced", senderMismatch.ok === false && senderMismatch.reason === "configured-sender-mismatch" && !fs.existsSync(senderEnv.MP_OUTREACH_MOCK_OUTBOX_PATH), senderMismatch.reason);
 
   const access = createQueueAccess();

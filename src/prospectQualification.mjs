@@ -36,8 +36,7 @@ function decideProspectNext(input = {}) {
   if (missingEvidence) return { ...base, step: "Collect evidence", reason: "A contact address or score alone never qualifies a buyer; no supported opportunity evidence is available.", nextActionKey: "collect-evidence", evidenceGate: "insufficient" };
   if (input.hasDraft) return { ...base, step: "Review the draft invitation", reason: "A local draft exists for a supported opportunity and approving it never sends it.", nextActionKey: "review-draft", evidenceGate: "draft-review" };
   if (input.humanReviewed) return { ...base, step: "Prepare a complimentary assessment", reason: "The opportunity is supported and has completed human evidence review.", nextActionKey: "prepare-assessment", evidenceGate: "human-reviewed" };
-  if (score >= 60) return { ...base, step: "Review the supported opportunity", reason: "A supported opportunity may merit a complimentary assessment, but a human must review the evidence first.", nextActionKey: "review-opportunity", evidenceGate: "human-review-required" };
-  return { ...base, step: "Collect evidence", reason: compact(input.reason) || "The evidence does not yet justify a draft, qualification or contact decision.", nextActionKey: "collect-evidence", evidenceGate: "insufficient" };
+  return { ...base, step: "Review the supported opportunity", reason: "A supported opportunity may merit a complimentary assessment, but a human must review the evidence first. The numeric score does not change this evidence gate and never indicates buyer intent.", nextActionKey: "review-opportunity", evidenceGate: "human-review-required" };
 }
 
 

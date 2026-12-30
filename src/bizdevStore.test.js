@@ -8,6 +8,7 @@ const path = require("path");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
 const { mountBizdev, emptyState, migrateStore, sanitizeState } = require("../server/bizdevStore");
+const { scoreOrganization, recommendedNext } = require("./bizdevLogic");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -173,6 +174,13 @@ describe("business development persistence", () => {
     expect(importedData.workspace.organizations[0]).toMatchObject({ name: "Server Test Plumbing" });
     expect(importedData.workspace.organizations[0].evidenceReviewedAt || "").toBe("");
     expect(importedData.workspace.evidence[0].sourceUrl).toMatch(/manual inline content|servertestplumbing/);
+    const importedScore = scoreOrganization(importedData.workspace, importedData.workspace.organizations[0]);
+    const importedNext = recommendedNext(importedData.workspace, importedData.workspace.organizations[0]);
+    expect(importedScore.evidenceSufficiency).toBe("supported-opportunity");
+    expect(importedNext).toMatchObject({ nextActionKey: "review-opportunity", contactQualifiesBuyer: false, scoreQualifiesBuyer: false });
+    const reloadedAfterImport = JSON.parse((await request(port, "GET", "/api/bizdev", null, headers)).body);
+    const reloadedOrg = reloadedAfterImport.organizations.find((item) => item.name === "Server Test Plumbing");
+    expect(recommendedNext(reloadedAfterImport, reloadedOrg).nextActionKey).toBe("review-opportunity");
 
     const savedState = { ...importedData.workspace };
     savedState.prospectDiscoveryConfig = config;
