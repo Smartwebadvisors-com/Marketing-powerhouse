@@ -66,7 +66,20 @@ describe('Milestone 4.6 acquisition consent and local-preview regressions', () =
     expect(eligibility).toMatchObject({ ok: false, reason: 'missing-marketing-consent', final: true });
   });
 
-  test('all timed follow-up previews include unsubscribe handling before any simulated delivery', () => {
+  test('editing preserves operator spacing and punctuation in subject and body', () => {
+  let state = seedDemoState();
+  state = createOutreachSequence(state, 'solidrockcontracting', NOW);
+  const message = state.outreachMessages[0];
+  const subject = 'A review idea for Solid Rock Contracting — edited with  spacing';
+  const body = `${message.body}
+
+Second paragraph   keeps intentional spacing.`;
+  state = require('./bizdevOutreach').editOutreachMessage(state, message.id, { subject, body }, NOW);
+  expect(state.outreachMessages[0].subject).toBe(subject);
+  expect(state.outreachMessages[0].body).toBe(body);
+});
+
+test('all timed follow-up previews include unsubscribe handling before any simulated delivery', () => {
     const state = createOutreachSequence(seedDemoState(), 'solidrockcontracting', NOW);
     expect(state.outreachMessages).toHaveLength(3);
     for (const message of state.outreachMessages) {

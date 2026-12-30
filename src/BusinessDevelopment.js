@@ -926,9 +926,13 @@ export default function BusinessDevelopment() {
 
   const applyOutreachState = (producer, message) => {
     try {
-      const next = producer(clone(state));
-      next.updatedAt = isoNow();
-      setState(next);
+      producer(clone(stateRef.current || state));
+      workspaceMutationRef.current += 1;
+      setState((current) => {
+        const next = producer(clone(current));
+        next.updatedAt = isoNow();
+        return next;
+      });
       if (message) setNotice(message);
     } catch (error) {
       setNotice(error.message);
