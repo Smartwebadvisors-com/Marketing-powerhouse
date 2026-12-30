@@ -79,6 +79,56 @@ const numberInputWheelProps = { onWheel: (event) => event.currentTarget.blur() }
 
 const EMPTY_PAID_FORM = { organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false, currency: "", period: "", unitPrice: "", variableCostPerJob: "", units: "", periodFixedCosts: "", inquiriesTotal: "", qualifiedInquiries: "", estimatesIssued: "", openEstimates: "", wonEstimates: "", lostEstimates: "", capacity: "", cashTiming: "" };
 
+function OutreachEditorFields({ item, editable, onPatch }) {
+  const serverValues = {
+    recipient: item.recipient || "",
+    sender: item.sender || "",
+    timing: item.timing || "",
+    scheduledFor: String(item.scheduledFor || "").slice(0, 10),
+    subject: item.subject || "",
+    body: item.body || "",
+  };
+  const [values, setValues] = useState(serverValues);
+  const timersRef = useRef({});
+  const dirtyRef = useRef({});
+
+  useEffect(() => {
+    setValues((current) => Object.fromEntries(Object.entries(serverValues).map(([key, serverValue]) => [key, dirtyRef.current[key] ? current[key] : serverValue])));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.id, item.updatedAt, item.recipient, item.sender, item.timing, item.scheduledFor, item.subject, item.body]);
+
+  useEffect(() => () => Object.values(timersRef.current).forEach((timer) => clearTimeout(timer)), []);
+
+  const patchField = (key, value, delay = 250) => {
+    dirtyRef.current[key] = true;
+    setValues((current) => ({ ...current, [key]: value }));
+    clearTimeout(timersRef.current[key]);
+    timersRef.current[key] = setTimeout(() => {
+      dirtyRef.current[key] = false;
+      onPatch({ [key]: key === "scheduledFor" ? `${value}T09:00:00.000Z` : value });
+    }, delay);
+  };
+
+  const flushField = (key) => {
+    clearTimeout(timersRef.current[key]);
+    if (!dirtyRef.current[key]) return;
+    dirtyRef.current[key] = false;
+    const value = values[key];
+    onPatch({ [key]: key === "scheduledFor" ? `${value}T09:00:00.000Z` : value });
+  };
+
+  return <>
+    <div className="bd-grid">
+      <Field label="Recipient"><input type="email" value={values.recipient} readOnly={!editable} onBlur={() => flushField("recipient")} onChange={(e) => patchField("recipient", e.target.value)} /></Field>
+      <Field label="Sender"><input value={values.sender} readOnly={!editable} onBlur={() => flushField("sender")} onChange={(e) => patchField("sender", e.target.value)} /></Field>
+      <Field label="Timing"><input value={values.timing} readOnly={!editable} onBlur={() => flushField("timing")} onChange={(e) => patchField("timing", e.target.value)} /></Field>
+      <Field label="Simulated send date"><input type="date" value={values.scheduledFor} readOnly={!editable} onBlur={() => flushField("scheduledFor")} onChange={(e) => patchField("scheduledFor", e.target.value, 0)} /></Field>
+    </div>
+    <Field label="Subject"><input value={values.subject} readOnly={!editable} onBlur={() => flushField("subject")} onChange={(e) => patchField("subject", e.target.value)} /></Field>
+    <Field label="Email copy"><textarea rows={7} value={values.body} readOnly={!editable} onBlur={() => flushField("body")} onChange={(e) => patchField("body", e.target.value)} /></Field>
+  </>;
+}
+
 function clientFacingEvidenceText(value) {
   return String(value || "")
     .replace(/\bthrough the demo inbound form\b/gi, "through the review request form")
@@ -1861,14 +1911,7 @@ export default function BusinessDevelopment() {
         return <article className="bd-card" key={item.id}>
           {firstInGroup ? <h3>{org?.name || "Unknown business"}</h3> : null}
           <h4>Day {item.step} email task — status {item.status}{stopped ? ` — stopped after ${item.stopReason}` : ""}</h4>
-          <div className="bd-grid">
-            <Field label="Recipient"><input type="email" value={item.recipient} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { recipient: e.target.value }, isoNow()))} /></Field>
-            <Field label="Sender"><input value={item.sender} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { sender: e.target.value }, isoNow()))} /></Field>
-            <Field label="Timing"><input value={item.timing} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { timing: e.target.value }, isoNow()))} /></Field>
-            <Field label="Simulated send date"><input type="date" value={String(item.scheduledFor || "").slice(0, 10)} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { scheduledFor: `${e.target.value}T09:00:00.000Z` }, isoNow()))} /></Field>
-          </div>
-          <Field label="Subject"><input value={item.subject} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { subject: e.target.value }, isoNow()))} /></Field>
-          <Field label="Email copy"><textarea rows={7} value={item.body} readOnly={!editable} onChange={(e) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, { body: e.target.value }, isoNow()))} /></Field>
+          <OutreachEditorFields item={item} editable={editable} onPatch={(patch) => applyOutreachState((draft) => editOutreachMessage(draft, item.id, patch, isoNow()))} />
           <p className="bd-muted">Approval is valid only for this exact content, recipient, channel, sender and timing. Editing returns the message to draft and invalidates approval. {stopped ? `This remaining task is stopped after a simulated ${item.stopReason}; it is retained only as an audit record and cannot be approved or queued. ` : ""}Attempts {item.attempts || 0}/{item.maxAttempts || 2}; idempotency key <code>{item.idempotencyKey}</code>.</p>
           <div className="bd-actions">
             {item.status === "draft" && !stopped ? <button type="button" onClick={() => applyOutreachState((draft) => approveOutreachMessage(draft, item.id, isoNow()), "Exact copy approved locally. Approval sent nothing.")}>Approve exact copy</button> : null}
