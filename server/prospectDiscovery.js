@@ -608,6 +608,58 @@ function workspaceDailyShortlist(workspace, now = new Date().toISOString()) {
   return resolveProspectShortlist(workspaceProspectRows(workspace, now), now, { enqueueEnrichment: !workspace.paused, paused: workspace.paused === true }).shortlist;
 }
 
+
+function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
+  const config = sanitizeProspectDiscoveryConfig(workspace.prospectDiscoveryConfig || {});
+  const setupErrors = validateProspectDiscoverySetup(config);
+  const queue = createQueueAccess().read();
+  const prospectJobs = queue.jobs.filter((job) => /^prospect-/.test(job.type || ""));
+  const activeProspectJobs = prospectJobs.filter((job) => ["queued", "leased"].includes(job.status));
+  const recentWorkers = queue.workers.filter((worker) => {
+    const seen = Date.parse(worker.lastSeenAt || "");
+    return Number.isFinite(seen) && Date.parse(now) - seen <= 10 * 60 * 1000;
+  });
+  const retrievalWorkers = recentWorkers.filter((worker) => (worker.capabilities || []).includes("prospect-evidence-retrieval"));
+  const structuredWorkers = recentWorkers.filter((worker) => (worker.capabilities || []).includes("structured-output"));
+  const modelNames = [...new Set(structuredWorkers.flatMap((worker) => worker.models || []))];
+  const paidOrExternalJobs = prospectJobs.filter((job) => job.paidApi === true || job.externalProvider === true);
+  const liveRequired = !privatePilotEnabled() && config.approvedSources.some((source) => source.enabled && source.url) && !liveRetrievalAuthorized(config);
+  const checks = [];
+  const add = (id, status, label, detail, nextStep) => checks.push({ id, status, label, detail, nextStep });
+  add("operator-setup", setupErrors.length ? "fail" : "pass", "Operator setup and approval", setupErrors.length ? setupErrors.join("; ") : `${config.targetIndustries.length} industries, territory '${config.serviceArea}', ${config.approvedSources.length} approved source(s), exclusions and explicit operator approval are configured.`, setupErrors.length ? "Complete the plain-English discovery setup before previewing." : "Preview before import; setup approval is not evidence review.");
+  add("source-permissions", config.approvedSources.every((source) => !source.enabled || (!source.url && !source.inlineContent) || (source.permissionConfirmed && source.operatorApproved)) ? "pass" : "fail", "Approved-source permissions", `${config.approvedSources.filter((source) => source.enabled).length} enabled source(s); every URL/manual source must be individually permission-confirmed and operator-approved.`, "Review source permission before any future live activation.");
+  add("retrieval-limits", config.maxRowsPerSource >= 1 && config.maxRowsPerSource <= 25 && config.maxPagesPerSite >= 1 && config.maxPagesPerSite <= 5 && config.maxRetrievalSeconds >= 5 && config.maxRetrievalSeconds <= 60 && config.minRequestIntervalMs >= 0 && config.minRequestIntervalMs <= 5000 ? "pass" : "fail", "Retrieval limits", `${config.maxRowsPerSource} rows/source, ${config.maxPagesPerSite} pages/site, ${config.maxRetrievalSeconds}s/site, ${config.minRequestIntervalMs}ms between requests.`, "Keep limits conservative; lower them before live use if source terms require it.");
+  add("activation-boundary", privatePilotEnabled() || !liveRequired ? "pass" : "fail", "Live activation remains separate", privatePilotEnabled() ? "Private pilot is isolated; public/live collection is blocked." : liveRequired ? "Live retrieval prerequisites are incomplete." : "Live activation prerequisites are complete in configuration, but this does not verify live behavior.", "Do not activate live retrieval without the separate written checklist.");
+  add("durable-queue", Array.isArray(queue.jobs) && Array.isArray(queue.events) ? "pass" : "fail", "Durable local queue", `${prospectJobs.length} prospect job(s), ${activeProspectJobs.length} active, queue ${queue.paused ? "paused" : "not paused"}.`, "Use pause/resume explicitly; no hidden background scheduler is implied.");
+  add("worker-health", retrievalWorkers.length ? "pass" : "warn", "Fleet worker health", retrievalWorkers.length ? `${retrievalWorkers.length} recent worker(s) can lease deterministic prospect retrieval.` : recentWorkers.length ? "Recent worker(s) exist but none advertised prospect-evidence-retrieval." : "No recent Fleet worker heartbeat; retrieval will remain honestly queued offline.", retrievalWorkers.length ? "Worker polling is healthy enough for retrieval." : "Start or recover the local worker; deterministic fallback remains safe while queued.");
+  add("model-identity", structuredWorkers.length && modelNames.length ? "pass" : "warn", "Local model identity", structuredWorkers.length && modelNames.length ? `Structured-output worker advertised local model(s): ${modelNames.join(", ")}.` : "No structured-output worker/model identity is currently verified; deterministic evidence fallback is expected.", "Optional Qwen enrichment is not required for retrieval or rankings.");
+  add("zero-paid-boundary", paidOrExternalJobs.length ? "fail" : "pass", "Zero-paid/external boundary", paidOrExternalJobs.length ? `${paidOrExternalJobs.length} prospect job(s) are incorrectly marked paid/external.` : "No prospect job is marked paid API or external provider.", "Keep paid and hosted inference blocked server-side.");
+  add("pause-state", queue.paused || workspace.paused ? "warn" : "pass", "Pause state", queue.paused || workspace.paused ? `Pause is active (${workspace.paused ? "workspace" : "queue"}); new work should remain blocked or deterministic-only.` : "Workspace and queue are not paused.", "Pause is a safe operator control, not a failure.");
+  const failed = checks.filter((check) => check.status === "fail");
+  const warnings = checks.filter((check) => check.status === "warn");
+  return {
+    generatedAt: now,
+    status: failed.length ? "blocked" : warnings.length ? "degraded" : "ready",
+    plainEnglish: failed.length ? "Setup is not safe to preview yet. Fix the failed items first." : warnings.length ? "Setup is safe for deterministic preview, but one or more optional worker/model lanes need attention." : "Setup, source permissions, queue and worker health are ready for isolated verification.",
+    fictionalMode: privatePilotEnabled(),
+    liveCollectionEnabled: !privatePilotEnabled() && liveRetrievalAuthorized(config),
+    deterministicFallbackAvailable: true,
+    checks,
+    diagnostics: {
+      workerCount: recentWorkers.length,
+      retrievalWorkerCount: retrievalWorkers.length,
+      structuredWorkerCount: structuredWorkers.length,
+      modelNames,
+      activeProspectJobs: activeProspectJobs.length,
+      prospectJobs: prospectJobs.length,
+      queuePaused: queue.paused === true,
+      workspacePaused: workspace.paused === true,
+      externalInference: false,
+      paidApi: false,
+    },
+  };
+}
+
 function prospectDiscoveryScheduleStatus(configInput = {}, now = new Date().toISOString()) {
   const config = sanitizeProspectDiscoveryConfig(configInput);
   const schedule = config.schedule;
@@ -741,6 +793,7 @@ module.exports = {
   liveRetrievalAuthorized,
   resolveProspectShortlist,
   workspaceDailyShortlist,
+  prospectDiscoveryPreflight,
   inferenceMetadata,
   prospectDiscoveryScheduleStatus,
 };

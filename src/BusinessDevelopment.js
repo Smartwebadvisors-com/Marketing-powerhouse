@@ -410,6 +410,7 @@ export default function BusinessDevelopment() {
   const [prospectPreview, setProspectPreview] = useState(null);
   const [prospectSelected, setProspectSelected] = useState({});
   const [prospectAudit, setProspectAudit] = useState(null);
+  const [prospectPreflight, setProspectPreflight] = useState(null);
   const [dailyShortlist, setDailyShortlist] = useState(null);
   const [prospectFilter, setProspectFilter] = useState({ text: "", source: "", stage: "" });
   const [consultForm, setConsultForm] = useState({ organizationId: "", date: "", slot: "", notes: "" });
@@ -501,6 +502,13 @@ export default function BusinessDevelopment() {
       if (!cancelled) setProspectAudit(data);
     }).catch(() => {
       if (!cancelled) setProspectAudit(null);
+    });
+    fetch("/api/bizdev/prospect-discovery/preflight").then(async (res) => {
+      if (!res.ok) throw new Error("preflight unavailable");
+      const data = await res.json();
+      if (!cancelled) setProspectPreflight(data.preflight || null);
+    }).catch(() => {
+      if (!cancelled) setProspectPreflight(null);
     });
     return () => { cancelled = true; };
   }, [serverSynced, saveVersion]);
@@ -1024,10 +1032,12 @@ export default function BusinessDevelopment() {
   const loadProspectAudit = async () => {
     if (!serverSynced) return;
     try {
-      const res = await fetch("/api/bizdev/prospect-discovery/audit");
-      if (res.ok) setProspectAudit(await res.json());
+      const [auditRes, preflightRes] = await Promise.all([fetch("/api/bizdev/prospect-discovery/audit"), fetch("/api/bizdev/prospect-discovery/preflight")]);
+      if (auditRes.ok) setProspectAudit(await auditRes.json());
+      if (preflightRes.ok) setProspectPreflight((await preflightRes.json()).preflight || null);
     } catch {
       setProspectAudit(null);
+      setProspectPreflight(null);
     }
   };
 
@@ -1696,6 +1706,13 @@ export default function BusinessDevelopment() {
           <td><strong>{row.researchPriorityScore}/100 research priority</strong><br />{row.salesQualification}<br />Buyer intent: {row.buyerIntent}<br />{row.rankingReasons.join("; ")}<br /><strong>Next:</strong> {row.nextStep}{row.duplicate ? <><br />{row.duplicateReason || "Duplicate/already in pipeline."}</> : null}{row.suppressed ? <><br />Suppressed.</> : null}{row.errors?.length ? <><br />{row.errors.join("; ")}</> : null}</td>
         </tr>)}</tbody></table></div> : <p className="bd-empty">No importable rows yet. If jobs are queued, start or recover a local worker and preview again; empty discovery is safe.</p>}
       </div> : null}
+      <div className="bd-form"><div className="bd-section-head"><h3>Prospecting Fleet preflight</h3><button type="button" className="secondary" onClick={loadProspectAudit} disabled={!serverSynced}>Refresh preflight</button></div>
+        {prospectPreflight ? <>
+          <p className="bd-muted"><strong>{prospectPreflight.status}:</strong> {prospectPreflight.plainEnglish} Fixture success does not verify real Fleet connectivity, real Qwen quality or public data.</p>
+          <div className="bd-table-wrap"><table><thead><tr><th>Check</th><th>Status</th><th>Plain-English result</th><th>Next step</th></tr></thead><tbody>{prospectPreflight.checks.map((check) => <tr key={check.id}><td>{check.label}</td><td>{check.status}</td><td>{check.detail}</td><td>{check.nextStep}</td></tr>)}</tbody></table></div>
+          <p className="bd-muted">Diagnostics: {prospectPreflight.diagnostics.retrievalWorkerCount} retrieval worker(s), {prospectPreflight.diagnostics.structuredWorkerCount} structured-output worker(s), models {prospectPreflight.diagnostics.modelNames.join(", ") || "unverified"}, active prospect jobs {prospectPreflight.diagnostics.activeProspectJobs}. Secrets and endpoints are redacted.</p>
+        </> : <p className="bd-empty">Preflight is available after connecting to the authenticated server. It checks setup, source permissions, limits, queue, worker health, model identity, pause state and zero-paid boundaries without exposing secrets.</p>}
+      </div>
       <div className="bd-form"><div className="bd-section-head"><h3>Discovery audit</h3><button type="button" className="secondary" onClick={loadProspectAudit} disabled={!serverSynced}>Refresh audit</button></div>
         {prospectAudit ? <>
           <p className="bd-muted">Audit generated {new Date(prospectAudit.generatedAt).toLocaleString()}. Private pilot isolated: {prospectAudit.activation.privatePilot ? "yes" : "no"}; live retrieval enabled: {prospectAudit.activation.liveEnabled ? "yes" : "no"}; separate activation required: yes. Demo and live rows are isolated; paid API/external provider jobs: 0.</p>

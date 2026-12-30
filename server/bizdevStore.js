@@ -682,6 +682,15 @@ function mountBizdev(app) {
     }
   });
 
+  app.get("/api/bizdev/prospect-discovery/preflight", (req, res) => {
+    try {
+      const workspace = readStore().workspaces.operator;
+      res.json({ preflight: prospectDiscovery.prospectDiscoveryPreflight(workspace), deterministic: true, secretsRedacted: true });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
   app.get("/api/bizdev/prospect-discovery/audit", (req, res) => {
     const store = readStore();
     const workspace = store.workspaces.operator;
