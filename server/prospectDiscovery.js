@@ -110,7 +110,7 @@ function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEna
   config.approvedSources.filter((source) => source.enabled).forEach((source) => {
     if (!source.permissionConfirmed) errors.push(`${source.label}: source permission/robots review is not confirmed`);
     if (!source.operatorApproved) errors.push(`${source.label}: explicit operator source approval is missing`);
-    if (!source.url && !source.inlineContent) errors.push(`${source.label}: provide a URL or manual CSV/JSON content`);
+    if (!source.url && !source.inlineContent) errors.push(`${source.label}: provide an approved URL, or paste manual CSV/JSON content again for this one-time preview because inline text is not stored`);
     if (source.url) {
       const liveAllowed = !privatePilot && liveRetrievalAuthorized(config);
       try { core.validateRetrievalUrl(source.url, { privatePilot, allowPublicLive: liveAllowed }); } catch (error) { errors.push(`${source.label}: ${error.message}`); }

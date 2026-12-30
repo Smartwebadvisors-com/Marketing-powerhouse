@@ -1791,6 +1791,7 @@ export default function BusinessDevelopment() {
         </div>
         <Field label="Approved isolated source URLs, one per line"><textarea name="sourceUrls" rows="3" defaultValue={prospectSourceUrls} placeholder="http://127.0.0.1:43981/directory.csv" /></Field>
         <Field label="Manual CSV or referral rows (optional; fictional .example data only)"><textarea name="manualCsv" rows="5" defaultValue={prospectManualCsv} placeholder="name,industry,servicearea,website,email,referralpartner,fact,observedat" /></Field>
+        <p className="bd-muted"><strong>Manual rows are single-preview-only:</strong> pasted inline CSV/JSON is intentionally not saved to the workspace or server file. After reload or a later preview, paste it again; use an approved URL for a repeatable source.</p>
         <div className="bd-grid">
           <label className="bd-check"><input name="permissionConfirmed" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.permissionConfirmed)} /> I confirmed each source permits read-only use and checked robots/limits</label>
           <label className="bd-check"><input name="sourcesApproved" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.operatorApproved)} /> I explicitly approve these sources for preview</label>

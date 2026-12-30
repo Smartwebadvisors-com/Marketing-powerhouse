@@ -77,4 +77,11 @@ describe('Milestone 4.5 prospecting Fleet verification preflight', () => {
     expect(preflight.checks.find((item) => item.id === 'operator-setup').status).toBe('fail');
     expect(preflight.checks.find((item) => item.id === 'pause-state').status).toBe('warn');
   });
+
+  test('manual inline content warning explains single-preview persistence clearly', () => {
+    const bad = config();
+    bad.approvedSources = [{ id: 'manual', label: 'Manual CSV / referral rows', type: 'manual-csv', format: 'csv', inlineContent: '', enabled: true, permissionConfirmed: true, operatorApproved: true }];
+    const errors = prospect.validateProspectDiscoverySetup(bad);
+    expect(errors.join(' ')).toMatch(/paste manual CSV\/JSON content again for this one-time preview because inline text is not stored/);
+  });
 });

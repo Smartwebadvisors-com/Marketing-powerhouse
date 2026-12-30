@@ -79,7 +79,7 @@ node server.js
 ```
 
 4. Sign in locally and open **Business Development → Discovery**.
-5. Save only fictional/loopback approved sources or use the built-in fictional adapters. Confirm territory, industries, permissions, caps, robots/rate-limit understanding, preview-before-import and pause controls.
+5. Save only fictional/loopback approved sources or use the built-in fictional adapters. Confirm territory, industries, permissions, caps, robots/rate-limit understanding, preview-before-import and pause controls. Pasted manual CSV/JSON is intentionally single-preview-only and is not stored; paste it again after reload or use an approved URL for a repeatable source.
 6. Open **Prospecting Fleet preflight**. Confirm:
    - worker heartbeat age/status and capabilities;
    - advertised model/interface, timeout and retry metadata;
