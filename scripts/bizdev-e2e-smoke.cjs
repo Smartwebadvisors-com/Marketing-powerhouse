@@ -94,7 +94,7 @@ check("queue duplication is prevented", state.outbox.length === firstQueueCount,
 state = outreach.dispatchOutreach(state, { now: NOW, adapters: outreach.createSimulatedOutreachAdapters() }).state;
 check("simulated day-one delivery is local only", msg(state, 1).status === "delivered" && state.simulatedWebhookEvents.every((item) => item.delivery !== "sent"), msg(state, 1).status);
 const beforeStop = msg(state, 5).status;
-state = outreach.recordOutreachEvent(state, { organizationId: lead.id, type: "reply", detail: "fictional interested reply" }, NOW);
+state = outreach.recordOutreachEvent(state, { organizationId: lead.id, type: "reply", detail: "Please send the complimentary review" }, NOW);
 check("reply stops remaining follow-up", beforeStop === "draft" && Boolean(msg(state, 5).stopReason) && msg(state, 5).status !== "delivered", msg(state, 5).stopReason || "missing stop");
 check("reply creates review-first state", lead.id && state.organizations.find((org) => org.id === lead.id).reviewRequested === true, "review requested");
 check("suppression remains active elsewhere", logic.isSuppressed(state, state.organizations.find((org) => org.id === "mapleoptout")), "demo opt-out blocked");

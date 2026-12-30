@@ -31,7 +31,10 @@
     "verify:m46": "node scripts/verify-m46-journey.cjs",
     "verify:m50": "node scripts/verify-m50-launch.cjs",
     "release:check": "node scripts/check-release-target.cjs",
-    "verify:m52": "node scripts/verify-m52-supervised-email.cjs"
+    "verify:m52": "node scripts/verify-m52-supervised-email.cjs",
+    "pilot": "node scripts/pilot-check.cjs",
+    "pilot:check": "node scripts/pilot-check.cjs",
+    "verify:m51": "node scripts/verify-m51-supervised.cjs"
   },
   "eslintConfig": {
     "extends": [

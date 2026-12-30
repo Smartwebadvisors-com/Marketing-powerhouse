@@ -662,7 +662,7 @@ export function dailyPriorities(state, now = isoNow()) {
   });
   state.tasks.filter((task) => task.status === "open" && String(task.dueDate || "") <= today).forEach((task) => {
     if (!task.organizationId || emittedTaskOrganizations.has(task.organizationId)) return;
-    if (handledOrganizations.has(task.organizationId) && prospectingTask(task)) return;
+    if (handledOrganizations.has(task.organizationId) && (prospectingTask(task) || task.kind === "reply-triage")) return;
     const org = state.organizations.find((candidate) => candidate.id === task.organizationId);
     const next = org ? decisionFor(org) : null;
     if (org && next && ((draftLike(task) && blockedKeys.includes(next.nextActionKey)) || (next.nextActionKey === "research-hold" && prospectingTask(task)))) return;

@@ -80,6 +80,64 @@ const numberInputWheelProps = { onWheel: (event) => event.currentTarget.blur() }
 
 const EMPTY_PAID_FORM = { organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false, currency: "", period: "", unitPrice: "", variableCostPerJob: "", units: "", periodFixedCosts: "", inquiriesTotal: "", qualifiedInquiries: "", estimatesIssued: "", openEstimates: "", wonEstimates: "", lostEstimates: "", capacity: "", cashTiming: "" };
 
+function prospectDiscoveryConfigFromForm(form, prior = {}) {
+  const targetIndustries = String(form.get("targetIndustries") || "").split(",").map((item) => item.trim()).filter(Boolean);
+  const serviceArea = String(form.get("serviceArea") || "").trim();
+  const urls = String(form.get("sourceUrls") || "").split(/\n+/).map((item) => item.trim()).filter(Boolean);
+  const permissionConfirmed = form.get("permissionConfirmed") === "on";
+  const sourcesApproved = form.get("sourcesApproved") === "on";
+  const format = String(form.get("sourceFormat") || "csv");
+  const type = String(form.get("sourceType") || "directory-feed");
+  const retrieveWebsites = form.get("retrieveWebsites") === "on";
+  const maxRows = Number(form.get("maxRowsPerSource") || 10);
+  const approvedSources = urls.map((url, index) => ({
+    id: `approved-source-${index + 1}`,
+    label: `Approved ${type === "referral-inbox" ? "referral inbox" : "directory feed"} ${index + 1}`,
+    type,
+    url,
+    format,
+    enabled: true,
+    permissionConfirmed,
+    operatorApproved: sourcesApproved,
+    maxRows,
+    retrieveWebsites,
+  }));
+  const manualContent = String(form.get("manualCsv") || "").trim();
+  if (manualContent) approvedSources.push({
+    id: "manual-csv-or-referral-rows",
+    label: "Manual CSV / referral rows",
+    type: type === "referral-inbox" ? "referral-inbox" : "manual-csv",
+    format: "csv",
+    inlineContent: manualContent,
+    enabled: true,
+    permissionConfirmed,
+    operatorApproved: sourcesApproved,
+    maxRows,
+    retrieveWebsites,
+  });
+  return {
+    enabled: form.get("enabled") === "on",
+    operatorApproved: form.get("operatorApproved") === "on",
+    targetIndustries,
+    serviceArea,
+    exclusions: String(form.get("exclusions") || ""),
+    approvedSources,
+    maxRowsPerSource: maxRows,
+    maxPagesPerSite: Number(form.get("maxPagesPerSite") || 3),
+    maxRetrievalSeconds: Number(form.get("maxRetrievalSeconds") || 20),
+    minRequestIntervalMs: Number(form.get("minRequestIntervalMs") || 250),
+    retrieveWebsites,
+    schedule: {
+      enabled: form.get("scheduleEnabled") === "on",
+      intervalMinutes: Number(form.get("intervalMinutes") || 1440),
+      paused: form.get("schedulePaused") === "on",
+      lastRunAt: prior.schedule?.lastRunAt || "",
+    },
+    liveActivation: { enabled: false, attestation: "", territoryApproved: false },
+    updatedAt: isoNow(),
+  };
+}
+
 function OutreachEditorFields({ item, editable, onPatch }) {
   const serverValues = {
     recipient: item.recipient || "",
@@ -1080,61 +1138,8 @@ export default function BusinessDevelopment() {
   const saveProspectDiscoverySetup = (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const targetIndustries = String(form.get("targetIndustries") || "").split(",").map((item) => item.trim()).filter(Boolean);
-    const serviceArea = String(form.get("serviceArea") || "").trim();
-    const urls = String(form.get("sourceUrls") || "").split(/\n+/).map((item) => item.trim()).filter(Boolean);
-    const permissionConfirmed = form.get("permissionConfirmed") === "on";
-    const sourcesApproved = form.get("sourcesApproved") === "on";
-    const format = String(form.get("sourceFormat") || "csv");
-    const type = String(form.get("sourceType") || "directory-feed");
-    const retrieveWebsites = form.get("retrieveWebsites") === "on";
-    const approvedSources = urls.map((url, index) => ({
-      id: `approved-source-${index + 1}`,
-      label: `Approved ${type === "referral-inbox" ? "referral inbox" : "directory feed"} ${index + 1}`,
-      type,
-      url,
-      format,
-      enabled: true,
-      permissionConfirmed,
-      operatorApproved: sourcesApproved,
-      maxRows: Number(form.get("maxRowsPerSource") || 10),
-      retrieveWebsites,
-    }));
-    const manualContent = String(form.get("manualCsv") || "").trim();
-    if (manualContent) approvedSources.push({
-      id: "manual-csv-or-referral-rows",
-      label: "Manual CSV / referral rows",
-      type: type === "referral-inbox" ? "referral-inbox" : "manual-csv",
-      format: "csv",
-      inlineContent: manualContent,
-      enabled: true,
-      permissionConfirmed,
-      operatorApproved: sourcesApproved,
-      maxRows: Number(form.get("maxRowsPerSource") || 10),
-      retrieveWebsites,
-    });
     mutateWorkspace((draft) => {
-      draft.prospectDiscoveryConfig = {
-        enabled: form.get("enabled") === "on",
-        operatorApproved: form.get("operatorApproved") === "on",
-        targetIndustries,
-        serviceArea,
-        exclusions: String(form.get("exclusions") || ""),
-        approvedSources,
-        maxRowsPerSource: Number(form.get("maxRowsPerSource") || 10),
-        maxPagesPerSite: Number(form.get("maxPagesPerSite") || 3),
-        maxRetrievalSeconds: Number(form.get("maxRetrievalSeconds") || 20),
-        minRequestIntervalMs: Number(form.get("minRequestIntervalMs") || 250),
-        retrieveWebsites,
-        schedule: {
-          enabled: form.get("scheduleEnabled") === "on",
-          intervalMinutes: Number(form.get("intervalMinutes") || 1440),
-          paused: form.get("schedulePaused") === "on",
-          lastRunAt: draft.prospectDiscoveryConfig?.schedule?.lastRunAt || "",
-        },
-        liveActivation: { enabled: false, attestation: "", territoryApproved: false },
-        updatedAt: isoNow(),
-      };
+      draft.prospectDiscoveryConfig = prospectDiscoveryConfigFromForm(form, draft.prospectDiscoveryConfig || {});
     }, "Prospect discovery setup saved. It remains default-off; live public retrieval requires separate future activation and is not enabled here.");
   };
 
@@ -1150,14 +1155,22 @@ export default function BusinessDevelopment() {
     }
   };
 
-  const previewApprovedProspects = async (scheduled = false) => {
+  const previewApprovedProspects = async (scheduled = false, sourceEvent = null) => {
     if (!serverSynced) {
       setNotice("Approved-source preview uses the authenticated server queue and worker controls; offline local mode cannot run it.");
       return;
     }
     if (prospectPreviewInFlightRef.current) return;
     prospectPreviewInFlightRef.current = true;
-    const configSnapshot = JSON.parse(JSON.stringify(stateRef.current?.prospectDiscoveryConfig || {}));
+    let configSnapshot = JSON.parse(JSON.stringify(stateRef.current?.prospectDiscoveryConfig || {}));
+    const formElement = sourceEvent?.currentTarget?.closest?.("form");
+    if (formElement) {
+      const captured = prospectDiscoveryConfigFromForm(new FormData(formElement), stateRef.current?.prospectDiscoveryConfig || {});
+      configSnapshot = JSON.parse(JSON.stringify(captured));
+      const nextState = { ...(stateRef.current || state), prospectDiscoveryConfig: captured, updatedAt: isoNow() };
+      stateRef.current = nextState;
+      setState(nextState);
+    }
     await flushWorkspaceSave();
     try {
       const res = await fetch("/api/bizdev/prospect-discovery/preview", {
@@ -1848,7 +1861,7 @@ export default function BusinessDevelopment() {
         </div>
         <Field label="Approved isolated source URLs, one per line"><textarea name="sourceUrls" rows="3" defaultValue={prospectSourceUrls} placeholder="http://127.0.0.1:43981/directory.csv" /></Field>
         <Field label="Manual CSV or referral rows (optional; fictional .example data only)"><textarea name="manualCsv" rows="5" defaultValue={prospectManualCsv} placeholder="name,industry,servicearea,website,email,referralpartner,fact,observedat" /></Field>
-        <p className="bd-muted"><strong>Manual rows are single-preview-only:</strong> pasted inline CSV/JSON is intentionally not saved to the workspace or server file. After reload or a later preview, paste it again; use an approved URL for a repeatable source.</p>
+        <p className="bd-muted"><strong>Manual rows are single-preview-only:</strong> pasted inline CSV/JSON is intentionally not saved to the workspace or server file. Preview captures the visible form one time; after reload or a later preview, paste it again. Use an approved URL for a repeatable source.</p>
         <div className="bd-grid">
           <label className="bd-check"><input name="permissionConfirmed" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.permissionConfirmed)} /> I confirmed each source permits read-only use and checked robots/limits</label>
           <label className="bd-check"><input name="sourcesApproved" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.operatorApproved)} /> I explicitly approve these sources for preview</label>
@@ -1859,7 +1872,7 @@ export default function BusinessDevelopment() {
           <Field label="Schedule interval minutes"><input {...numberInputWheelProps} name="intervalMinutes" type="number" min="60" max="10080" defaultValue={prospectConfig.schedule?.intervalMinutes || 1440} /></Field>
           <label className="bd-check"><input name="schedulePaused" type="checkbox" defaultChecked={prospectConfig.schedule?.paused} /> Pause scheduled discovery</label>
         </div>
-        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={previewApprovedProspects} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length}>Import selected approved rows</button></div>
+        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={(event) => previewApprovedProspects(false, event)} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length}>Import selected approved rows</button></div>
         <p className="bd-muted">Empty, offline, stale or failed results are shown honestly. Retrieval jobs are bounded, read-only, deduplicated and queued for trusted local Fleet workers; no paid AI, external inference, outreach or send occurs. Future live use requires separate operator activation, source permission review, production safeguards and deployment prerequisites.</p>
       </form>
       {prospectPreview ? <div className="bd-form"><h3>Approved-source preview</h3>
