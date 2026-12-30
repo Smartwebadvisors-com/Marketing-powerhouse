@@ -103,3 +103,19 @@ describe("Milestone 5.0 launch readiness health and safety", () => {
     expect(response.body).toMatch(/outside the selected client|client isolation/i);
   });
 });
+
+test("demo and live stores are distinct by default while explicit test paths remain authoritative", () => {
+  jest.resetModules();
+  const priorDemo = process.env.BIZDEV_DEMO;
+  const priorPath = process.env.BIZDEV_DATA_PATH;
+  delete process.env.BIZDEV_DEMO;
+  delete process.env.BIZDEV_DATA_PATH;
+  const fresh = require("../server/bizdevStore");
+  expect(fresh.dataPath().endsWith(path.join("data", "business-development.demo.json"))).toBe(true);
+  process.env.BIZDEV_DEMO = "0";
+  expect(fresh.dataPath().endsWith(path.join("data", "business-development.json"))).toBe(true);
+  process.env.BIZDEV_DATA_PATH = "/tmp/isolated-m50.json";
+  expect(fresh.dataPath()).toBe("/tmp/isolated-m50.json");
+  if (priorDemo == null) delete process.env.BIZDEV_DEMO; else process.env.BIZDEV_DEMO = priorDemo;
+  if (priorPath == null) delete process.env.BIZDEV_DATA_PATH; else process.env.BIZDEV_DATA_PATH = priorPath;
+});

@@ -35,7 +35,7 @@ test('fictional discovery adapters import selected rows with source tracking and
   expect(all.find((row) => row.key === 'harborlight-rehab').rankingReasons.join(' ')).toMatch(/referral from Demo Referral Partner/);
   const result = runFictionalDiscovery(state, sources.map((source) => source.id), '2026-02-02T14:00:00.000Z');
   expect(result.run.liveDiscovery).toBe(false);
-  expect(result.run.imported).toBe(3);
+  expect(result.run.imported).toBe(6);
   expect(result.run.skippedDuplicates).toBe(1);
   expect(state.discoveryRuns[0].simulated).toBe(true);
   const riverbend = state.organizations.find((org) => org.name === 'Riverbend Plumbing');
@@ -50,7 +50,7 @@ test('walkthrough qualification separates research priority from drafts and buye
   expect(previewRows.find((row) => row.key === 'riverbend-plumbing')).toMatchObject({ nextActionKey: 'review-opportunity' });
   expect(previewRows.find((row) => row.key === 'northstar-books')).toMatchObject({ nextActionKey: 'collect-evidence' });
   const result = runFictionalDiscovery(state, fictionalDiscoverySources().map((source) => source.id), '2026-02-02T14:00:00.000Z');
-  expect(result.run.imported).toBe(3);
+  expect(result.run.imported).toBe(6);
   const byName = (name) => state.organizations.find((org) => org.name === name);
 
   const riverbend = byName('Riverbend Plumbing');

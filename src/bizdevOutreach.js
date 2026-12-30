@@ -1,4 +1,4 @@
-import { isSuppressed, isoNow, makeDraft, normalizeDomain, normalizeEmail, recommendedNext, scoreOrganization, uid } from "./bizdevLogic";
+import { isSuppressed, isoNow, makeDraft, normalizeDomain, normalizeEmail, ownerFacingEvidenceFact, recommendedNext, scoreOrganization, uid } from "./bizdevLogic";
 
 export const OUTREACH_STATUSES = ["draft", "approved", "queued", "accepted", "delivered", "failed", "unknown", "suppressed"];
 export const OUTREACH_STOP_EVENTS = new Set(["reply", "optout", "bounce", "complaint", "booking", "conversion"]);
@@ -167,7 +167,7 @@ function outreachCopy(state, org, evidence, step) {
   const first = makeDraft(org, evidence);
   if (step === 1) return { subject: first.subject, body: withComplianceFooter(first.body) };
   const evidenceSentence = evidence?.fact
-    ? `The specific observation Larry reviewed was: ${evidence.fact} He would verify it with you before treating it as a problem.`
+    ? `The specific observation Larry reviewed was that ${ownerFacingEvidenceFact(evidence)}. He would verify it with you before treating it as a problem.`
     : "Larry does not yet have a verified observation and would say that plainly rather than invent one.";
   if (step === 5) {
     return {
