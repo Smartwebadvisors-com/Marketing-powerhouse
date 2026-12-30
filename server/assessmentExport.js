@@ -21,7 +21,7 @@ function clean(value) {
   return String(value == null ? "" : value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
 }
 
-const DEMO_DISCLOSURE = "Sample report: all businesses and observations are fictional. Demo URLs were not visited or retrieved.";
+const DEMO_DISCLOSURE = "Sample report: all businesses and observations are fictional. Demo URLs are not live public websites; any isolated retrieval is disclosed per source.";
 const BRAND_NAVY = "17365D";
 const BRAND_TEAL = "0E7490";
 const ACTION_FILL = "EEF5F8";

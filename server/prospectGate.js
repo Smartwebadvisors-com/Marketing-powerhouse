@@ -39,6 +39,7 @@ function evidenceGateInput(workspace, org, now = new Date().toISOString()) {
   return {
     reviewRequested: org.reviewRequested,
     inbound: org.inbound,
+    researchHold: Boolean(org.researchHold),
     suppressed: isSuppressed(workspace, org),
     excluded: isExcluded(workspace, org),
     referralPartner: org.referralPartner,

@@ -75,7 +75,7 @@ describe("private fleet AI worker", () => {
     expect(completion.route).toMatchObject({ provider: "fleet-worker-self-hosted", externalInference: false, paid: false });
   });
 
-  test("deterministic retrieval source failure completes as a retryable worker failure", async () => {
+  test("deterministic retrieval still leases and fails safely when the local model endpoint is offline", async () => {
     const env = {
       MP_SERVER_URL: "http://127.0.0.1:3003",
       MP_MODEL_ENDPOINT: "http://127.0.0.1:11434/api/generate",
@@ -92,7 +92,7 @@ describe("private fleet AI worker", () => {
     });
     const fetchImpl = jest.fn((url) => {
       const target = String(url);
-      if (target.endsWith("/api/tags")) return json({ models: [{ name: "qwen2.5:7b-instruct" }] });
+      if (target.endsWith("/api/tags")) return Promise.reject(new Error("fictional offline model endpoint"));
       if (target.endsWith("/api/fleet-ai/worker/poll")) return json({ job: { id: "retrievaljob", leaseToken: "lease", capability: "prospect-evidence-retrieval", payload: { jobKind: "prospect-source", source: { id: "source", url: "http://127.0.0.1:43981/directory.csv", format: "csv" } } } });
       if (target.endsWith("/robots.txt")) return response(404, "not found", "text/plain");
       if (target.endsWith("/directory.csv")) return response(500, "fictional source failure", "text/csv");
@@ -101,6 +101,8 @@ describe("private fleet AI worker", () => {
     });
     const result = await pollOnce(env, fetchImpl);
     expect(result.leased).toBe(true);
+    const pollBody = JSON.parse(fetchImpl.mock.calls.find(([url]) => String(url).endsWith("/api/fleet-ai/worker/poll"))[1].body);
+    expect(pollBody.capabilities).toEqual(["prospect-evidence-retrieval"]);
     const completion = JSON.parse(fetchImpl.mock.calls.find(([url]) => String(url).endsWith("/api/fleet-ai/worker/complete"))[1].body);
     expect(completion.ok).toBe(false);
     expect(completion.error).toMatch(/HTTP 500/);

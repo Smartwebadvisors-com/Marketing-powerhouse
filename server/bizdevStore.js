@@ -8,7 +8,9 @@ const { buildDocxBuffer, buildPdfBuffer } = require("./assessmentExport");
 const { analyzeRetrievedText, fetchLimited, researchQuotaOk } = require("./research");
 const { fetchFleetStatus } = require("./fleetStatus");
 const prospectDiscovery = require("./prospectDiscovery");
+const { createQueueAccess } = require("./fleetAiQueue");
 const { validateNewDraftGate, validateNewOutreachGate, validateNewComplimentaryAssessmentGate } = require("./prospectGate");
+const { privatePilotEnabled } = require("./zeroAiPolicy");
 
 const VERSION = 1;
 
@@ -669,6 +671,52 @@ function mountBizdev(app) {
     }
   });
 
+  app.get("/api/bizdev/prospect-discovery/shortlist", (req, res) => {
+    try {
+      const workspace = readStore().workspaces.operator;
+      const config = prospectDiscovery.sanitizeProspectDiscoveryConfig(workspace.prospectDiscoveryConfig || {});
+      const liveActivationRequired = !privatePilotEnabled() && config.approvedSources.some((source) => source.enabled && source.url) && !prospectDiscovery.liveRetrievalAuthorized(config);
+      res.json({ shortlist: prospectDiscovery.workspaceDailyShortlist(workspace), liveActivationRequired, deterministic: true });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/bizdev/prospect-discovery/audit", (req, res) => {
+    const store = readStore();
+    const workspace = store.workspaces.operator;
+    const queue = createQueueAccess().read();
+    const prospectJobs = queue.jobs.filter((job) => /^prospect-/.test(job.type || "")).slice(0, 30).map((job) => ({
+      id: job.id,
+      type: job.type,
+      capability: job.capability,
+      status: job.status,
+      attempts: job.attempts,
+      createdAt: job.createdAt,
+      completedAt: job.completedAt,
+      error: job.error,
+      fictional: job.fictional !== false,
+      paidApi: false,
+      externalProvider: false,
+    }));
+    const jobIds = new Set(prospectJobs.map((job) => job.id));
+    const events = queue.events.filter((event) => event.jobId && jobIds.has(event.jobId)).slice(-80);
+    const activities = (workspace.activities || []).filter((item) => /prospect-discovery|research-hold|research-blocked|manual-evidence|evidence-reviewed/.test(item.type || "")).slice(0, 60);
+    const config = prospectDiscovery.sanitizeProspectDiscoveryConfig(workspace.prospectDiscoveryConfig || {});
+    res.json({
+      generatedAt: new Date().toISOString(),
+      activation: {
+        privatePilot: privatePilotEnabled(),
+        liveEnabled: !privatePilotEnabled() && prospectDiscovery.liveRetrievalAuthorized(config),
+        separateActivationRequired: true,
+        demoDataIsolated: privatePilotEnabled(),
+      },
+      jobs: prospectJobs,
+      events,
+      activities,
+    });
+  });
+
   app.post("/api/bizdev/prospect-discovery/import", express.json({ limit: "500kb" }), (req, res) => {
     try {
       const store = readStore();
@@ -729,6 +777,13 @@ function mountBizdev(app) {
     const org = workspace.organizations.find((item) => item.id === req.body?.organizationId);
     if (!org) {
       res.status(404).json({ error: "Organization not found." });
+      return;
+    }
+    const discoveryConfig = prospectDiscovery.sanitizeProspectDiscoveryConfig(workspace.prospectDiscoveryConfig || {});
+    if (!privatePilotEnabled() && !prospectDiscovery.liveRetrievalAuthorized(discoveryConfig)) {
+      addActivity(workspace, org.id, "research-blocked", "Operator-initiated public retrieval blocked because live activation, approved sources and territory approval are incomplete");
+      writeStore(store);
+      res.status(403).json({ error: "Live public website research requires separate exact activation, approved sources and territory approval.", activationRequired: true, liveExternalAccess: false });
       return;
     }
     const quota = researchQuotaOk(workspace, workspace.researchAutomation?.dailyCap || 10);

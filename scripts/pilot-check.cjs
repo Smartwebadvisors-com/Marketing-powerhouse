@@ -99,6 +99,7 @@ async function main() {
   const dataFile = path.join(root, "business-development.json");
   const reportPath = path.join(root, "private-pilot-report.json");
   process.env.BIZDEV_DATA_PATH = dataFile;
+  process.env.FLEET_AI_QUEUE_PATH = path.join(root, "fleet-ai-queue.json");
   process.env.STUDIO_PASSWORD = process.env.STUDIO_PASSWORD || "pilot-password";
   process.env.STUDIO_AUTH_REQUIRED = "1";
 
@@ -181,6 +182,13 @@ async function main() {
     const repeatDiscovery = json(await request(port, "POST", "/api/bizdev/prospect-discovery/preview", { config: discoveryConfig }, headers));
     const repeatDuplicates = (repeatDiscovery.rows || []).filter((row) => row.duplicate).length;
     check("prospect-discovery-import-repeat-gates", discoveryImport.imported?.length === 3 && northstarNext?.nextActionKey === "collect-evidence" && repeatDuplicates >= 3 && workspace.outbox.length === 0, `${discoveryImport.imported?.length || 0} imported; Northstar=${northstarNext?.nextActionKey}; repeat duplicates=${repeatDuplicates}; outbox=${workspace.outbox.length}`);
+    const shortHarborlight = (discoveryPreview.shortlist?.rows || []).find((row) => row.name === "Harborlight Pilot Rehab");
+    const shortNorthstarIndex = (discoveryPreview.shortlist?.rows || []).findIndex((row) => row.name === "Northstar Pilot Books");
+    const shortHarborlightIndex = (discoveryPreview.shortlist?.rows || []).findIndex((row) => row.name === "Harborlight Pilot Rehab");
+    check("prospect-shortlist-contract", Boolean(shortHarborlight?.sourceUrl && shortHarborlight.verifiedObservation && shortHarborlight.hypothesis && shortHarborlight.confidence && shortHarborlight.missingInformation?.length && shortHarborlight.businessImpact && shortHarborlight.serviceFit && shortHarborlight.ownerQuestion && shortHarborlight.oneRecommendedAction) && shortHarborlightIndex >= 0 && shortNorthstarIndex >= 0 && shortHarborlightIndex < shortNorthstarIndex && discoveryPreview.shortlist.aiInference?.externalInference === false, `shortlist rows=${discoveryPreview.shortlist?.rows?.length || 0}; warm index=${shortHarborlightIndex}; generic index=${shortNorthstarIndex}; fallback=${discoveryPreview.shortlist?.aiInference?.status}`);
+    const dailyShortlist = json(await request(port, "GET", "/api/bizdev/prospect-discovery/shortlist", null, headers));
+    const prospectAudit = json(await request(port, "GET", "/api/bizdev/prospect-discovery/audit", null, headers));
+    check("prospect-shortlist-audit-endpoints", Boolean(dailyShortlist.shortlist?.disclaimer && prospectAudit.activation?.privatePilot === true && prospectAudit.activation?.liveEnabled === false && Array.isArray(prospectAudit.jobs) && prospectAudit.activities.some((item) => item.type === "prospect-discovery-import-run")), `daily rows=${dailyShortlist.shortlist?.rows?.length || 0}; audit jobs=${prospectAudit.jobs?.length || 0}; live=${prospectAudit.activation?.liveEnabled}`);
 
     const inboundBody = {
       name: "Pilot Owner",

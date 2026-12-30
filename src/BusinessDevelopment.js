@@ -314,6 +314,26 @@ function Field({ label, children, hint }) {
   return <label className="bd-field"><span>{label}</span>{children}{hint ? <small>{hint}</small> : null}</label>;
 }
 
+function ResearchShortlist({ shortlist, keyPrefix = "shortlist" }) {
+  if (!shortlist) return null;
+  return <div><h4>Daily ranked research shortlist — {shortlist.date}</h4>
+    <p className="bd-muted">{shortlist.disclaimer} Fallback: deterministic evidence rules; local Qwen selection is optional, constrained to supplied evidence/action IDs and never creates outreach.</p>
+    {shortlist.rows?.length ? shortlist.rows.map((item) => <div className="bd-next" key={`${keyPrefix}-${item.key}`}>
+      <strong>#{item.rank} {item.name} — {item.researchPriorityScore}/100 research priority</strong>
+      <span>{item.observationType}: {item.verifiedObservation}</span>
+      <span>Hypothesis: {String(item.hypothesis).replace(/^Hypothesis: /, "")}</span>
+      <span>Source: {item.sourceUrl || "manual evidence"} · {item.sourceDate ? new Date(item.sourceDate).toLocaleDateString() : "date missing"}</span>
+      {item.supportingExcerpt ? <span>Supporting excerpt: {item.supportingExcerpt}</span> : null}
+      <span>Confidence: {item.confidence} · Missing: {(item.missingInformation || []).join("; ")}</span>
+      <span>Impact: {item.businessImpact}</span>
+      <span>Service fit: {item.serviceFit}</span>
+      <span>Owner question: {item.ownerQuestion}</span>
+      <span><strong>One recommended action:</strong> {item.oneRecommendedAction}</span>
+      {item.modelContribution?.used ? <span>Local model contribution: selected this row from supplied evidence/action IDs only. {item.modelContribution.note}</span> : <span>Deterministic fallback: {item.modelContribution?.reason || "evidence rules used"}.</span>}
+    </div>) : <p className="bd-empty">Shortlist is empty. Empty discovery is safe; no weak prospects are added.</p>}
+  </div>;
+}
+
 function describeReviewValue(value) {
   if (value == null || value === "") return "unavailable";
   if (typeof value === "string") return value;
@@ -389,6 +409,8 @@ export default function BusinessDevelopment() {
   const [discoverySelected, setDiscoverySelected] = useState({});
   const [prospectPreview, setProspectPreview] = useState(null);
   const [prospectSelected, setProspectSelected] = useState({});
+  const [prospectAudit, setProspectAudit] = useState(null);
+  const [dailyShortlist, setDailyShortlist] = useState(null);
   const [prospectFilter, setProspectFilter] = useState({ text: "", source: "", stage: "" });
   const [consultForm, setConsultForm] = useState({ organizationId: "", date: "", slot: "", notes: "" });
   const [consultOutcome, setConsultOutcome] = useState({});
@@ -462,6 +484,26 @@ export default function BusinessDevelopment() {
     });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    if (!serverSynced) return undefined;
+    let cancelled = false;
+    fetch("/api/bizdev/prospect-discovery/shortlist").then(async (res) => {
+      if (!res.ok) throw new Error("shortlist unavailable");
+      const data = await res.json();
+      if (!cancelled) setDailyShortlist(data.shortlist || null);
+    }).catch(() => {
+      if (!cancelled) setDailyShortlist(null);
+    });
+    fetch("/api/bizdev/prospect-discovery/audit").then(async (res) => {
+      if (!res.ok) throw new Error("audit unavailable");
+      const data = await res.json();
+      if (!cancelled) setProspectAudit(data);
+    }).catch(() => {
+      if (!cancelled) setProspectAudit(null);
+    });
+    return () => { cancelled = true; };
+  }, [serverSynced, saveVersion]);
 
   useEffect(() => {
     stateRef.current = state;
@@ -963,6 +1005,9 @@ export default function BusinessDevelopment() {
         exclusions: String(form.get("exclusions") || ""),
         approvedSources,
         maxRowsPerSource: Number(form.get("maxRowsPerSource") || 10),
+        maxPagesPerSite: Number(form.get("maxPagesPerSite") || 3),
+        maxRetrievalSeconds: Number(form.get("maxRetrievalSeconds") || 20),
+        minRequestIntervalMs: Number(form.get("minRequestIntervalMs") || 250),
         retrieveWebsites,
         schedule: {
           enabled: form.get("scheduleEnabled") === "on",
@@ -970,10 +1015,20 @@ export default function BusinessDevelopment() {
           paused: form.get("schedulePaused") === "on",
           lastRunAt: draft.prospectDiscoveryConfig?.schedule?.lastRunAt || "",
         },
-        liveActivation: { enabled: false, attestation: "" },
+        liveActivation: { enabled: false, attestation: "", territoryApproved: false },
         updatedAt: isoNow(),
       };
     }, "Prospect discovery setup saved. It remains default-off; live public retrieval requires separate future activation and is not enabled here.");
+  };
+
+  const loadProspectAudit = async () => {
+    if (!serverSynced) return;
+    try {
+      const res = await fetch("/api/bizdev/prospect-discovery/audit");
+      if (res.ok) setProspectAudit(await res.json());
+    } catch {
+      setProspectAudit(null);
+    }
   };
 
   const previewApprovedProspects = async (scheduled = false) => {
@@ -995,6 +1050,7 @@ export default function BusinessDevelopment() {
       if (!res.ok || data.ok === false) throw new Error((data.errors || [data.error || "Preview failed safely."]).join("; "));
       setProspectPreview(data);
       setProspectSelected({});
+      loadProspectAudit();
       if (data.offline) setNotice(`Discovery evidence retrieval is queued for an available local Fleet worker. ${data.queuedJobs.length} job(s) are waiting; no external AI or live discovery ran.`);
       else if (data.empty) setNotice("Approved discovery returned an honest empty result. No quota was filled with weak prospects.");
       else setNotice(`${data.rows.length} prospects analyzed from approved fictional sources. Select rows explicitly before import; research priority is not sales qualification.`);
@@ -1039,6 +1095,7 @@ export default function BusinessDevelopment() {
       stateRef.current = workspace;
       setProspectPreview(null);
       setProspectSelected({});
+      loadProspectAudit();
       setNotice(`${data.imported.length} approved prospects imported server-side; ${data.skipped.length} skipped. No outreach, booking or send occurred.`);
     } catch (error) {
       setNotice(error.message);
@@ -1336,6 +1393,17 @@ export default function BusinessDevelopment() {
     }
   };
 
+  const toggleResearchHold = (org) => {
+    update((draft) => {
+      const target = draft.organizations.find((item) => item.id === org.id);
+      if (!target) return;
+      if (target.researchHold) delete target.researchHold;
+      else target.researchHold = { at: isoNow(), reason: "operator placed research on hold" };
+      target.updatedAt = isoNow();
+      addActivity(draft, org.id, target.researchHold ? "research-hold" : "research-hold-released", target.researchHold ? "Research placed on hold; no draft, outreach or automatic contact is permitted" : "Research hold released for explicit operator review");
+    }, org.researchHold ? "Research hold released. Review the evidence before any next action." : "Research placed on hold. No draft, outreach or automatic contact is permitted.");
+  };
+
   const addManualEvidence = async (event) => {
     event.preventDefault();
     if (!manualEvidence.organizationId || !manualEvidence.fact.trim()) {
@@ -1513,7 +1581,7 @@ export default function BusinessDevelopment() {
         <dt>Owner question</dt><dd>{ev[0]?.ownerQuestion || "Not enough evidence to ask a useful question."}</dd>
       </dl>
       <details><summary>Why this score?</summary>{score.components.map((c) => <p key={c.key}><strong>{c.key}</strong>: {c.points}/{c.weight} ({c.anchor}) — {c.reason}</p>)}<p>{score.note}</p></details>
-      <div className="bd-next"><strong>Next:</strong> {next.step} <span>{next.reason} Owner: {next.owner}; date: {next.date}</span></div>
+      <div className="bd-next"><strong>Next:</strong> {next.step} <span>{next.reason} Owner: {next.owner}; date: {next.date}</span>{org.researchHold ? <><br /><em>Research hold since {new Date(org.researchHold.at).toLocaleString()}; no draft, outreach or automatic contact.</em></> : null}</div>
       <div className="bd-actions">
         <button type="button" onClick={() => createDraft(org)} disabled={state.paused || score.blocked || !["warm-introduction", "prepare-assessment"].includes(next.nextActionKey)}>Create draft</button>
         {next.nextActionKey === "review-opportunity" ? <button type="button" className="secondary" onClick={() => markEvidenceReviewed(org)} disabled={state.paused}>Mark evidence reviewed</button> : null}
@@ -1521,6 +1589,7 @@ export default function BusinessDevelopment() {
         <button type="button" onClick={() => generateReview(org)} disabled={state.paused || !canGenerateReview}>Generate review</button>
         {latestAssessment ? <button type="button" className="secondary" onClick={() => viewLatestAssessment(org)}>View assessment</button> : null}
         <button type="button" className="secondary" onClick={() => runResearch(org)} disabled={state.paused}>Research public page</button>
+        <button type="button" className="secondary" onClick={() => toggleResearchHold(org)} disabled={state.paused}>{org.researchHold ? "Release research hold" : "Hold research"}</button>
         <button type="button" className="secondary" onClick={() => rejectProspect(org)} disabled={state.paused}>Skip</button>
         <button type="button" className="danger" onClick={() => neverContact(org)} disabled={state.paused}>Never contact</button>
       </div>
@@ -1556,6 +1625,9 @@ export default function BusinessDevelopment() {
     exclusions: state.setup.excludedCompanies || "",
     approvedSources: [],
     maxRowsPerSource: 10,
+    maxPagesPerSite: 3,
+    maxRetrievalSeconds: 20,
+    minRequestIntervalMs: 250,
     retrieveWebsites: true,
     schedule: { enabled: false, intervalMinutes: 1440, paused: false, lastRunAt: "" },
     ...(state.prospectDiscoveryConfig || {}),
@@ -1579,6 +1651,7 @@ export default function BusinessDevelopment() {
       <div className="bd-form"><h3>Daily priorities</h3><p className="bd-muted">Plain-English order for a nontechnical operator: commitments and interested replies first, uncertainty second, evidence gaps third, possible cold drafts last. No quota is filled with weak prospects.</p>
         {workflowPriorities.length ? workflowPriorities.map((item) => <div className="bd-next" key={item.id}><strong>{item.title}</strong> <span>{item.reason} {item.action}</span></div>) : <p className="bd-empty">No priorities are due. This is a safe empty state, not a reason to create weak outreach.</p>}
       </div>
+      {dailyShortlist ? <div className="bd-form"><ResearchShortlist shortlist={dailyShortlist} keyPrefix="today-shortlist" /></div> : null}
       {today.length ? today.map(renderCard) : <p className="bd-empty">No candidates yet. Add a manual record, import a CSV or run fictional discovery.</p>}</section> : null}
 
     {tab === "discovery" ? <section><h2>Fictional prospect discovery</h2>
@@ -1591,6 +1664,9 @@ export default function BusinessDevelopment() {
           <Field label="Service area"><input name="serviceArea" defaultValue={prospectConfig.serviceArea} placeholder="Demo County" /></Field>
           <Field label="Exclusions"><input name="exclusions" defaultValue={prospectConfig.exclusions} placeholder="Names to never import" /></Field>
           <Field label="Rows per source limit"><input {...numberInputWheelProps} name="maxRowsPerSource" type="number" min="1" max="25" defaultValue={prospectConfig.maxRowsPerSource} /></Field>
+          <Field label="Website pages per business"><input {...numberInputWheelProps} name="maxPagesPerSite" type="number" min="1" max="5" defaultValue={prospectConfig.maxPagesPerSite} /></Field>
+          <Field label="Seconds per website"><input {...numberInputWheelProps} name="maxRetrievalSeconds" type="number" min="5" max="60" defaultValue={prospectConfig.maxRetrievalSeconds} /></Field>
+          <Field label="Delay between requests ms"><input {...numberInputWheelProps} name="minRequestIntervalMs" type="number" min="0" max="5000" step="50" defaultValue={prospectConfig.minRequestIntervalMs} /></Field>
           <Field label="Source type"><select name="sourceType" defaultValue={prospectPrimarySource.type || "directory-feed"}><option value="directory-feed">Directory/feed rows</option><option value="referral-inbox">Referral inbox rows</option><option value="manual-csv">Manual CSV rows</option><option value="manual-url">Manual business website URL</option><option value="inbound-export">Inbound request export rows</option></select></Field>
           <Field label="Feed format"><select name="sourceFormat" defaultValue={prospectPrimarySource.format || "csv"}><option value="csv">CSV</option><option value="json">JSON feed</option><option value="html">Simple HTML directory</option></select></Field>
         </div>
@@ -1610,8 +1686,9 @@ export default function BusinessDevelopment() {
         <p className="bd-muted">Empty, offline, stale or failed results are shown honestly. Retrieval jobs are bounded, read-only, deduplicated and queued for trusted local Fleet workers; no paid AI, external inference, outreach or send occurs. Future live use requires separate operator activation, source permission review, production safeguards and deployment prerequisites.</p>
       </form>
       {prospectPreview ? <div className="bd-form"><h3>Approved-source preview</h3>
-        <p className="bd-muted">{prospectPreview.offline ? `Offline/queued: ${prospectPreview.queuedJobs.length} worker job(s) waiting. ` : ""}{prospectPreview.empty ? "Empty result: no rows met the approved source parse. " : `${prospectPreview.rows.length} rows analyzed. `}{prospectPreview.staleCount ? `${prospectPreview.staleCount} row(s) have stale evidence. ` : ""}{prospectPreview.aiInference?.label}</p>
+        <p className="bd-muted">{prospectPreview.offline ? `Offline/queued: ${prospectPreview.queuedJobs.length} worker job(s) waiting. ` : ""}{prospectPreview.empty ? "Empty result: no rows met the approved source parse. " : `${prospectPreview.rows.length} rows analyzed. `}{prospectPreview.staleCount ? `${prospectPreview.staleCount} row(s) have stale evidence. ` : ""}{prospectPreview.aiInference?.label || `Local AI enrichment: ${prospectPreview.aiInference?.status || "deterministic fallback"}; external inference 0; paid API 0.`}</p>
         {prospectPreview.warnings?.length ? <p className="bd-warning">{prospectPreview.warnings.join("; ")}</p> : null}
+        {prospectPreview.shortlist ? <ResearchShortlist shortlist={prospectPreview.shortlist} keyPrefix="preview-shortlist" /> : null}
         {prospectPreview.rows.length ? <div className="bd-table-wrap"><table><thead><tr><th>Approve import</th><th>Business/source</th><th>Evidence and gaps</th><th>Research priority, intent and one next step</th></tr></thead><tbody>{prospectPreview.rows.map((row) => <tr key={row.key}>
           <td><input aria-label={`Approve import for ${row.name}`} type="checkbox" checked={Boolean(prospectSelected[row.key])} disabled={!row.importable} onChange={(event) => setProspectSelected({ ...prospectSelected, [row.key]: event.target.checked })} /></td>
           <td><strong>{row.name}</strong><br />{row.industry} · {row.serviceArea}<br />{row.sourceAdapterLabel}<br />{row.sourceUrl || row.website || "manual rows"}<br />{row.transport || row.sourceRetrievalStatus}</td>
@@ -1619,6 +1696,13 @@ export default function BusinessDevelopment() {
           <td><strong>{row.researchPriorityScore}/100 research priority</strong><br />{row.salesQualification}<br />Buyer intent: {row.buyerIntent}<br />{row.rankingReasons.join("; ")}<br /><strong>Next:</strong> {row.nextStep}{row.duplicate ? <><br />{row.duplicateReason || "Duplicate/already in pipeline."}</> : null}{row.suppressed ? <><br />Suppressed.</> : null}{row.errors?.length ? <><br />{row.errors.join("; ")}</> : null}</td>
         </tr>)}</tbody></table></div> : <p className="bd-empty">No importable rows yet. If jobs are queued, start or recover a local worker and preview again; empty discovery is safe.</p>}
       </div> : null}
+      <div className="bd-form"><div className="bd-section-head"><h3>Discovery audit</h3><button type="button" className="secondary" onClick={loadProspectAudit} disabled={!serverSynced}>Refresh audit</button></div>
+        {prospectAudit ? <>
+          <p className="bd-muted">Audit generated {new Date(prospectAudit.generatedAt).toLocaleString()}. Private pilot isolated: {prospectAudit.activation.privatePilot ? "yes" : "no"}; live retrieval enabled: {prospectAudit.activation.liveEnabled ? "yes" : "no"}; separate activation required: yes. Demo and live rows are isolated; paid API/external provider jobs: 0.</p>
+          {prospectAudit.jobs.length ? <div className="bd-table-wrap"><table><thead><tr><th>Job</th><th>Status</th><th>Attempts</th><th>Created/completed</th><th>Error</th></tr></thead><tbody>{prospectAudit.jobs.slice(0, 10).map((job) => <tr key={job.id}><td>{job.type}</td><td>{job.status}</td><td>{job.attempts}</td><td>{job.createdAt ? new Date(job.createdAt).toLocaleString() : "unknown"}<br />{job.completedAt ? new Date(job.completedAt).toLocaleString() : "not complete"}</td><td>{job.error || "none"}</td></tr>)}</tbody></table></div> : <p className="bd-empty">No approved-source discovery jobs yet.</p>}
+          {prospectAudit.activities.length ? prospectAudit.activities.slice(0, 10).map((item) => <p className="bd-muted" key={item.id}>{new Date(item.at).toLocaleString()} · {item.type}: {item.note}</p>) : <p className="bd-empty">No discovery import or evidence-review audit entries yet.</p>}
+        </> : <p className="bd-empty">Audit is available after connecting to the authenticated server. It shows source jobs, failures, imports, evidence reviews and holds without exposing secrets.</p>}
+      </div>
       <div className="bd-form"><h3>Built-in fictional source adapters</h3>{fictionalDiscoverySources().map((source) => <p key={source.id}><strong>{source.label}</strong> — {source.description}</p>)}
         <div className="bd-actions"><button type="button" onClick={loadDiscoveryPreview} disabled={state.paused}>Preview fictional sources</button><button type="button" onClick={importSelectedDiscoveryRows} disabled={state.paused || !discoveryPreview.length}>Import selected valid rows</button></div>
       </div>

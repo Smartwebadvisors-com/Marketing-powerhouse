@@ -1,6 +1,8 @@
 const crypto = require("node:crypto");
 const core = require("../src/prospectSourcesCore.mjs");
 const qualification = require("../src/prospectQualification.mjs");
+const shortlistCore = require("../src/prospectShortlistCore.mjs");
+const { outputText } = require("./aiOutputQuality");
 const { createQueueAccess } = require("./fleetAiQueue");
 const { privatePilotEnabled } = require("./zeroAiPolicy");
 
@@ -24,9 +26,12 @@ function defaultProspectDiscoveryConfig() {
     exclusions: "",
     approvedSources: [],
     maxRowsPerSource: 10,
+    maxPagesPerSite: 3,
+    maxRetrievalSeconds: 20,
+    minRequestIntervalMs: 250,
     retrieveWebsites: true,
     schedule: { enabled: false, intervalMinutes: 1440, paused: false, lastRunAt: "" },
-    liveActivation: { enabled: false, attestation: "" },
+    liveActivation: { enabled: false, attestation: "", territoryApproved: false },
     updatedAt: "",
   };
 }
@@ -51,6 +56,7 @@ function sanitizeSource(input = {}, index = 0) {
 function sanitizeProspectDiscoveryConfig(input = {}) {
   const base = defaultProspectDiscoveryConfig();
   const scheduleInput = input.schedule && typeof input.schedule === "object" ? input.schedule : {};
+  const requestInterval = Number(input.minRequestIntervalMs ?? base.minRequestIntervalMs);
   return {
     enabled: input.enabled === true,
     operatorApproved: input.operatorApproved === true,
@@ -59,6 +65,9 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
     exclusions: compact(input.exclusions, 2000),
     approvedSources: (Array.isArray(input.approvedSources) ? input.approvedSources : []).slice(0, 10).map(sanitizeSource),
     maxRowsPerSource: Math.max(1, Math.min(25, Number(input.maxRowsPerSource) || base.maxRowsPerSource)),
+    maxPagesPerSite: Math.max(1, Math.min(5, Number(input.maxPagesPerSite) || base.maxPagesPerSite)),
+    maxRetrievalSeconds: Math.max(5, Math.min(60, Number(input.maxRetrievalSeconds) || base.maxRetrievalSeconds)),
+    minRequestIntervalMs: Number.isFinite(requestInterval) ? Math.max(0, Math.min(5000, requestInterval)) : base.minRequestIntervalMs,
     retrieveWebsites: input.retrieveWebsites !== false,
     schedule: {
       enabled: scheduleInput.enabled === true,
@@ -69,12 +78,29 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
     liveActivation: {
       enabled: input.liveActivation?.enabled === true,
       attestation: compact(input.liveActivation?.attestation, 240),
+      territoryApproved: input.liveActivation?.territoryApproved === true,
     },
     updatedAt: compact(input.updatedAt, 80),
   };
 }
 
+function liveRetrievalAuthorized(config) {
+  const activation = config.liveActivation || {};
+  const approvedUrlSources = (Array.isArray(config.approvedSources) ? config.approvedSources : [])
+    .filter((source) => source && source.enabled !== false && source.url);
+  return activation.enabled === true
+    && activation.attestation === LIVE_ACTIVATION_PHRASE
+    && activation.territoryApproved === true
+    && config.operatorApproved === true
+    && Boolean(config.serviceArea)
+    && Array.isArray(config.targetIndustries)
+    && config.targetIndustries.length > 0
+    && approvedUrlSources.length > 0
+    && approvedUrlSources.every((source) => source.permissionConfirmed === true && source.operatorApproved === true);
+}
+
 function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEnabled() } = {}) {
+  config = { ...defaultProspectDiscoveryConfig(), ...(config || {}), liveActivation: { ...defaultProspectDiscoveryConfig().liveActivation, ...((config || {}).liveActivation || {}) } };
   const errors = [];
   if (!config.enabled) errors.push("discovery is disabled by default");
   if (!config.operatorApproved) errors.push("explicit operator approval is required before preview or import");
@@ -86,12 +112,13 @@ function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEna
     if (!source.operatorApproved) errors.push(`${source.label}: explicit operator source approval is missing`);
     if (!source.url && !source.inlineContent) errors.push(`${source.label}: provide a URL or manual CSV/JSON content`);
     if (source.url) {
-      const liveAllowed = !privatePilot && config.liveActivation.enabled && config.liveActivation.attestation === LIVE_ACTIVATION_PHRASE;
+      const liveAllowed = !privatePilot && liveRetrievalAuthorized(config);
       try { core.validateRetrievalUrl(source.url, { privatePilot, allowPublicLive: liveAllowed }); } catch (error) { errors.push(`${source.label}: ${error.message}`); }
     }
   });
   if (privatePilot && config.liveActivation.enabled) errors.push("live activation is unavailable in the private fictional pilot");
   if (!privatePilot && config.liveActivation.enabled && config.liveActivation.attestation !== LIVE_ACTIVATION_PHRASE) errors.push("future live use requires the exact separate activation attestation");
+  if (!privatePilot && config.liveActivation.enabled && config.liveActivation.attestation === LIVE_ACTIVATION_PHRASE && config.liveActivation.territoryApproved !== true) errors.push("future live use requires separate approval of the service area/territory");
   return errors;
 }
 
@@ -176,6 +203,7 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
         observedAt: Number.isFinite(Date.parse(item.observedAt)) ? new Date(item.observedAt).toISOString() : compact(candidate.observedAt, 80) || now,
         extractionStatus: ["observed", "owner-reported", "unavailable"].includes(item.extractionStatus) ? item.extractionStatus : "observed",
         retrievalStatus: compact(item.retrievalStatus, 80) || compact(candidate.retrievalStatus, 80) || "not-retrieved",
+        ...(Array.isArray(item.pageMissingInfo) ? { pageMissingInfo: item.pageMissingInfo.slice(0, 6).map((gap) => compact(gap, 180)).filter(Boolean) } : {}),
       });
     });
   }
@@ -279,6 +307,9 @@ function enqueueSourceJob(source, config, now = new Date().toISOString()) {
     source: { ...source, inlineContent: undefined },
     maxRows: Math.min(source.maxRows, config.maxRowsPerSource),
     retrieveWebsites: source.retrieveWebsites && config.retrieveWebsites,
+    maxPagesPerSite: config.maxPagesPerSite,
+    maxRetrievalSeconds: config.maxRetrievalSeconds,
+    minRequestIntervalMs: config.minRequestIntervalMs,
     privatePilot: privatePilotEnabled(),
   };
   return createQueueAccess().enqueue({
@@ -287,20 +318,20 @@ function enqueueSourceJob(source, config, now = new Date().toISOString()) {
     payload,
     priority: 30,
     maxAttempts: 2,
-    fictional: true,
+    fictional: privatePilotEnabled(),
     reuseTerminalFailure: true,
     idempotencyKey: `prospect-source:${stableSourceKey(source, config)}:${String(now).slice(0, 10)}`,
   }, now);
 }
 
-function enqueueWebsiteJob(url, candidateKey, now = new Date().toISOString()) {
+function enqueueWebsiteJob(url, candidateKey, now = new Date().toISOString(), config = {}) {
   return createQueueAccess().enqueue({
     type: "prospect-website-evidence",
     capability: "prospect-evidence-retrieval",
-    payload: { jobKind: "website-evidence", url, candidateKey, privatePilot: privatePilotEnabled() },
+    payload: { jobKind: "website-evidence", url, candidateKey, maxPagesPerSite: config.maxPagesPerSite, maxRetrievalSeconds: config.maxRetrievalSeconds, minRequestIntervalMs: config.minRequestIntervalMs, privatePilot: privatePilotEnabled() },
     priority: 25,
     maxAttempts: 2,
-    fictional: true,
+    fictional: privatePilotEnabled(),
     reuseTerminalFailure: true,
     idempotencyKey: `prospect-website:${crypto.createHash("sha256").update(`${core.normalizeUrl(url)}:${compact(candidateKey, 120)}`).digest("hex").slice(0, 24)}:${String(now).slice(0, 10)}`,
   }, now);
@@ -361,13 +392,94 @@ function manualUrlCandidate(source, config, now) {
   };
 }
 
+function prospectEnrichmentInputHash(rows, now) {
+  return crypto.createHash("sha256").update(JSON.stringify({
+    date: String(now).slice(0, 10),
+    rows: rows.map((row) => ({ key: row.key, action: row.nextActionKey, observation: row.verifiedObservation, sourceDate: row.sourceDate })),
+  })).digest("hex").slice(0, 24);
+}
+
+function prospectEnrichmentPayload(rows) {
+  const options = shortlistCore.enrichmentOptions(rows);
+  return {
+    system: "You are a constrained local evidence-selection assistant inside the operator's private Fleet. Return strict JSON only. Never invent businesses, evidence, need, lost revenue, buying intent or permission to contact. Select only supplied IDs or abstain.",
+    messages: [{
+      role: "user",
+      content: `Choose the most actionable shortlist row only when the supplied evidence already supports that row's existing action. Do not write prose. Valid response shapes: {"selectedRowId":"...","actionId":"...","supportingEvidenceIds":["..."]} or {"abstainReasonId":"no-new-evidence"}. Other valid abstention IDs are "insufficient-confidence" and "options-already-covered". Supplied options: ${JSON.stringify(options)}`,
+    }],
+    maxTokens: 180,
+    temperature: 0.1,
+  };
+}
+
+function resolveProspectShortlist(rows, now = new Date().toISOString(), options = {}) {
+  const deterministic = shortlistCore.buildProspectShortlist(rows, now);
+  if (options.enqueueEnrichment === false) {
+    return {
+      shortlist: { ...deterministic, aiInference: { status: options.paused === true ? "paused" : "not-requested", deterministicFallback: true, externalInference: false, paidApi: false, attempted: false, executed: false, used: false } },
+      enrichmentJob: null,
+    };
+  }
+  if (!deterministic.rows.length) {
+    return {
+      shortlist: { ...deterministic, aiInference: { status: "empty", deterministicFallback: true, externalInference: false, paidApi: false } },
+      enrichmentJob: null,
+    };
+  }
+  const key = `prospect-shortlist:${prospectEnrichmentInputHash(deterministic.rows, now)}`;
+  const queueAccess = createQueueAccess();
+  const activeEnrichment = queueAccess.read().jobs.find((job) => job.type === "prospect-shortlist-enrichment" && ["queued", "leased"].includes(job.status));
+  let job = activeEnrichment || null;
+  let duplicate = Boolean(activeEnrichment);
+  if (!job) {
+    try {
+      const enqueued = queueAccess.enqueue({
+        type: "prospect-shortlist-enrichment",
+        capability: "structured-output",
+        payload: prospectEnrichmentPayload(deterministic.rows),
+        priority: 20,
+        maxAttempts: 1,
+        fictional: privatePilotEnabled(),
+        idempotencyKey: key,
+      }, now);
+      job = enqueued.result.job;
+      duplicate = enqueued.result.duplicate === true;
+    } catch (error) {
+      return {
+        shortlist: shortlistCore.applyProspectEnrichment(deterministic, { status: "invalid", reason: error.message }, { status: "unavailable" }),
+        enrichmentJob: null,
+      };
+    }
+  }
+  const metadata = { jobId: job.id, model: job.model || "", workerStatus: job.status };
+  let validation = { status: job.status, reason: `local enrichment ${job.status}; deterministic fallback used` };
+  if (job.status === "succeeded") {
+    validation = shortlistCore.validateProspectEnrichmentOutput(outputText(job.result), deterministic.rows);
+    if (validation.status === "invalid") validation = { ...validation, reason: `rejected local model selection: ${validation.reason}` };
+  } else if (job.status === "failed") {
+    validation = { status: "failed", reason: `local enrichment worker failed: ${job.error || "unknown error"}` };
+  }
+  const shortlist = shortlistCore.applyProspectEnrichment(deterministic, validation, metadata);
+  shortlist.aiInference = {
+    ...shortlist.aiInference,
+    attempted: true,
+    executed: job.status === "succeeded",
+    used: shortlist.aiInference.status === "validated",
+  };
+  return {
+    shortlist,
+    enrichmentJob: { id: job.id, status: job.status, attempts: job.attempts, duplicate },
+  };
+}
+
 async function previewProspectDiscovery(workspace, input = {}, now = new Date().toISOString()) {
   const saved = workspace.prospectDiscoveryConfig && typeof workspace.prospectDiscoveryConfig === "object" ? workspace.prospectDiscoveryConfig : {};
   const config = sanitizeProspectDiscoveryConfig({ ...saved, ...(input.config || {}), approvedSources: input.config?.approvedSources || saved.approvedSources || [] });
   const errors = validateProspectDiscoverySetup(config);
   const warnings = [];
   if (workspace.paused || (input.scheduled === true && config.schedule.paused)) errors.push("discovery is paused");
-  if (errors.length) return { ok: false, errors, warnings, config, rows: [], queuedJobs: [], empty: false, offline: false, liveActivationRequired: false, deterministic: true, aiInference: inferenceMetadata() };
+  const liveActivationRequired = !privatePilotEnabled() && config.approvedSources.some((source) => source.enabled && source.url) && !liveRetrievalAuthorized(config);
+  if (errors.length) return { ok: false, errors, warnings, config, rows: [], queuedJobs: [], shortlist: { ...shortlistCore.buildProspectShortlist([], now), aiInference: { status: "blocked", deterministicFallback: true, externalInference: false, paidApi: false } }, empty: false, offline: false, liveActivationRequired, deterministic: true, aiInference: inferenceMetadata() };
   const rows = [];
   const queuedJobs = [];
   const batchSeen = new Set();
@@ -402,7 +514,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
       let merged = { ...candidate, sourceAdapter: source.id, sourceAdapterLabel: source.label };
       const usesIndividualWebsiteJobs = source.type === "manual-url" || Boolean(source.inlineContent);
       if (usesIndividualWebsiteJobs && config.retrieveWebsites && merged.website && merged.websiteRetrievalStatus !== "retrieved") {
-        const websiteJobResult = enqueueWebsiteJob(merged.website, merged.key, now);
+        const websiteJobResult = enqueueWebsiteJob(merged.website, merged.key, now, config);
         const websiteJob = websiteJobResult.result.job;
         if (websiteJob.status === "succeeded" && websiteJob.result?.retrieval?.evidence) {
           const workerEvidence = websiteJob.result.retrieval.evidence;
@@ -422,6 +534,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
       rows.push({ ...evaluateProspectCandidate(workspace, config, merged, now, batchSeen), sourceRetrievalStatus: parsed.retrievalStatus });
     });
   }
+  const resolvedShortlist = resolveProspectShortlist(rows, now);
   return {
     ok: true,
     errors: [],
@@ -429,14 +542,70 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
     config: publicConfig(config),
     rows,
     queuedJobs,
+    shortlist: resolvedShortlist.shortlist,
+    enrichmentJob: resolvedShortlist.enrichmentJob,
     empty: rows.length === 0,
     offline: anyQueued,
     staleCount: rows.filter((row) => row.evidenceLimits.stale).length,
-    liveActivationRequired: false,
+    liveActivationRequired,
     deterministic: true,
-    aiInference: inferenceMetadata(),
+    aiInference: resolvedShortlist.shortlist.aiInference || inferenceMetadata(),
     runAt: now,
   };
+}
+
+function workspaceProspectRows(workspace, now = new Date().toISOString()) {
+  return (workspace.organizations || []).filter((org) => !["rejected", "suppressed"].includes(org.status)).map((org) => {
+    const evidence = (workspace.evidence || []).filter((item) => item.organizationId === org.id);
+    const supportedOpportunity = evidence.some((item) => core.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
+    const conflicts = qualification.evidenceConflicts(evidence);
+    const ages = evidence.map((item) => qualification.evidenceAgeDays(item.observedAt || item.retrievedAt)).filter((age) => Number.isFinite(age));
+    const evidenceStale = evidence.length > 0 && Math.min(...ages, Infinity) > 90;
+    const decision = qualification.decideProspectNext({
+      suppressed: org.status === "suppressed",
+      excluded: false,
+      researchHold: Boolean(org.researchHold),
+      referralPartner: org.referralPartner,
+      inbound: org.inbound,
+      reviewRequested: org.reviewRequested,
+      supportedOpportunity,
+      missingEvidence: !supportedOpportunity,
+      evidenceStale,
+      conflictingEvidence: conflicts.length > 0,
+      hasDraft: (workspace.drafts || []).some((item) => item.organizationId === org.id && item.status !== "archived"),
+      humanReviewed: Boolean(org.evidenceReviewedAt),
+      score: Number(org.researchPriorityScore) || 50,
+    });
+    return {
+      key: org.id,
+      id: org.id,
+      name: org.name,
+      industry: org.industry,
+      serviceArea: org.serviceArea,
+      website: org.website,
+      referralPartner: org.referralPartner,
+      inbound: org.inbound,
+      reviewRequested: org.reviewRequested,
+      researchPriorityScore: Number(org.researchPriorityScore) || (supportedOpportunity ? 70 : 45),
+      supportedOpportunity,
+      evidence,
+      evidenceConflicts: conflicts,
+      evidenceStale,
+      missingInfo: evidence.length ? evidence.flatMap((item) => String(item.gaps || "").split(";").map((gap) => compact(gap, 140)).filter(Boolean)).slice(0, 8) : ["no source evidence recorded"],
+      nextStep: decision.step,
+      nextActionKey: decision.nextActionKey,
+      evidenceGate: decision.evidenceGate,
+      buyerIntent: decision.buyerIntent,
+      permissionToContact: "none-established",
+      duplicate: false,
+      suppressed: org.status === "suppressed",
+      excluded: false,
+    };
+  });
+}
+
+function workspaceDailyShortlist(workspace, now = new Date().toISOString()) {
+  return resolveProspectShortlist(workspaceProspectRows(workspace, now), now, { enqueueEnrichment: !workspace.paused, paused: workspace.paused === true }).shortlist;
 }
 
 function prospectDiscoveryScheduleStatus(configInput = {}, now = new Date().toISOString()) {
@@ -510,6 +679,7 @@ function importApprovedProspects(workspace, input = {}, now = new Date().toISOSt
       firstSource: evaluated.sourceAdapter || "approved-discovery-source",
       sourceAdapterLabel: evaluated.sourceAdapterLabel || "Approved discovery source",
       sourceNote: evaluated.sourceNote || "",
+      researchPriorityScore: Number(evaluated.researchPriorityScore) || 0,
       referralPartner: evaluated.referralPartner || "",
       status: evaluated.referralPartner ? "referred" : "new",
       inbound: evaluated.inboundRequest === true,
@@ -525,6 +695,7 @@ function importApprovedProspects(workspace, input = {}, now = new Date().toISOSt
       contactIds.push(contactId);
     }
     evaluated.evidence.slice(0, 8).forEach((item) => {
+      const evidenceGaps = Array.isArray(item.pageMissingInfo) ? item.pageMissingInfo : (evaluated.missingInfo || []);
       workspace.evidence.unshift({
         id: uid("ev"),
         organizationId,
@@ -536,7 +707,7 @@ function importApprovedProspects(workspace, input = {}, now = new Date().toISOSt
         ownerQuestion: item.ownerQuestion || "",
         extractionStatus: item.extractionStatus || "observed",
         confidence: item.extractionStatus === "owner-reported" ? "medium" : "high",
-        gaps: [...(evaluated.missingInfo || []), item.retrievalStatus === "retrieved" ? "retrieved text is untrusted and minimized" : "manual/directory row was not independently retrieved"].filter(Boolean).join("; ") || "evidence limits not recorded",
+        gaps: [...evidenceGaps, item.retrievalStatus === "retrieved" ? "retrieved text is untrusted and minimized" : "manual/directory row was not independently retrieved"].filter(Boolean).join("; ") || "evidence limits not recorded",
         evidenceOrigin: evaluated.transport === "fleet-worker" ? "fleet-worker-retrieval" : "manual-source",
         retrievalStatus: item.retrievalStatus || evaluated.retrievalStatus || "not-retrieved",
         evidenceProvenance: `${evaluated.sourceAdapterLabel || evaluated.sourceAdapter}; dated source URL preserved; deterministic parser only`,
@@ -567,6 +738,9 @@ module.exports = {
   enqueueSourceJob,
   enqueueWebsiteJob,
   candidatesFromWorkerResult,
+  liveRetrievalAuthorized,
+  resolveProspectShortlist,
+  workspaceDailyShortlist,
   inferenceMetadata,
   prospectDiscoveryScheduleStatus,
 };

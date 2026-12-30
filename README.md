@@ -48,7 +48,7 @@ authenticated private Fleet worker is eligible; otherwise requests queue safely
 or fail closed and deterministic offline workflows remain available. See
 `docs/fleet-zero-ai-m42.md` for the exact policy, worker setup, quality gates
 and deployment prerequisites. Milestone 4.3 approved-source prospect discovery is documented
-in `docs/fleet-real-discovery-m43.md`. No paid calls are made by automated tests.
+in `docs/fleet-real-discovery-m43.md`; the off-by-default Milestone 4.4 live research pilot is documented in `docs/fleet-live-research-pilot-m44.md`. No paid calls are made by automated tests.
 
 Set `STUDIO_PASSWORD` on the server for the existing studio login. Records retain
 the browser copy and sync through `/api/studio` to `STUDIO_DATA_PATH` (default

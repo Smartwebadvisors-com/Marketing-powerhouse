@@ -25,6 +25,7 @@ function decideProspectNext(input = {}) {
   };
   if (input.suppressed) return { ...base, step: "Do not contact", reason: "A suppression or opt-out is active.", nextActionKey: "do-not-contact", evidenceGate: "suppressed" };
   if (input.excluded) return { ...base, step: "Review exclusion", reason: "An exclusion blocks outreach regardless of score.", nextActionKey: "review-exclusion", evidenceGate: "excluded" };
+  if (input.researchHold) return { ...base, step: "Research hold — no draft or contact", reason: "The operator placed this research on hold; do not fill the gap with outreach or weak follow-up.", nextActionKey: "research-hold", evidenceGate: "research-hold" };
   if (input.reviewRequested || input.inbound) return { ...base, step: "Prepare the requested complimentary review", reason: "Requested reviews come first.", nextActionKey: "prepare-requested-review", buyerIntent: "requested-review", evidenceGate: "requested-review" };
   if (conflicting) return { ...base, step: "Reconcile conflicting evidence", reason: "Conflicting or ambiguous evidence must be reconciled before any draft or contact decision.", nextActionKey: "reconcile-evidence", evidenceGate: "conflicting" };
   if (stale) return { ...base, step: "Refresh stale evidence", reason: "Stale evidence cannot justify a sales draft, warm introduction or qualification decision.", nextActionKey: "refresh-evidence", evidenceGate: "stale" };

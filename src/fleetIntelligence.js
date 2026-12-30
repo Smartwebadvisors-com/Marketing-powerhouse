@@ -467,6 +467,7 @@ export function analyzeFleetCandidateEvidence(candidate) {
   const stale = evidence.length > 0 && Math.min(...evidenceAges, Infinity) > 90;
   const decision = prospectQualification.decideProspectNext({
     referralPartner: candidate.referralPartner,
+    researchHold: Boolean(candidate.researchHold),
     supportedOpportunity,
     missingEvidence: !supportedOpportunity,
     evidenceStale: stale,

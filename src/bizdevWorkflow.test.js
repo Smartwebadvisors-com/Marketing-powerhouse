@@ -89,6 +89,15 @@ test('walkthrough qualification separates research priority from drafts and buye
   expect(() => createOutreachSequence(state, northstar.id, '2026-02-02T15:00:00.000Z')).toThrow(/contact address or score alone never qualifies|Collect evidence/);
 });
 
+test('research hold is one consistent non-contact action and blocks outreach eligibility', () => {
+  const state = seedDemoState();
+  runFictionalDiscovery(state, fictionalDiscoverySources().map((source) => source.id), '2026-02-02T14:00:00.000Z');
+  const org = state.organizations.find((item) => item.name === 'Harborlight Rehab');
+  org.researchHold = { at: '2026-02-03T14:00:00.000Z', reason: 'operator paused research' };
+  expect(recommendedNext(state, org, '2026-02-03T14:00:00.000Z')).toMatchObject({ nextActionKey: 'research-hold', evidenceGate: 'research-hold' });
+  expect(outreachEligibleOrganizations(state, '2026-02-03T14:00:00.000Z').map((item) => item.name)).not.toContain('Harborlight Rehab');
+});
+
 test('supervised outreach choices mirror evidence gates instead of offering unreviewed prospects', () => {
   const state = seedDemoState();
   const now = "2026-02-03T14:00:00.000Z";

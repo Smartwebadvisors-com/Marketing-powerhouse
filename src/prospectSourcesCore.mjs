@@ -217,6 +217,32 @@ function robotsAllows(robotsText, path, agent = "smartwebadvisors") {
   return !rules.some((rule) => String(path || "/").startsWith(rule));
 }
 
+function extractSameOriginResearchLinks(html, baseUrl, maxLinks = 3) {
+  let base;
+  try { base = new URL(String(baseUrl || "")); } catch { return []; }
+  const links = [];
+  const seen = new Set();
+  const pattern = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = pattern.exec(String(html || ""))) && links.length < maxLinks) {
+    const href = compact(match[1], 500);
+    const anchorText = stripHtml(match[2] || "").toLowerCase();
+    if (!href || /^(?:javascript:|mailto:|tel:|#)/i.test(href)) continue;
+    let url;
+    try { url = new URL(href, base); } catch { continue; }
+    if (url.origin !== base.origin) continue;
+    url.hash = "";
+    const text = `${url.pathname} ${anchorText}`.toLowerCase();
+    if (/login|log-in|signin|sign-in|register|account|cart|checkout|payment|donate|form-submit|submit/.test(text)) continue;
+    if (!/contact|about|service|quote|estimate|book|schedule|appointment|team/.test(text)) continue;
+    const normalized = url.toString();
+    if (seen.has(normalized) || normalized === base.toString()) continue;
+    seen.add(normalized);
+    links.push(normalized);
+  }
+  return links;
+}
+
 function extractWebsiteEvidence(html, url, retrievedAt = new Date().toISOString()) {
   const raw = String(html || "");
   const clean = stripHtml(raw);
@@ -226,7 +252,13 @@ function extractWebsiteEvidence(html, url, retrievedAt = new Date().toISOString(
   const filtered = keptSentences.join(" ").slice(0, 12000);
   const lower = filtered.toLowerCase();
   const actionPhrases = ["request a call", "request an estimate", "get a quote", "contact us", "book", "schedule", "call now"];
-  const positions = actionPhrases.map((phrase) => ({ phrase, index: lower.indexOf(phrase) })).filter((item) => item.index >= 0).sort((a, b) => a.index - b.index);
+  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const actionIndex = (phrase) => {
+    if (/\s/.test(phrase)) return lower.indexOf(phrase);
+    const match = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "i").exec(lower);
+    return match ? match.index : -1;
+  };
+  const positions = actionPhrases.map((phrase) => ({ phrase, index: actionIndex(phrase) })).filter((item) => item.index >= 0).sort((a, b) => a.index - b.index);
   const first = positions[0] || null;
   const events = /events?|workshops?|classes?/.test(lower);
   const missingInfo = [];
@@ -330,13 +362,21 @@ async function fetchBoundedUntrusted(value, options = {}) {
   let current = validateRetrievalUrl(value, options);
   const redirects = [];
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const throttle = options.throttleState && typeof options.throttleState === "object" ? options.throttleState : null;
+    if (throttle && Number(throttle.minIntervalMs) > 0) {
+      const waitMs = Math.max(0, Number(throttle.lastRequestAt || 0) + Number(throttle.minIntervalMs) - Date.now());
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      throttle.lastRequestAt = Date.now();
+    }
+    const dispatcher = typeof options.dispatcherFactory === "function" ? await options.dispatcherFactory(current) : null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetchImpl(current.toString(), {
         redirect: "manual",
         signal: controller.signal,
-        headers: { "user-agent": "SmartWebAdvisorsFictionalProspectPreview/4.3 (+operator-approved; read-only)", accept: "text/csv,application/json,text/html,text/plain;q=0.8" },
+        headers: { "user-agent": "SmartWebAdvisorsFictionalProspectPreview/4.4 (+operator-approved; read-only)", accept: "text/csv,application/json,text/html,text/plain;q=0.8" },
+        ...(dispatcher ? { dispatcher } : {}),
       });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers?.get?.("location");
@@ -356,6 +396,7 @@ async function fetchBoundedUntrusted(value, options = {}) {
     } finally {
       clearTimeout(timer);
       controller.abort();
+      if (dispatcher && typeof dispatcher.close === "function") await dispatcher.close().catch(() => {});
     }
   }
   throw new Error("Too many redirects while retrieving the approved source.");
@@ -374,6 +415,7 @@ const exportedApi = {
   normalizeDomain,
   parseRobotsTxt,
   robotsAllows,
+  extractSameOriginResearchLinks,
   extractWebsiteEvidence,
   supportedOpportunityText,
   unsafeInstructionText,
@@ -395,6 +437,7 @@ export {
   normalizeDomain,
   parseRobotsTxt,
   robotsAllows,
+  extractSameOriginResearchLinks,
   extractWebsiteEvidence,
   supportedOpportunityText,
   unsafeInstructionText,

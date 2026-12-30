@@ -148,7 +148,7 @@ describe('Milestone 4.3 prospect discovery connectors', () => {
     expect(byName['Northstar Books'].nextActionKey).toBe('collect-evidence');
     expect(byName['Northstar Books'].nextStep).not.toMatch(/draft|email/i);
     expect(byName['Northstar Books'].contactQualifiesBuyer).toBe(false);
-    expect(second.aiInference).toMatchObject({ attempted: false, executed: false, deterministicFallback: true });
+    expect(second.aiInference).toMatchObject({ deterministicFallback: true, externalInference: false, paidApi: false });
     expect(fetchImpl.calls.filter((url) => url.includes('/riverbend')).length).toBe(1);
     expect(fetchImpl.calls.some((url) => url.includes('/private'))).toBe(false);
   });
