@@ -83,7 +83,9 @@ async function main() {
 
   const failed = checks.filter((item) => item.status !== "pass");
   const report = { generatedAt: new Date().toISOString(), result: failed.length ? "fail" : "pass", passed: checks.length - failed.length, total: checks.length, boundary: "fictional local journey only; no live outreach, booking, payment, provider write, external inference or deployment", checks };
-  fs.writeFileSync(path.join(process.env.M46_VERIFY_ROOT || os.tmpdir(), "m46-journey-report.json"), JSON.stringify(report, null, 2));
+  const reportRoot = process.env.M46_VERIFY_ROOT || os.tmpdir();
+  fs.mkdirSync(reportRoot, { recursive: true });
+  fs.writeFileSync(path.join(reportRoot, "m46-journey-report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ result: report.result, passed: report.passed, total: report.total }, null, 2));
   if (failed.length) process.exitCode = 1;
 }
