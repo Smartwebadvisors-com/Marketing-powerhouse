@@ -410,10 +410,10 @@ function recordProviderEvent(workspace, input = {}, now = new Date().toISOString
   }
   if (type === "booking") org.status = "booked";
   if (type === "conversion") org.status = "converted";
-  if (type === "optout" || type === "complaint") {
+  if (type === "optout" || type === "complaint" || type === "bounce") {
     const contact = (workspace.contacts || []).find((item) => item.organizationId === organizationId);
     workspace.suppressions = arr(workspace.suppressions);
-    workspace.suppressions.push({ id: uid("sup"), email: contact?.email || "", phone: contact?.phone || "", domain: normalizeDomain(org.domain), reason: type === "optout" ? "opt-out" : "complaint", createdAt: now, source: "provider event" });
+    workspace.suppressions.push({ id: uid("sup"), email: contact?.email || "", phone: contact?.phone || "", domain: normalizeDomain(org.domain), reason: type === "optout" ? "opt-out" : type, createdAt: now, source: "provider event" });
     org.status = "suppressed";
   }
   (workspace.outreachMessages || []).filter((item) => item.organizationId === organizationId).forEach((item) => {
@@ -421,10 +421,10 @@ function recordProviderEvent(workspace, input = {}, now = new Date().toISOString
       item.stoppedAt = now;
       item.stopReason = type;
       item.approvalValid = false;
-      if (type === "optout" || type === "complaint") item.status = "suppressed";
+      if (type === "optout" || type === "complaint" || type === "bounce") item.status = "suppressed";
       const entry = (workspace.outbox || []).find((outbox) => outbox.messageId === item.id && ["queued", "unknown"].includes(outbox.status));
       if (entry) {
-        entry.status = type === "optout" || type === "complaint" ? "suppressed" : "failed";
+        entry.status = type === "optout" || type === "complaint" || type === "bounce" ? "suppressed" : "failed";
         entry.lastError = `${type} stop event`;
         entry.updatedAt = now;
       }

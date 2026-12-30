@@ -88,7 +88,8 @@ function liveRetrievalAuthorized(config) {
   const activation = config.liveActivation || {};
   const approvedUrlSources = (Array.isArray(config.approvedSources) ? config.approvedSources : [])
     .filter((source) => source && source.enabled !== false && source.url);
-  return activation.enabled === true
+  return process.env.MP_LIVE_DISCOVERY_ENABLED === "1"
+    && activation.enabled === true
     && activation.attestation === LIVE_ACTIVATION_PHRASE
     && activation.territoryApproved === true
     && config.operatorApproved === true
@@ -117,6 +118,7 @@ function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEna
     }
   });
   if (privatePilot && config.liveActivation.enabled) errors.push("live activation is unavailable in the private fictional pilot");
+  if (!privatePilot && config.liveActivation.enabled && process.env.MP_LIVE_DISCOVERY_ENABLED !== "1") errors.push("future live use requires the separate server MP_LIVE_DISCOVERY_ENABLED=1 switch in addition to operator activation");
   if (!privatePilot && config.liveActivation.enabled && config.liveActivation.attestation !== LIVE_ACTIVATION_PHRASE) errors.push("future live use requires the exact separate activation attestation");
   if (!privatePilot && config.liveActivation.enabled && config.liveActivation.attestation === LIVE_ACTIVATION_PHRASE && config.liveActivation.territoryApproved !== true) errors.push("future live use requires separate approval of the service area/territory");
   return errors;

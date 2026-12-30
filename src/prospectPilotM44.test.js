@@ -127,16 +127,22 @@ describe('Milestone 4.4 live research pilot regressions', () => {
   test('public live capability remains server-gated until exact activation and territory approval', () => {
     const old = process.env.MP_PRIVATE_PILOT;
     process.env.MP_PRIVATE_PILOT = '0';
+    const oldLiveSwitch = process.env.MP_LIVE_DISCOVERY_ENABLED;
+    delete process.env.MP_LIVE_DISCOVERY_ENABLED;
     const config = baseConfig('https://directory.example/feed.csv');
     expect(prospect.validateProspectDiscoverySetup(config, { privatePilot: false }).join(' ')).toMatch(/separate explicit operator activation/);
     const partial = { ...config, liveActivation: { enabled: true, attestation: prospect.LIVE_ACTIVATION_PHRASE, territoryApproved: false } };
     expect(prospect.validateProspectDiscoverySetup(partial, { privatePilot: false }).join(' ')).toMatch(/territory/);
     const activated = { ...config, liveActivation: { enabled: true, attestation: prospect.LIVE_ACTIVATION_PHRASE, territoryApproved: true } };
+    expect(prospect.validateProspectDiscoverySetup(activated, { privatePilot: false }).join(' ')).toMatch(/MP_LIVE_DISCOVERY_ENABLED/);
+    expect(prospect.liveRetrievalAuthorized(activated)).toBe(false);
+    process.env.MP_LIVE_DISCOVERY_ENABLED = '1';
     expect(prospect.validateProspectDiscoverySetup(activated, { privatePilot: false })).toEqual([]);
     expect(prospect.liveRetrievalAuthorized(activated)).toBe(true);
     expect(prospect.liveRetrievalAuthorized({ ...activated, approvedSources: [] })).toBe(false);
     expect(prospect.liveRetrievalAuthorized({ ...activated, approvedSources: [{ ...activated.approvedSources[0], permissionConfirmed: false }] })).toBe(false);
     process.env.MP_PRIVATE_PILOT = old;
+    if (oldLiveSwitch === undefined) delete process.env.MP_LIVE_DISCOVERY_ENABLED; else process.env.MP_LIVE_DISCOVERY_ENABLED = oldLiveSwitch;
   });
 
   test('preview returns a daily ranked shortlist with observation hypothesis confidence impact fit question and one action', async () => {

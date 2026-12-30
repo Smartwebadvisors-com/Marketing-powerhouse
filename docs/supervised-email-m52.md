@@ -21,7 +21,7 @@ $env:MP_OUTREACH_SENDER_NAME="Larry"
 $env:MP_OUTREACH_EVENT_TOKEN="<long-random-test-token>"
 ```
 
-Optional authentication uses `MP_OUTREACH_SMTP_USERNAME` and `MP_OUTREACH_SMTP_PASSWORD`; the password remains server-only and is never written to workspace data. For a private pilot, a non-loopback/public SMTP host fails closed. `MP_OUTREACH_LIVE_TRANSPORT_ENABLED=1` exists only as a separate future gate and does not authorize live use by itself.
+Optional authentication uses `MP_OUTREACH_SMTP_USERNAME` and `MP_OUTREACH_SMTP_PASSWORD`; the password remains server-only and is never written to workspace data. For a private pilot, a non-loopback/public SMTP host fails closed. `MP_OUTREACH_LIVE_TRANSPORT_ENABLED=1` exists only as a separate future gate and does not authorize live use by itself. Live public discovery likewise requires the server-side `MP_LIVE_DISCOVERY_ENABLED=1` switch in addition to the exact activation attestation, territory approval, operator approval and source permissions; it is off in this milestone.
 
 ## Verification and dispatch controls
 
