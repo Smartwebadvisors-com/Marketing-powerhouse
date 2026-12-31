@@ -33,7 +33,7 @@ pgrep -u lanebot -f '^node /home/lanebot/larry_fleet/src/Marketing-powerhouse/se
    MP_PRIVATE_PILOT=0 \
    MP_LIVE_DISCOVERY_ENABLED=1 \
    MP_ALLOW_LIVE_PROSPECT_RETRIEVAL=1 \
-   MP_MODEL_TIMEOUT_MS=120000 \
+   MP_MODEL_TIMEOUT_MS=180000 \
    FLEET_AI_WORKER_POLL_MS=5000 \
    nohup node scripts/fleet-ai-worker.cjs >> $L/fleet-ai-worker.out 2>&1 &) }
 [ -f $B/run/tunnel_token ] && { pgrep -u lanebot -f '^/usr/local/bin/cloudflared .*larry-fleet' >/dev/null || \

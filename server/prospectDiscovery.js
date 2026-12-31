@@ -359,7 +359,7 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
   };
 }
 
-const SOURCE_ADAPTER_IMPLEMENTATION_VERSION = "atlas-api-robots-2026-12-31";
+const SOURCE_ADAPTER_IMPLEMENTATION_VERSION = "atlas-safe-redirect-2026-12-31";
 
 function stableSourceKey(source, config) {
   return crypto.createHash("sha256").update(JSON.stringify({
@@ -411,7 +411,7 @@ function enqueueWebsiteJob(url, candidateKey, now = new Date().toISOString(), co
     maxAttempts: 2,
     fictional: !scopedPilotLiveAuthorized(config),
     reuseTerminalFailure: true,
-    idempotencyKey: `prospect-website:${crypto.createHash("sha256").update(`${core.normalizeUrl(url)}:${compact(candidateKey, 120)}`).digest("hex").slice(0, 24)}:${String(now).slice(0, 10)}`,
+    idempotencyKey: `prospect-website:${crypto.createHash("sha256").update(`${SOURCE_ADAPTER_IMPLEMENTATION_VERSION}:${core.normalizeUrl(url)}:${compact(candidateKey, 120)}`).digest("hex").slice(0, 24)}:${String(now).slice(0, 10)}`,
   }, now);
 }
 
@@ -435,6 +435,14 @@ function discoveryExperimentFields(candidate) {
       lowEffortExperiment: "Add a simple service-type selector with an Other option plus at most one plain-English qualification question to the existing form; keep the experiment passive and do not contact customers as part of the test.",
       thirtyDayMetric: "For 30 days compare form completion rate, qualified inquiry rate and incomplete submissions against the prior baseline or a simple before/after note.",
       decisionRule: "Keep the selector if completion does not fall materially and qualified inquiries become easier to identify; remove or simplify it if completion falls or owners report friction.",
+    };
+  }
+  if (/20\+ services|many services|broad service mix|service mix|including handyman|in addition,?.{0,80}services/.test(evidenceText)) {
+    return {
+      uncertainty: `${uncertaintyBase} A broad public service mix does not prove visitors are confused or that handyman demand is being lost.`,
+      lowEffortExperiment: "Add one plainly labeled service-type selector or service-category path to the existing quote/contact page using only services the business already publicly lists; keep the change passive and do not contact customers as part of the test.",
+      thirtyDayMetric: "For 30 days compare form completion rate, selected service categories and owner notes about inquiry fit before and after the change.",
+      decisionRule: "Keep the selector or paths if completion stays stable and inquiry fit becomes clearer; remove or simplify them if completion falls or the categories confuse the owner.",
     };
   }
   if (/after-hours|after hours|phone-led|evening|weekend/.test(evidenceText)) {
@@ -571,7 +579,7 @@ function resolveProspectShortlist(rows, now = new Date().toISOString(), options 
         capability: "structured-output",
         payload: prospectEnrichmentPayload(deterministic.rows),
         priority: 20,
-        maxAttempts: 1,
+        maxAttempts: 2,
         fictional: privatePilotEnabled(),
         idempotencyKey: key,
       }, now);

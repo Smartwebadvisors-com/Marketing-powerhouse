@@ -439,6 +439,14 @@ function validateRetrievalUrl(value, options = {}) {
   return url;
 }
 
+
+function sameSiteRedirectAllowed(current, redirected) {
+  if (redirected.origin === current.origin) return true;
+  const from = current.hostname.toLowerCase();
+  const to = redirected.hostname.toLowerCase();
+  return from.endsWith(`.${to}`) || to.endsWith(`.${from}`);
+}
+
 async function responseBytes(response, maxBytes) {
   const length = Number(response.headers?.get?.("content-length") || 0);
   if (length > maxBytes) throw new Error(`Response exceeded the ${Math.round(maxBytes / 1024)} KB source limit.`);
@@ -492,7 +500,8 @@ async function fetchBoundedUntrusted(value, options = {}) {
         if (response.body?.cancel) await response.body.cancel().catch(() => {});
         redirects.push({ from: current.toString(), status: response.status, location });
         const redirected = validateRetrievalUrl(new URL(location, current).toString(), options);
-        if (redirected.origin !== current.origin) throw new Error("Cross-origin redirects are not trusted for prospect evidence retrieval.");
+        if (!sameSiteRedirectAllowed(current, redirected)) throw new Error("Cross-origin redirects are not trusted for prospect evidence retrieval.");
+        if (typeof options.redirectValidator === "function") await options.redirectValidator(redirected, current);
         current = redirected;
         continue;
       }
@@ -525,6 +534,7 @@ const exportedApi = {
   parseRobotsTxt,
   robotsAllows,
   robotsCrawlDelayMs,
+  sameSiteRedirectAllowed,
   extractSameOriginResearchLinks,
   extractWebsiteEvidence,
   supportedOpportunityText,
