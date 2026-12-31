@@ -992,11 +992,14 @@ function validateInferenceOutput(output, evidence, input = {}) {
         if (!String(support[field] || "").trim()) errors.push(`intakeSupport.${field} is required`);
       });
     } else {
+      const diagnosticRule = buildConsultingDecisionRule(input);
       const diagnostic = output?.diagnosticStep;
-      if (!diagnostic || typeof diagnostic !== "object" || Array.isArray(diagnostic)) errors.push("diagnosticStep structured object is required");
-      else ["step", "decisionIfFails", "decisionIfWorks", "learn"].forEach((field) => {
-        if (!String(diagnostic[field] || "").trim()) errors.push(`diagnosticStep.${field} is required`);
-      });
+      if (diagnosticRule?.diagnosticStep || diagnostic) {
+        if (!diagnostic || typeof diagnostic !== "object" || Array.isArray(diagnostic)) errors.push("diagnosticStep structured object is required when route evidence supports one");
+        else ["step", "decisionIfFails", "decisionIfWorks", "learn"].forEach((field) => {
+          if (!String(diagnostic[field] || "").trim()) errors.push(`diagnosticStep.${field} is required`);
+        });
+      }
     }
   }
   const text = JSON.stringify(output);
@@ -1010,7 +1013,7 @@ function normalizedWords(text) {
 
 function significantTokens(text, limit = 14) {
   const stop = new Set(["about", "after", "before", "their", "there", "which", "while", "would", "could", "should", "owner", "business", "existing", "relevant", "change", "evidence", "review", "baseline"]);
-  const tokens = normalizedWords(text).filter((word) => word.length > 4 && !stop.has(word));
+  const tokens = normalizedWords(text).flatMap((word) => word.includes("-") ? [word, ...word.split("-")] : [word]).filter((word) => word.length > 4 && !stop.has(word));
   return limit > 0 ? tokens.slice(0, limit) : tokens;
 }
 
@@ -1577,13 +1580,19 @@ function clausePolarityMatches(evidenceText, claimText) {
   const claimTokens = new Set(significantTokens(claimText, 0));
   if (!claimTokens.size) return true;
   const clauses = String(evidenceText || "").split(/[.!?\n;]+|\bbut\b|\bhowever\b|\bwhile\b|\bwhereas\b|\band\b/i).map((item) => item.trim()).filter(Boolean);
-  let best = { overlap: 0, negated: false };
+  const normalizedClaim = normalizedWords(claimText).join(" ");
+  if (clauses.some((clause) => normalizedWords(clause).join(" ") === normalizedClaim)) return true;
+  let bestPositive = { overlap: 0 };
+  let bestNegative = { overlap: 0 };
   clauses.forEach((clause) => {
     const clauseTokens = new Set(significantTokens(clause, 0));
     const overlap = [...claimTokens].filter((word) => clauseTokens.has(word)).length;
-    if (overlap > best.overlap) best = { overlap, negated: hasNegation(clause) };
+    const target = hasNegation(clause) ? bestNegative : bestPositive;
+    if (overlap > target.overlap) target.overlap = overlap;
   });
-  return best.overlap === 0 || best.negated === hasNegation(claimText);
+  const bestOverlap = Math.max(bestPositive.overlap, bestNegative.overlap);
+  if (bestOverlap === 0) return true;
+  return hasNegation(claimText) ? bestNegative.overlap >= bestPositive.overlap : bestPositive.overlap >= bestNegative.overlap;
 }
 
 
@@ -1600,11 +1609,15 @@ function supportedByEvidenceOrBaseline(text, input = {}, evidenceIds = []) {
   const evidence = Array.isArray(input.evidence) ? input.evidence : [];
   const cited = evidenceIds.length ? evidence.filter((item) => evidenceIds.includes(item.id)) : evidence;
   const evidenceText = cited.map((item) => `${item.fact || ""} ${item.implication || ""} ${item.ownerQuestion || ""}`).join(" ");
-  const supportText = evidenceText || consultingSupportText(input);
+  const baselineSupportText = consultingSupportText({ ...input, evidence: [] });
+  const supportText = `${evidenceText} ${baselineSupportText}`.trim();
+  const normalizedSupport = normalizedWords(supportText).join(" ");
+  const normalizedClaimText = normalizedWords(text).join(" ");
+  if (normalizedClaimText && normalizedSupport.includes(normalizedClaimText)) return true;
   const support = new Set(significantTokens(supportText, 0));
   const overlap = significantTokens(text, 0).filter((word) => support.has(word));
   const overlapSupported = overlap.length >= 2 || overlap.some((word) => word.length >= 8);
-  return overlapSupported && clausePolarityMatches(evidenceText || supportText, text);
+  return overlapSupported && clausePolarityMatches(supportText, text);
 }
 
 const QUANTITY_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
@@ -1708,7 +1721,8 @@ function evaluateConsultingQuality(output, input = {}) {
   unsupportedClaims(combinedOutput).forEach((finding) => errors.push(`fleet quality gate: ${finding}`));
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   if (input.assessmentType !== "paid" && baseline.intakeOnly) validateIntakeDecisionSupport(output, input, errors);
-  if (input.assessmentType !== "paid" && !baseline.intakeOnly) validateDiagnosticStep(output, input, errors);
+  const applicableDiagnosticRule = input.assessmentType !== "paid" && !baseline.intakeOnly ? buildConsultingDecisionRule(input) : null;
+  if (input.assessmentType !== "paid" && !baseline.intakeOnly && (output?.diagnosticStep || applicableDiagnosticRule?.diagnosticStep)) validateDiagnosticStep(output, input, errors);
   if (output?.decisionInsight) validateDecisionInsight(output, input, errors);
   (output?.evidenceFindings || []).forEach((item) => {
     if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input, Array.isArray(item.evidenceIds) ? item.evidenceIds.map(String) : [])) errors.push("unsupported claim detected in evidence finding");
@@ -1730,12 +1744,18 @@ function evaluateConsultingQuality(output, input = {}) {
     if (!ownerMeasurementBaseline && /compare|baseline|history|previous/.test(text)) errors.push("interest-only output invents a comparison, history or baseline");
   } else if (action?.description) {
     const candidateAction = `${recommendation.title || ""} ${recommendation.description || ""}`;
+    const evidenceCollectionOnly = /collect missing evidence|request the missing|confirm the decision/i.test(`${action.title || ""} ${action.description || ""}`) && /no customer-facing measurement/i.test(String(action.measure || ""));
     const phrases = quotedPhrases(action.description);
     if (phrases.length && !phrases.some((phrase) => candidateAction.toLowerCase().includes(phrase))) errors.push("action specificity drift: required quoted customer action is missing");
     if (tokenOverlapRatio(`${action.title || ""} ${action.description}`, candidateAction) < 0.3) errors.push("action specificity drift: model output does not preserve the evidence-backed action");
     errors.push(...measureDriftErrors(action.measure, recommendation.measure));
-    if (!/record|track|link|place|position|source|status|test|button|page/.test(candidateAction.toLowerCase())) errors.push("recommendation lacks a practical implementation or tracking detail");
-    if (!(recommendation.hypotheses || []).length && !/verify|confirm|signal|not proof|before treating|if flat|if quality/.test(String(recommendation.measure || "").toLowerCase())) errors.push("uncertainty or hypothesis separation is missing");
+    if (evidenceCollectionOnly) {
+      if (!/collect|request|confirm|evidence/.test(candidateAction.toLowerCase())) errors.push("evidence-collection fallback must preserve the missing-evidence action");
+      if (/increase|more qualified|revenue|sales|conversion lift/i.test(String(recommendation.measure || ""))) errors.push("evidence-collection fallback must not invent a customer-facing measurement or benefit");
+    } else {
+      if (!/record|track|link|place|position|source|status|test|button|page|selector|intake|path/.test(candidateAction.toLowerCase())) errors.push("recommendation lacks a practical implementation or tracking detail");
+      if (!(recommendation.hypotheses || []).length && !/verify|confirm|signal|not proof|before treating|if flat|if quality|check whether|compare/.test(String(recommendation.measure || "").toLowerCase())) errors.push("uncertainty or hypothesis separation is missing");
+    }
   }
   const before = action
     ? { title: action.title || "", description: action.description || "", measure: action.measure || "" }
@@ -2891,4 +2911,4 @@ async function assess(input = {}) {
   };
 }
 
-module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, evaluateConsultingQuality, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION, condenseNarrowContribution, validateNarrowContribution, normalizedInferenceOutput, decisionOptionCatalog, renderDecisionInsightSelection, CONTRIBUTION_BUDGETS };
+module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, evaluateConsultingQuality, supportedByEvidenceOrBaseline, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION, condenseNarrowContribution, validateNarrowContribution, normalizedInferenceOutput, decisionOptionCatalog, renderDecisionInsightSelection, CONTRIBUTION_BUDGETS };

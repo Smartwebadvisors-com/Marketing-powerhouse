@@ -49,7 +49,7 @@ function inboundEnrichedBaseline() {
     action: {
       title: "Test the best-supported customer-completion hypothesis",
       description: "Before changing reply copy or buying leads, test one clearly labeled after-work booking option for a small period.",
-      measure: "For 30 days, compare unique bookings per inquiry across web and phone with baseline; dedupe by source and do not claim causality.",
+      measure: "For 30 days, compare unique bookings per inquiry across web and phone; separate incremental bookings from channel shifts. Dedupe by source; do not claim causality.",
       hypotheses: ["Limited booking availability may push some interested customers toward phone contact or prevent completion. Alternatively: Phone bookings may instead reflect customer preference or demand that would never have completed online."],
     },
     questions: [],
@@ -64,7 +64,7 @@ function solidEnrichedBaseline() {
     action: {
       ...base.action,
       description: "If the mobile route otherwise works, run a small test that lets customers submit first and add photos later.",
-      measure: "For 30 days, compare unique qualified appointments across phone and web with baseline; dedupe by source and never add unlinked cohorts.",
+      measure: "For 30 days, compare unique qualified appointments across phone and web; do not add unlinked cohorts together. Dedupe by source.",
       hypotheses: ["The required attachment step may cause some customers to continue by phone rather than complete online. Alternatively: Callers may be different customers or may simply prefer phone contact, so online exits cannot be counted as losses."],
     },
     questions: base.questions.filter((item) => !/How many estimate requests/i.test(item)),

@@ -42,7 +42,7 @@ function mountDemoFixtures(app) {
     const base = `${req.protocol}://${req.get("host")}`;
     res.type("text/csv").send(directoryCsv(base));
   });
-  app.get("/api/bizdev-fixtures/allentown/sites/:business/:page?", (req, res) => {
+  const sendFixtureSite = (req, res) => {
     const base = `${req.protocol}://${req.get("host")}`;
     const key = req.params.page ? `${req.params.business}/${req.params.page}` : req.params.business;
     const page = fixtureSites(base)[key];
@@ -51,7 +51,9 @@ function mountDemoFixtures(app) {
       return;
     }
     res.type("html").send(page);
-  });
+  };
+  app.get("/api/bizdev-fixtures/allentown/sites/:business", sendFixtureSite);
+  app.get("/api/bizdev-fixtures/allentown/sites/:business/:page", sendFixtureSite);
 }
 
 module.exports = { mountDemoFixtures, directoryCsv, fixtureSites };

@@ -24,7 +24,7 @@ function hasIntentEvidence(input = {}) {
 
 function hasRouteOpportunity(input = {}) {
   const text = textOf(input);
-  return /buried|below|hidden|miss|unclear|hard to find|contact step|estimate action|next step/.test(text) && /contact|request|estimate|quote|booking|consult/.test(text);
+  return /buried|below|hidden|unclear|hard to find|missing (?:customer )?(?:action|step|button|link|cta)|contact step|estimate action|next step/.test(text) && /contact|request|estimate|quote|booking|consult/.test(text);
 }
 
 function hasOwnerMeasurementEvidence(input = {}) {

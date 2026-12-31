@@ -39,7 +39,7 @@ describe("production server entry", () => {
       });
     });
     child.kill("SIGTERM");
-    await new Promise((resolve) => child.once("exit", resolve));
+    if (child.exitCode == null) await new Promise((resolve) => child.once("exit", resolve));
     expect(started).toBe(true);
     expect(stderr).not.toMatch(/ReferenceError|mountPilotSafety|mountFleetAi/);
   }, 10000);
