@@ -117,35 +117,39 @@ async function fetchPermitted(url, env, fetchImpl, options = {}) {
     robotsUnavailable: options.robotsUnavailable,
     dispatcherFactory: options.dispatcherFactory || (typeof fetch === "function" && fetchImpl === fetch ? ((target) => pinnedRetrievalDispatcher(target, env)) : null),
   };
-  const target = prospectCore.validateRetrievalUrl(url, common);
-  const hostKey = target.host.toLowerCase();
   const throttle = common.throttleState && typeof common.throttleState === "object" ? common.throttleState : null;
   if (throttle) {
     throttle.robotsCache = throttle.robotsCache && typeof throttle.robotsCache === "object" ? throttle.robotsCache : {};
     throttle.crawlDelayMsByHost = throttle.crawlDelayMsByHost && typeof throttle.crawlDelayMsByHost === "object" ? throttle.crawlDelayMsByHost : {};
   }
-  let robotsText = throttle?.robotsCache?.[hostKey]?.text;
-  if (robotsText == null) {
-    const robotsUrl = `${target.origin}/robots.txt`;
-    try {
-      const robots = await prospectCore.fetchBoundedUntrusted(robotsUrl, { ...common, maxBytes: 32 * 1024, timeoutMs: 2000, maxRedirects: 0 });
-      robotsText = robots.text;
-      if (throttle) throttle.robotsCache[hostKey] = { text: robotsText, status: robots.status, checkedAt: robots.retrievedAt };
-    } catch (error) {
-      const message = String(error.message);
-      const publicAtlasApiRobotsUnavailable = options.robotsUnavailable === "allow-public-atlas-api"
-        && target.hostname === "api-internal.weblinkconnect.com"
-        && /HTTP (401|403)/.test(message);
-      if (!/HTTP 404/.test(message) && !publicAtlasApiRobotsUnavailable) throw error;
-      robotsText = "";
-      if (throttle) throttle.robotsCache[hostKey] = { text: "", status: /HTTP 404/.test(message) ? 404 : "unavailable-authorized-public-api", checkedAt: new Date().toISOString() };
+  const assertRobotsAllowed = async (target) => {
+    const hostKey = target.host.toLowerCase();
+    let robotsText = throttle?.robotsCache?.[hostKey]?.text;
+    if (robotsText == null) {
+      const robotsUrl = `${target.origin}/robots.txt`;
+      try {
+        const robots = await prospectCore.fetchBoundedUntrusted(robotsUrl, { ...common, redirectValidator: null, maxBytes: 32 * 1024, timeoutMs: 2000, maxRedirects: 1 });
+        robotsText = robots.text;
+        if (throttle) throttle.robotsCache[hostKey] = { text: robotsText, status: robots.status, checkedAt: robots.retrievedAt };
+      } catch (error) {
+        const message = String(error.message);
+        const publicAtlasApiRobotsUnavailable = options.robotsUnavailable === "allow-public-atlas-api"
+          && target.hostname === "api-internal.weblinkconnect.com"
+          && /HTTP (401|403)/.test(message);
+        if (!/HTTP 404/.test(message) && !publicAtlasApiRobotsUnavailable) throw error;
+        robotsText = "";
+        if (throttle) throttle.robotsCache[hostKey] = { text: "", status: /HTTP 404/.test(message) ? 404 : "unavailable-authorized-public-api", checkedAt: new Date().toISOString() };
+      }
     }
-  }
-  if (robotsText && !prospectCore.robotsAllows(robotsText, target.pathname + target.search)) {
-    throw new Error(`robots.txt disallows ${target.pathname || "/"}`);
-  }
-  const crawlDelayMs = robotsText ? prospectCore.robotsCrawlDelayMs(robotsText) : 0;
-  if (throttle && crawlDelayMs) throttle.crawlDelayMsByHost[hostKey] = Math.max(Number(throttle.crawlDelayMsByHost[hostKey]) || 0, crawlDelayMs);
+    if (robotsText && !prospectCore.robotsAllows(robotsText, target.pathname + target.search)) {
+      throw new Error(`robots.txt disallows ${target.pathname || "/"}`);
+    }
+    const crawlDelayMs = robotsText ? prospectCore.robotsCrawlDelayMs(robotsText) : 0;
+    if (throttle && crawlDelayMs) throttle.crawlDelayMsByHost[hostKey] = Math.max(Number(throttle.crawlDelayMsByHost[hostKey]) || 0, crawlDelayMs);
+  };
+  common.redirectValidator = async (redirected) => assertRobotsAllowed(redirected);
+  const target = prospectCore.validateRetrievalUrl(url, common);
+  await assertRobotsAllowed(target);
   try {
     return await prospectCore.fetchBoundedUntrusted(target.toString(), common);
   } catch (error) {

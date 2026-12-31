@@ -327,6 +327,26 @@ describe('Milestone 4.3 prospect discovery connectors', () => {
     expect(prospect.prospectDiscoveryScheduleStatus({ ...scheduleConfig, schedule: { ...scheduleConfig.schedule, paused: true } }, NOW).status).toBe('paused');
   });
 
+
+  test('same-site parent redirects are allowed only after redirect validation', async () => {
+    const seen = [];
+    const redirectFetch = jest.fn((url) => {
+      const target = String(url);
+      if (target === 'https://city.example.com/') {
+        return Promise.resolve({ status: 301, headers: { get: (name) => name.toLowerCase() === 'location' ? 'https://example.com/city/' : null }, text: async () => '', body: { cancel: async () => {} } });
+      }
+      return response('<html><body>local services</body></html>', 200, 'text/html');
+    });
+    const output = await core.fetchBoundedUntrusted('https://city.example.com/', {
+      fetchImpl: redirectFetch,
+      privatePilot: false,
+      allowPublicLive: true,
+      redirectValidator: async (redirected) => { seen.push(redirected.toString()); },
+    });
+    expect(output.url).toBe('https://example.com/city/');
+    expect(seen).toEqual(['https://example.com/city/']);
+  });
+
   test('robots disallow and redirect/private-network guards fail closed', async () => {
     const env = { MP_PRIVATE_PILOT: '1' };
     const disallowedFetch = makeFetch({ '/robots.txt': { text: 'User-agent: *\nDisallow: /directory', contentType: 'text/plain' } });
