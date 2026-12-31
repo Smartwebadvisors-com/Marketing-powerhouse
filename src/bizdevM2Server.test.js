@@ -8,7 +8,7 @@ const path = require("path");
 const zlib = require("zlib");
 const express = require("express");
 const { mountStudio } = require("../server/studio");
-const { mountBizdev, mountPublicBizdev, emptyState } = require("../server/bizdevStore");
+const { mountBizdev, mountPublicBizdev, emptyState, modelPlainEnglish } = require("../server/bizdevStore");
 const { clientPayload, buildDocxBuffer, buildPdfBuffer, docxChildren, sourceExportLine, reportMetaLine, balanceMeasuredLines, clientPresentationText, splitPdfReportTitle } = require("../server/assessmentExport");
 const { MAX_BYTES, analyzeRetrievedText, fetchLimited, parsePublicUrl, pinnedLookup, privateIp, resolvePublicAddresses } = require("../server/research");
 const mpAdapter = require("../server/mpAdapter");
@@ -1580,6 +1580,16 @@ test("drafting space condenses at sentence boundaries and rejects fragments repe
   const inventedNumber = validEstimateModelOutput();
   inventedNumber.diagnosticStep.step = "Before changing placement, test the existing estimate route on a phone without submitting because it will raise requests by 40%.";
   expect(mpAdapter.evaluateConsultingQuality(inventedNumber, input).errors.join(" ")).toMatch(/unsupported|invented|unobserved/i);
+});
+
+
+test("integration plain-English distinguishes execution, validation, abstention, use and rejection", () => {
+  const rejected = modelPlainEnglish({ executedInference: true, outputValidated: false, contributionUsed: false, abstention: true, fallbackUsed: true, modelReview: { modelAttempted: true, modelExecuted: true }, adapter: { plainEnglish: "fallback" } });
+  expect(rejected).toMatch(/failed validation/);
+  expect(rejected).not.toMatch(/passed validation/);
+  expect(modelPlainEnglish({ outputValidated: true, contributionUsed: false, abstention: true })).toMatch(/validly abstained/);
+  expect(modelPlainEnglish({ outputValidated: true, contributionUsed: false })).toMatch(/did not add client-visible value/);
+  expect(modelPlainEnglish({ outputValidated: true, contributionUsed: true })).toMatch(/accepted contribution/);
 });
 
 test("unsupported owner-summary diagnoses are rejected even when the proposed fix is useful", () => {
