@@ -43,6 +43,7 @@ function sanitizeSource(input = {}, index = 0) {
     type: ["directory-feed", "weblink-atlas-directory", "manual-csv", "manual-url", "referral-inbox", "inbound-export"].includes(input.type) ? input.type : "directory-feed",
     url: core.normalizeUrl(input.url),
     format: ["csv", "json", "html", "feed-json", "directory-html"].includes(input.format) ? input.format : "csv",
+    tenant: compact(input.tenant, 120),
     enabled: input.enabled !== false,
     permissionConfirmed: input.permissionConfirmed === true,
     operatorApproved: input.operatorApproved === true,

@@ -36,6 +36,7 @@ function scopedConfig(overrides = {}) {
       id: 'chamber',
       label: 'Greater Lehigh Valley Chamber handyman directory',
       type: 'weblink-atlas-directory',
+      tenant: 'LehighValleyPACOC',
       url: 'https://web.lehighvalleychamber.org/Handyman-Repair-Services',
       format: 'json',
       enabled: true,
@@ -144,7 +145,11 @@ describe('scoped live discovery controls', () => {
       if (target === 'https://web.lehighvalleychamber.org/robots.txt') return text('User-agent: *\nCrawl-delay: 0\n');
       if (target === 'https://api-internal.weblinkconnect.com/robots.txt') return text('', 404);
       if (target.startsWith('https://web.lehighvalleychamber.org/Handyman-Repair-Services')) return text('<html>directory shell</html>', 200, 'text/html');
-      if (target.endsWith('/Security/Public/AtlasMemberPortalSpa/Tenant/Current')) return json({ AccessToken: 'public-test-token', Tenant: 'TestTenant' });
+      if (target.endsWith('/Security/Public/AtlasMemberPortalSpa/Tenant/Current')) {
+        expect(options.headers['x-tenant']).toBe('LehighValleyPACOC');
+        expect(options.headers.origin).toBe('https://web.lehighvalleychamber.org');
+        return json({ AccessToken: 'public-test-token', Tenant: 'TestTenant' });
+      }
       if (target.endsWith('/website/v2/listing/search')) {
         expect(options.method).toBe('POST');
         return json(listing);
@@ -156,7 +161,7 @@ describe('scoped live discovery controls', () => {
     const output = await executeProspectRetrieval({
       payload: {
         jobKind: 'prospect-source',
-        source: { id: 'chamber', type: 'weblink-atlas-directory', url: 'https://web.lehighvalleychamber.org/Handyman-Repair-Services', format: 'json' },
+        source: { id: 'chamber', type: 'weblink-atlas-directory', tenant: 'LehighValleyPACOC', url: 'https://web.lehighvalleychamber.org/Handyman-Repair-Services', format: 'json' },
         maxRows: 3,
         retrieveWebsites: true,
         maxPagesPerSite: 1,
