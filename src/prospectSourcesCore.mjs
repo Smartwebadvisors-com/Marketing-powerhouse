@@ -219,18 +219,41 @@ function parseRobotsTxt(text) {
     const key = match[1].toLowerCase();
     const value = match[2].trim();
     if (key === "user-agent") {
-      current = { agents: [value.toLowerCase()], disallow: [] };
+      current = { agents: [value.toLowerCase()], disallow: [], crawlDelaySeconds: null };
       groups.push(current);
     } else if (key === "disallow" && current) current.disallow.push(value);
+    else if (key === "crawl-delay" && current) {
+      const delay = Number(value);
+      if (Number.isFinite(delay) && delay >= 0) current.crawlDelaySeconds = Math.min(30, delay);
+    }
   });
   return groups;
 }
 
-function robotsAllows(robotsText, path, agent = "smartwebadvisors") {
+function applicableRobotsGroups(robotsText, agent = "smartwebadvisors") {
   const groups = parseRobotsTxt(robotsText);
-  const applicable = groups.filter((group) => group.agents.includes("*") || group.agents.some((item) => agent.toLowerCase().startsWith(item) || item.startsWith(agent.toLowerCase())));
+  return groups.filter((group) => group.agents.includes("*") || group.agents.some((item) => agent.toLowerCase().startsWith(item) || item.startsWith(agent.toLowerCase())));
+}
+
+function robotsAllows(robotsText, path, agent = "smartwebadvisors") {
+  const applicable = applicableRobotsGroups(robotsText, agent);
   const rules = applicable.flatMap((group) => group.disallow).filter(Boolean).sort((a, b) => b.length - a.length);
   return !rules.some((rule) => String(path || "/").startsWith(rule));
+}
+
+function robotsCrawlDelayMs(robotsText, agent = "smartwebadvisors") {
+  const delays = applicableRobotsGroups(robotsText, agent).map((group) => Number(group.crawlDelaySeconds)).filter((value) => Number.isFinite(value) && value >= 0);
+  return delays.length ? Math.max(...delays) * 1000 : 0;
+}
+
+function throttlingForUrl(throttleState, url) {
+  if (!throttleState || typeof throttleState !== "object") return null;
+  const host = String(url.host || "").toLowerCase();
+  throttleState.hosts = throttleState.hosts && typeof throttleState.hosts === "object" ? throttleState.hosts : {};
+  const entry = throttleState.hosts[host] && typeof throttleState.hosts[host] === "object" ? throttleState.hosts[host] : { lastRequestAt: 0, minIntervalMs: 0 };
+  entry.minIntervalMs = Math.max(Number(entry.minIntervalMs) || 0, Number(throttleState.minIntervalMs) || 0, Number(throttleState.crawlDelayMsByHost?.[host]) || 0);
+  throttleState.hosts[host] = entry;
+  return entry;
 }
 
 function extractSameOriginResearchLinks(html, baseUrl, maxLinks = 3) {
@@ -322,6 +345,33 @@ function extractWebsiteEvidence(html, url, retrievedAt = new Date().toISOString(
       observedAt: retrievedAt,
     });
   }
+  let quoteSelfLink = false;
+  const anchorPattern = /<a\b[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  for (const match of raw.matchAll(anchorPattern)) {
+    const href = String(match[1] || "").trim();
+    const label = stripHtml(match[2] || "").toLowerCase();
+    if (!/quote|estimate/.test(label)) continue;
+    let samePage = !href || href === "#" || href.startsWith("#") || /^javascript:/i.test(href);
+    if (!samePage) {
+      try {
+        const resolved = new URL(href, url);
+        const current = new URL(url);
+        samePage = resolved.origin === current.origin && resolved.pathname.replace(/\/+$/, "") === current.pathname.replace(/\/+$/, "");
+      } catch { /* ignore malformed link */ }
+    }
+    if (samePage) quoteSelfLink = true;
+  }
+  if (quoteSelfLink) {
+    facts.push({
+      kind: "customer-path",
+      fact: "A quote or estimate link in the retrieved HTML appears to point back to the same page or an empty fragment; mobile rendering was not verified by this text-only retrieval.",
+      implication: "The link may still open a mobile menu, modal or anchored form, so this is an uncertainty to verify rather than proof that the quote path is broken.",
+      ownerQuestion: "On a phone and desktop, where should the quote or estimate link take a ready customer?",
+      opportunity: true,
+      sourceUrl: url,
+      observedAt: retrievedAt,
+    });
+  }
   const repairAndRemodel = /repair/.test(lower) && /remodel/.test(lower) && /quote|estimate/.test(lower);
   const distinctQuotePaths = /repair\s+quote|remodel\s+quote|repair\s+estimate|remodel\s+estimate|choose\s+repair|choose\s+remodel/.test(lower);
   if (repairAndRemodel && !distinctQuotePaths) {
@@ -377,12 +427,12 @@ function validateRetrievalUrl(value, options = {}) {
   const privatePilot = options.privatePilot !== false;
   const allowPublicLive = options.allowPublicLive === true;
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (privatePilot) {
+  if (privatePilot && !allowPublicLive) {
     if (!privateHostOrIp(host)) throw new Error("Private fictional pilot retrieval allows only isolated loopback/private sources.");
   } else if (!allowPublicLive) {
     throw new Error("Live public source retrieval requires separate explicit operator activation.");
   } else if (url.protocol !== "https:") {
-    throw new Error("Future live public retrieval requires https.");
+    throw new Error("Live public retrieval requires https.");
   } else if (privateHostOrIp(host)) {
     throw new Error("Live public retrieval cannot use private network destinations.");
   }
@@ -418,7 +468,7 @@ async function fetchBoundedUntrusted(value, options = {}) {
   let current = validateRetrievalUrl(value, options);
   const redirects = [];
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    const throttle = options.throttleState && typeof options.throttleState === "object" ? options.throttleState : null;
+    const throttle = throttlingForUrl(options.throttleState, current);
     if (throttle && Number(throttle.minIntervalMs) > 0) {
       const waitMs = Math.max(0, Number(throttle.lastRequestAt || 0) + Number(throttle.minIntervalMs) - Date.now());
       if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
@@ -429,9 +479,11 @@ async function fetchBoundedUntrusted(value, options = {}) {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetchImpl(current.toString(), {
+        method: options.method || "GET",
+        body: options.body,
         redirect: "manual",
         signal: controller.signal,
-        headers: { "user-agent": "SmartWebAdvisorsFictionalProspectPreview/4.4 (+operator-approved; read-only)", accept: "text/csv,application/json,text/html,text/plain;q=0.8" },
+        headers: { "user-agent": "SmartWebAdvisorsFictionalProspectPreview/4.4 (+operator-approved; read-only)", accept: "text/csv,application/json,text/html,text/plain;q=0.8", ...(options.headers || {}) },
         ...(dispatcher ? { dispatcher } : {}),
       });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -472,6 +524,7 @@ const exportedApi = {
   nonRetrievableDemoUrl,
   parseRobotsTxt,
   robotsAllows,
+  robotsCrawlDelayMs,
   extractSameOriginResearchLinks,
   extractWebsiteEvidence,
   supportedOpportunityText,
@@ -495,6 +548,7 @@ export {
   nonRetrievableDemoUrl,
   parseRobotsTxt,
   robotsAllows,
+  robotsCrawlDelayMs,
   extractSameOriginResearchLinks,
   extractWebsiteEvidence,
   supportedOpportunityText,

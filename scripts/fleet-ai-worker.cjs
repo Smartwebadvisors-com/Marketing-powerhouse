@@ -111,19 +111,36 @@ async function fetchPermitted(url, env, fetchImpl, options = {}) {
     maxBytes: options.maxBytes || 128 * 1024,
     timeoutMs: options.timeoutMs || 4000,
     throttleState: options.throttleState,
-    dispatcherFactory: options.dispatcherFactory || ((target) => pinnedRetrievalDispatcher(target, env)),
+    method: options.method,
+    body: options.body,
+    headers: options.headers,
+    dispatcherFactory: options.dispatcherFactory || (typeof fetch === "function" && fetchImpl === fetch ? ((target) => pinnedRetrievalDispatcher(target, env)) : null),
   };
   const target = prospectCore.validateRetrievalUrl(url, common);
-  const robotsUrl = `${target.origin}/robots.txt`;
-  try {
-    const robots = await prospectCore.fetchBoundedUntrusted(robotsUrl, { ...common, maxBytes: 32 * 1024, timeoutMs: 2000, maxRedirects: 0 });
-    if (!prospectCore.robotsAllows(robots.text, target.pathname + target.search)) {
-      throw new Error(`robots.txt disallows ${target.pathname || "/"}`);
-    }
-  } catch (error) {
-    if (/robots\.txt disallows/.test(String(error.message))) throw error;
-    if (!/HTTP 404/.test(String(error.message))) throw error;
+  const hostKey = target.host.toLowerCase();
+  const throttle = common.throttleState && typeof common.throttleState === "object" ? common.throttleState : null;
+  if (throttle) {
+    throttle.robotsCache = throttle.robotsCache && typeof throttle.robotsCache === "object" ? throttle.robotsCache : {};
+    throttle.crawlDelayMsByHost = throttle.crawlDelayMsByHost && typeof throttle.crawlDelayMsByHost === "object" ? throttle.crawlDelayMsByHost : {};
   }
+  let robotsText = throttle?.robotsCache?.[hostKey]?.text;
+  if (robotsText == null) {
+    const robotsUrl = `${target.origin}/robots.txt`;
+    try {
+      const robots = await prospectCore.fetchBoundedUntrusted(robotsUrl, { ...common, maxBytes: 32 * 1024, timeoutMs: 2000, maxRedirects: 0 });
+      robotsText = robots.text;
+      if (throttle) throttle.robotsCache[hostKey] = { text: robotsText, status: robots.status, checkedAt: robots.retrievedAt };
+    } catch (error) {
+      if (!/HTTP 404/.test(String(error.message))) throw error;
+      robotsText = "";
+      if (throttle) throttle.robotsCache[hostKey] = { text: "", status: 404, checkedAt: new Date().toISOString() };
+    }
+  }
+  if (robotsText && !prospectCore.robotsAllows(robotsText, target.pathname + target.search)) {
+    throw new Error(`robots.txt disallows ${target.pathname || "/"}`);
+  }
+  const crawlDelayMs = robotsText ? prospectCore.robotsCrawlDelayMs(robotsText) : 0;
+  if (throttle && crawlDelayMs) throttle.crawlDelayMsByHost[hostKey] = Math.max(Number(throttle.crawlDelayMsByHost[hostKey]) || 0, crawlDelayMs);
   return prospectCore.fetchBoundedUntrusted(target.toString(), common);
 }
 
@@ -198,6 +215,106 @@ async function researchWebsite(startUrl, env, fetchImpl, options = {}) {
   return mergeWebsiteEvidence(pages, errors);
 }
 
+
+function firstTargetIndustry(payload) {
+  return compact(Array.isArray(payload.targetIndustries) ? payload.targetIndustries[0] : payload.targetIndustry || "handyman") || "handyman";
+}
+
+function listingIndustry(item, targetIndustry) {
+  const category = prospectCore.compact(item.ListingCategory, 120);
+  const text = `${category} ${item.ListingSubCategory || ""} ${item.ShortDescr || ""} ${item.Descr || ""}`.toLowerCase();
+  const target = String(targetIndustry || "").toLowerCase();
+  return target && text.includes(target) ? targetIndustry : category || "unknown";
+}
+
+function listingPublicUrl(item, sourceUrl) {
+  try {
+    const base = new URL(sourceUrl);
+    const category = compact(item.CategoryUrlName).replace(/^\/+|\/+$/g, "");
+    const listing = compact(item.ListingUrlName).replace(/^\/+|\/+$/g, "");
+    if (!category || !listing) return sourceUrl;
+    return new URL(`${base.origin}/${category}/${listing}`).toString();
+  } catch {
+    return sourceUrl;
+  }
+}
+
+function weblinkRowsFromListingResponse(data, payload, source, retrievedAt) {
+  const targetIndustry = firstTargetIndustry(payload);
+  const maxRows = Math.max(1, Math.min(25, Number(payload.maxRows) || 3));
+  const rows = [];
+  const seen = new Set();
+  for (const item of Array.isArray(data?.Result) ? data.Result : []) {
+    const name = prospectCore.sanitizeUntrusted(item.DisplayName || "", 180);
+    const website = prospectCore.normalizeUrl(item.Website || "");
+    const key = `${name} ${website}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    const place = [item.City, item.State].map((part) => compact(part)).filter(Boolean).join(" ");
+    const description = prospectCore.sanitizeUntrusted(prospectCore.stripHtml(item.ShortDescr || item.Descr || ""), 520);
+    rows.push({
+      name,
+      industry: listingIndustry(item, targetIndustry),
+      branch: "Main",
+      serviceArea: place,
+      website,
+      email: "",
+      phone: "",
+      fact: description ? `Directory listing retrieved ${retrievedAt.slice(0, 10)} says: ${description}` : "Directory listing confirms the business name and category but supplies no useful service description.",
+      implication: description && description.toLowerCase().includes(String(targetIndustry).toLowerCase()) ? `The public listing indicates ${targetIndustry} may be within the service mix; buyer intent and contact permission are not established.` : "The listing is context only; buyer intent and contact permission are not established.",
+      ownerQuestion: "For later review only: which customer action or service mix should be verified before any assessment is offered?",
+      observedAt: retrievedAt,
+      sourceNote: `Weblink Atlas public listing ${item.ListingId || "unknown"}; contact fields intentionally minimized${item.MemberSince ? `; member since ${String(item.MemberSince).slice(0, 10)}` : ""}`,
+      sourceUrl: listingPublicUrl(item, source.url || ""),
+    });
+    if (rows.length >= maxRows) break;
+  }
+  return rows;
+}
+
+async function retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retrievalLimits) {
+  const sourceUrl = source.url || payload.url;
+  const directoryPage = await fetchPermitted(sourceUrl, env, fetchImpl, { maxBytes: 64 * 1024, timeoutMs: 5000, throttleState: retrievalLimits.throttleState });
+  const apiBase = "https://api-internal.weblinkconnect.com/api";
+  const apiOptions = { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState };
+  const tenantResponse = await fetchPermitted(`${apiBase}/Security/Public/AtlasMemberPortalSpa/Tenant/Current`, env, fetchImpl, { ...apiOptions, maxBytes: 32 * 1024, maxRedirects: 0 });
+  const tenant = JSON.parse(tenantResponse.text || "{}");
+  if (!tenant.AccessToken || !tenant.Tenant) throw new Error("Weblink Atlas public tenant token response was incomplete.");
+  const targetIndustry = firstTargetIndustry(payload);
+  const requestedRows = Math.max(Number(payload.maxRows) || 3, Math.min(9, (Number(payload.maxRows) || 3) * 2));
+  const searchBody = { PageSize: requestedRows, PageNumber: 1, SettingBatch: "", Keywords: targetIndustry };
+  const searchResponse = await fetchPermitted(`${apiBase}/website/v2/listing/search`, env, fetchImpl, {
+    ...apiOptions,
+    method: "POST",
+    maxBytes: 192 * 1024,
+    maxRedirects: 0,
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${tenant.AccessToken}`,
+      "x-tenant": tenant.Tenant,
+      origin: new URL(sourceUrl).origin,
+      referer: `${new URL(sourceUrl).origin}/`,
+    },
+    body: JSON.stringify(searchBody),
+  });
+  const searchData = JSON.parse(searchResponse.text || "{}");
+  const rows = weblinkRowsFromListingResponse(searchData, payload, source, searchResponse.retrievedAt);
+  return {
+    rows,
+    retrieved: {
+      url: directoryPage.url,
+      status: directoryPage.status,
+      bytes: directoryPage.bytes + tenantResponse.bytes + searchResponse.bytes,
+      redirects: directoryPage.redirects || [],
+      retrievedAt: searchResponse.retrievedAt,
+      adapter: "weblink-atlas-directory",
+      apiRequests: 2,
+      contactMinimized: true,
+      totalCount: Number(searchData.TotalCount) || rows.length,
+    },
+  };
+}
+
 async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = process.env) {
   const payload = job.payload || {};
   const source = payload.source && typeof payload.source === "object" ? payload.source : {};
@@ -205,7 +322,7 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
   const retrievalLimits = {
     maxPagesPerSite: boundedInteger(payload.maxPagesPerSite, 3, 1, 5),
     maxRetrievalSeconds: boundedInteger(payload.maxRetrievalSeconds, 20, 5, 60),
-    throttleState: { minIntervalMs: boundedInteger(payload.minRequestIntervalMs, 250, 0, 5000), lastRequestAt: 0 },
+    throttleState: { minIntervalMs: boundedInteger(payload.minRequestIntervalMs, 250, 0, 15000), lastRequestAt: 0 },
   };
   const errors = [];
   if (payload.jobKind === "website-evidence") {
@@ -221,9 +338,26 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
   }
   let rawText = "";
   let retrieved = null;
+  let rows = [];
   if (typeof payload.inlineContent === "string" && payload.inlineContent.trim()) {
     rawText = payload.inlineContent.slice(0, 128 * 1024);
     retrieved = { url: source.url || "inline-manual-content", status: 200, bytes: Buffer.byteLength(rawText), redirects: [], retrievedAt: new Date().toISOString(), inline: true };
+  } else if ((source.type || payload.sourceType) === "weblink-atlas-directory") {
+    try {
+      const adapterResult = await retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retrievalLimits);
+      rows = adapterResult.rows;
+      retrieved = adapterResult.retrieved;
+    } catch (error) {
+      return {
+        deterministic: true,
+        sourceId: source.id || payload.sourceId || "source",
+        transport: "fleet-worker",
+        retrievalStatus: "failed",
+        errors: [error.message],
+        candidates: [],
+        fetchedAt: new Date().toISOString(),
+      };
+    }
   } else {
     try {
       retrieved = await fetchPermitted(source.url || payload.url, env, fetchImpl, { maxBytes: 128 * 1024, timeoutMs: 5000, throttleState: retrievalLimits.throttleState });
@@ -240,11 +374,14 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
       };
     }
   }
-  let rows = [];
-  try {
-    rows = prospectCore.parseSourceRows(source.format || payload.format || "csv", rawText, retrieved.url).slice(0, maxRows);
-  } catch (error) {
-    errors.push(`source parse failed: ${error.message}`);
+  if (!rows.length && rawText) {
+    try {
+      rows = prospectCore.parseSourceRows(source.format || payload.format || "csv", rawText, retrieved.url).slice(0, maxRows);
+    } catch (error) {
+      errors.push(`source parse failed: ${error.message}`);
+    }
+  } else {
+    rows = rows.slice(0, maxRows);
   }
   const candidates = [];
   for (const [index, row] of rows.entries()) {
@@ -458,4 +595,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, executeProspectRetrieval, researchWebsite, fetchPermitted, pollOnce, chatPrompt };
+module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, executeProspectRetrieval, retrieveWeblinkAtlasRows, weblinkRowsFromListingResponse, researchWebsite, fetchPermitted, pollOnce, chatPrompt };
