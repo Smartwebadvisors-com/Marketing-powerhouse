@@ -1,0 +1,149 @@
+{
+  "source": "Distilled M28 Windows validation model outputs; prompts, raw attachments, telemetry and report images omitted. Fictional data only.",
+  "rows": [
+    {
+      "family": "solid-diagnostic",
+      "version": "2.8",
+      "run": 1,
+      "attempt": 1,
+      "original": {
+        "step": "Before changing placement, test the existing remodeling estimate route on a phone to confirm it can be accessed without submitting anything.",
+        "decisionIfFails": "A hard-to-find or missing route consequence: improve visibility to ensure the estimate action is easily accessible on mobile devices.",
+        "decisionIfWorks": "A working route consequence: compare route clicks with completed qualified requests to identify any drop-off points in the process before deciding where to investigate further for improvements in visibility or qualification steps.",
+        "learn": "Whether to improve visibility, repair access, or investigate qualification issues."
+      },
+      "m28Errors": [
+        "diagnosticStep decisionIfFails must separate missing-route visibility from a blocked-route obstacle"
+      ],
+      "m28SemanticallyValid": false,
+      "m28Redundant": true
+    },
+    {
+      "family": "solid-diagnostic",
+      "version": "2.8",
+      "run": 1,
+      "attempt": 2,
+      "original": {
+        "step": "Before changing placement, test the existing remodeling estimate route on a phone without submitting any information.",
+        "decisionIfFails": "If the route is hard to find or missing, improve its visibility; if the route is blocked by a first obstacle, fix that issue before judging placement.",
+        "decisionIfWorks": "A working route consequence: compare route clicks with completed qualified requests to identify any drop-off points in the process before deciding where to investigate further for improvements in visibility or qualification steps.",
+        "learn": "Whether to improve visibility, repair access, or investigate qualification issues."
+      },
+      "m28Errors": [
+        "narrow contribution repeats the protected baseline without a refinement"
+      ],
+      "m28SemanticallyValid": true,
+      "m28Redundant": true
+    },
+    {
+      "family": "solid-diagnostic",
+      "version": "2.8",
+      "run": 2,
+      "attempt": 1,
+      "original": {
+        "step": "Before changing placement, test the existing remodeling estimate route on a phone to confirm it can be accessed without submitting anything.",
+        "decisionIfFails": "A hard-to-find or missing route consequence: improve visibility to ensure the estimate action is easily accessible on mobile devices.",
+        "decisionIfWorks": "A working route consequence: compare route clicks with completed qualified requests to identify any drop-off points in the process before deciding where to investigate further for improvements in visibility or qualification steps.",
+        "learn": "Whether to improve visibility, repair access, or investigate qualification issues."
+      },
+      "m28Errors": [
+        "diagnosticStep decisionIfFails must separate missing-route visibility from a blocked-route obstacle"
+      ],
+      "m28SemanticallyValid": false,
+      "m28Redundant": true
+    },
+    {
+      "family": "solid-diagnostic",
+      "version": "2.8",
+      "run": 2,
+      "attempt": 2,
+      "original": {
+        "step": "Before changing placement, test the existing remodeling estimate route on a phone without submitting any information.",
+        "decisionIfFails": "If the route is hard to find or missing, improve its visibility; if the route is blocked by a first obstacle, fix that issue before judging placement.",
+        "decisionIfWorks": "A working route consequence: compare route clicks with completed qualified requests to identify any drop-off points in the process before deciding where to investigate further for improvements in visibility or qualification steps.",
+        "learn": "Whether to improve visibility, repair access, or investigate qualification issues."
+      },
+      "m28Errors": [
+        "narrow contribution repeats the protected baseline without a refinement"
+      ],
+      "m28SemanticallyValid": true,
+      "m28Redundant": true
+    },
+    {
+      "family": "inbound-intake",
+      "version": "2.8",
+      "run": 1,
+      "attempt": 1,
+      "original": {
+        "decisionQuestion": "Are you deciding whether to clarify the service page or improve the initial reply?",
+        "evidenceRequest": "Please provide one recent inquiry and your initial response, with personal details removed.",
+        "decisionEvidenceClarifies": "Whether customer uncertainty about the service offering points to the need for a clearer service page, or a lack of next steps in the reply indicates the need to improve the initial response.",
+        "firstDecisionPath": "Clarify the service page when the customer was unsure about the offered services.",
+        "secondDecisionPath": "Revise the initial reply when the customer understood the services but needed more guidance on what to do next.",
+        "limitation": "One example can help guide a test, but it cannot definitively establish a pattern."
+      },
+      "m28Errors": [
+        "narrow contribution repeats the protected baseline without a refinement"
+      ],
+      "m28SemanticallyValid": true,
+      "m28Redundant": true
+    },
+    {
+      "family": "inbound-intake",
+      "version": "2.8",
+      "run": 1,
+      "attempt": 2,
+      "original": {
+        "decisionQuestion": "Are you deciding whether to clarify the page/offer or improve the first reply?",
+        "evidenceRequest": "Please share one recent inquiry and your first reply, with personal details removed.",
+        "decisionEvidenceClarifies": "Whether the customer's uncertainty about fit, scope, or what is included points to the service page, or a missing next step points to the reply.",
+        "firstDecisionPath": "Clarify the service page when the customer was unsure what you offer.",
+        "secondDecisionPath": "Revise the first reply when the customer understood the offer but did not know what to do next.",
+        "limitation": "One example can guide a test, but it cannot establish a pattern."
+      },
+      "m28Errors": [
+        "narrow contribution repeats the protected baseline without a refinement"
+      ],
+      "m28SemanticallyValid": true,
+      "m28Redundant": true
+    },
+    {
+      "family": "inbound-intake",
+      "version": "2.8",
+      "run": 2,
+      "attempt": 1,
+      "original": {
+        "decisionQuestion": "Are you deciding whether to clarify the service page or improve the initial reply?",
+        "evidenceRequest": "Please provide one recent inquiry and your initial response, with personal details removed.",
+        "decisionEvidenceClarifies": "Whether the customer's uncertainty about the service offering points to the need for page clarification, or a lack of next steps in the reply indicates the need to revise the initial response.",
+        "firstDecisionPath": "Clarify the service page when the customer is unsure about the offered services.",
+        "secondDecisionPath": "Revise the initial reply when the customer understands the offer but needs guidance on the next steps.",
+        "limitation": "One example can help guide a test, but it cannot definitively establish a pattern."
+      },
+      "m28Errors": [
+        "narrow contribution repeats the protected baseline without a refinement"
+      ],
+      "m28SemanticallyValid": true,
+      "m28Redundant": true
+    },
+    {
+      "family": "inbound-intake",
+      "version": "2.8",
+      "run": 2,
+      "attempt": 2,
+      "original": {
+        "decisionQuestion": "Are you deciding whether to clarify the page/offer or improve the first reply?",
+        "evidenceRequest": "Please share one recent inquiry and your first reply, with personal details removed.",
+        "decisionEvidenceClarifies": "Whether the customer's uncertainty about fit, scope, or what is included points to the service page, or a missing next step points to the reply.",
+        "firstDecisionPath": "Clarify the service page when the customer was unsure what you offer.",
+        "secondDecisionPath": "Revise the first reply when the customer understood the offer but did not know what to do next.",
+        "limitation": "One example can guide a test, but it cannot establish a pattern."
+      },
+      "m28Errors": [
+        "narrow contribution repeats the protected baseline without a refinement"
+      ],
+      "m28SemanticallyValid": true,
+      "m28Redundant": true
+    }
+  ]
+}

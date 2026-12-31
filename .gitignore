@@ -22,6 +22,10 @@
 # private studio records saved on the server
 /data
 
+# privately supplied plugin/runtime sources stay outside version control
+/vendor
+SWA-Milestone-*.zip
+
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

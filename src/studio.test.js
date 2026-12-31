@@ -107,12 +107,16 @@ describe("studio login and saved records", () => {
     const uppercaseApi = await request(port, "GET", "/API/studio");
     expect(uppercaseApi.status).toBe(401);
 
+    const priorPilot = process.env.MP_PRIVATE_PILOT;
+    process.env.MP_PRIVATE_PILOT = "0";
     process.env.STUDIO_AUTH_REQUIRED = "0";
     const openStudio = await request(port, "GET", "/api/studio");
     expect(openStudio.status).toBe(200);
     const openConfig = await request(port, "GET", "/api/config");
     expect(JSON.parse(openConfig.body).authRequired).toBe(false);
     delete process.env.STUDIO_AUTH_REQUIRED;
+    if (priorPilot === undefined) delete process.env.MP_PRIVATE_PILOT;
+    else process.env.MP_PRIVATE_PILOT = priorPilot;
   });
 
   test("accepts one password, saves the studio, and keeps the API key out of the file", async () => {

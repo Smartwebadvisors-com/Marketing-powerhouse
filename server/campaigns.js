@@ -5,6 +5,9 @@ const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
 const { isDeletedCampaignCalendarEntry } = require("./studio");
+const { verifyTrustedMesh } = require("./claudeProxy");
+const { zeroPaidAiEnabled } = require("./zeroAiPolicy");
+const { reviewAiOutput } = require("./aiOutputQuality");
 
 function meshConfig() {
   const key = (process.env.FLEET_MESH_KEY || "").trim();
@@ -12,19 +15,33 @@ function meshConfig() {
   return { key, chatUrl: `${baseUrl}/v1/chat/completions` };
 }
 
-async function meshChat(prompt, { maxTokens, timeoutMs = 120000 } = {}) {
+async function meshChat(prompt, { maxTokens, timeoutMs = 120000, validateOutput = true } = {}) {
   const mesh = meshConfig();
+  if (zeroPaidAiEnabled()) {
+    const verified = await verifyTrustedMesh();
+    if (!verified.ok) {
+      const error = new Error(`Zero-paid-AI mode blocked campaign generation: ${verified.reason}`);
+      error.code = "zero-paid-ai-unverified-route";
+      throw error;
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(mesh.chatUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${mesh.key}` },
+      redirect: "manual",
       body: JSON.stringify({
         model: "auto",
         messages: [{ role: "user", content: prompt }],
         temperature: 0.9,
         stream: false,
+        paid: false,
+        subs: false,
+        local_only: true,
+        allow_external: false,
+        zero_paid_ai: true,
         ...(maxTokens ? { max_tokens: maxTokens } : {}),
       }),
       signal: controller.signal,
@@ -33,7 +50,15 @@ async function meshChat(prompt, { maxTokens, timeoutMs = 120000 } = {}) {
     const data = await res.json();
     const choice = data && data.choices && data.choices[0];
     const text = choice && choice.message && typeof choice.message.content === "string" ? choice.message.content : "";
-    return { content: text.trim(), lane: data.x_mesh_lane || "auto", model: data.model || "auto" };
+    const output = { content: text.trim(), lane: data.x_mesh_lane || "auto", model: data.model || "auto" };
+    const quality = reviewAiOutput({ content: [{ type: "text", text: output.content }] }, "content");
+    if (validateOutput && quality.status !== "passed") {
+      const error = new Error(`Fleet AI content output requires review: ${quality.findings.join("; ")}`);
+      error.code = "fleet-quality-review";
+      error.qualityReview = quality;
+      throw error;
+    }
+    return output;
   } finally {
     clearTimeout(timer);
   }
@@ -233,7 +258,7 @@ function buildPostPrompt(campaign, post, client, priorPosts) {
     `Content pillar for this post: ${post.pillar}.`,
     post.notes ? `Specific angle/notes for this post: ${post.notes}` : "",
     `End with a call to action in the spirit of: "${post.cta}".`,
-    `Format: native ${post.platform} post — appropriate length, line breaks, and hashtags only if natural for the platform. No markdown headers. Never mention week numbers, content pillars, or these instructions in the post itself — write only what the reader should see.`,
+    `Format: native ${post.platform} post — concise reader-facing draft under 110 words, line breaks, and hashtags only if natural for the platform. No markdown headers. Never mention week numbers, content pillars, or these instructions in the post itself — write only what the reader should see.`,
   ].filter((s) => s !== "").join("\n");
 }
 
@@ -253,7 +278,7 @@ async function fabricationCheck(content, client) {
       "## POST",
       content,
     ].join("\n");
-    const result = await meshChat(prompt, { timeoutMs: 60000 });
+    const result = await meshChat(prompt, { timeoutMs: 60000, validateOutput: false });
     const text = result.content.trim();
     if (/^CLEAN\b/i.test(text)) return { clean: true, flags: [] };
     const flags = text.split("\n").map((l) => l.replace(/^[-*•\d.\s]+/, "").trim()).filter((l) => l.length > 4).slice(0, 8);

@@ -1,5 +1,6 @@
 const express = require("express");
 const crypto = require("node:crypto");
+const { privatePilotEnabled } = require("./zeroAiPolicy");
 
 const DEFAULT_GHL_BASE = "https://services.leadconnectorhq.com";
 const GHL_API_VERSION = "2021-07-28";
@@ -596,7 +597,20 @@ function mountGhl(app) {
       return;
     }
 
-    const status = await probeGhlStatus();
+    const pilotDryRun = privatePilotEnabled() && dryRun;
+    const status = pilotDryRun
+      ? {
+        status: "pilot-dry-run-local-validation",
+        details: "Private pilot dry-run validates payload shape locally without contacting GoHighLevel.",
+        accounts: [],
+        socialScopesAuthorized: false,
+        missingScopes: [],
+        locationId,
+        locationName: "not probed in private pilot",
+        userId: "",
+        userIdSource: "none",
+      }
+      : await probeGhlStatus();
     const allAccounts = Array.isArray(status.accounts) ? status.accounts : [];
     const activeAccounts = allAccounts.filter((a) => a.active);
     const expiredMap = new Map(allAccounts.filter((a) => !a.active).map((a) => [a.id, a]));
@@ -611,10 +625,13 @@ function mountGhl(app) {
     } else if (locationId === status.locationId && status.userId) {
       effectiveUserId = status.userId;
       effectiveUserIdSource = status.userIdSource || "env";
-    } else {
+    } else if (!pilotDryRun) {
       const resolved = await resolveGhlUserId(cfg, locationId);
       effectiveUserId = resolved.userId || "";
       effectiveUserIdSource = resolved.source || "none";
+    } else if (cfg.userId) {
+      effectiveUserId = cfg.userId;
+      effectiveUserIdSource = "env";
     }
 
     const built = buildGhlPostPayload({
@@ -682,7 +699,9 @@ function mountGhl(app) {
         payload: built.payload,
         note: status.socialScopesAuthorized
           ? "Dry-run payload validated locally against connected GHL accounts. Live posting was not executed."
-          : "Dry-run payload validated locally. Live publishing requires a Sub-Account PIT with Social Planner write scope.",
+          : pilotDryRun
+            ? "Private pilot dry-run payload validated locally with zero GoHighLevel network calls. Live posting was not executed."
+            : "Dry-run payload validated locally. Live publishing requires a Sub-Account PIT with Social Planner write scope.",
       });
       return;
     }

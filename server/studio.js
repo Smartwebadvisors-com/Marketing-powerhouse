@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { privatePilotEnabled } = require("./zeroAiPolicy");
 const express = require("express");
 
 const COOKIE = "mp_session";
@@ -231,6 +232,7 @@ function wantsHtml(req) {
 }
 
 function authRequired() {
+  if (privatePilotEnabled()) return true;
   return process.env.STUDIO_AUTH_REQUIRED !== "0";
 }
 
@@ -240,6 +242,11 @@ function mountStudio(app) {
     const requestPath = req.path.toLowerCase();
     if (requestPath === "/api/login" && req.method === "POST") return next();
     if (requestPath === "/api/logout" && req.method === "POST") return next();
+    if (requestPath === "/api/public/review-request" && req.method === "POST") return next();
+    if (requestPath === "/review-request" && ["GET", "HEAD"].includes(req.method)) return next();
+    if (requestPath.startsWith("/api/fleet-ai/worker/")) return next();
+    if (requestPath.startsWith("/api/bizdev-fixtures/")) return next();
+    if (requestPath === "/api/bizdev/outreach-provider-event" && req.method === "POST") return next();
     if (requestPath.startsWith("/api/")) {
       if (!authed) {
         res.status(401).json({ error: "Sign in required." });

@@ -19,8 +19,16 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - uses: actions/setup-python@0a4f0b3673cbc464148e1eacff7e3848c5123a8d # v5
+        with:
+          python-version: '3.12'
       - run: npm ci --no-audit --no-fund
+      - run: scripts/setup-creative-python.sh /tmp/mp-creative-python
       - run: npm test -- --watchAll=false --runInBand
+        env:
+          CI: 'true'
+          CREATIVE_PYTHON: /tmp/mp-creative-python/bin/python
+      - run: npm run smoke:bizdev
         env:
           CI: 'true'
       - run: npm run build

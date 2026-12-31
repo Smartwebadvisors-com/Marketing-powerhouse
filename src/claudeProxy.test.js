@@ -44,12 +44,18 @@ describe("claude proxy", () => {
   const originalModel = process.env.ANTHROPIC_MODEL;
   const originalMeshKey = process.env.FLEET_MESH_KEY;
   const originalMeshUrl = process.env.FLEET_MESH_URL;
+  const originalZero = process.env.MP_ZERO_PAID_AI;
+  const originalQueue = process.env.FLEET_AI_QUEUE_PATH;
+  const originalPilot = process.env.MP_PRIVATE_PILOT;
   let server;
 
   beforeEach(() => {
     delete process.env.ANTHROPIC_MODEL;
     delete process.env.FLEET_MESH_KEY;
     delete process.env.FLEET_MESH_URL;
+    process.env.MP_ZERO_PAID_AI = "0";
+    process.env.MP_PRIVATE_PILOT = "0";
+    process.env.FLEET_AI_QUEUE_PATH = require("node:path").join(require("node:os").tmpdir(), `fleet-ai-test-${Date.now()}-${Math.random()}.json`);
   });
 
   afterEach(async () => {
@@ -61,6 +67,12 @@ describe("claude proxy", () => {
     else process.env.FLEET_MESH_KEY = originalMeshKey;
     if (originalMeshUrl === undefined) delete process.env.FLEET_MESH_URL;
     else process.env.FLEET_MESH_URL = originalMeshUrl;
+    if (originalZero === undefined) delete process.env.MP_ZERO_PAID_AI;
+    else process.env.MP_ZERO_PAID_AI = originalZero;
+    if (originalQueue === undefined) delete process.env.FLEET_AI_QUEUE_PATH;
+    else process.env.FLEET_AI_QUEUE_PATH = originalQueue;
+    if (originalPilot === undefined) delete process.env.MP_PRIVATE_PILOT;
+    else process.env.MP_PRIVATE_PILOT = originalPilot;
     if (server) {
       await new Promise((resolve) => server.close(resolve));
       server = null;
