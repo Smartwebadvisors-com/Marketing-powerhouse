@@ -1101,9 +1101,8 @@ export default function BusinessDevelopment() {
 
   const loadAllentownPilotExample = () => {
     const fixtureBase = window.location.origin;
-    mutate((current) => ({
-      ...current,
-      prospectDiscoveryConfig: {
+    mutateWorkspace((draft) => {
+      draft.prospectDiscoveryConfig = {
         enabled: true,
         operatorApproved: true,
         targetIndustries: ["Handyman"],
@@ -1129,9 +1128,28 @@ export default function BusinessDevelopment() {
         schedule: { enabled: false, intervalMinutes: 1440, paused: true, lastRunAt: "" },
         liveActivation: { enabled: false, attestation: "", territoryApproved: false },
         updatedAt: isoNow(),
-      },
-    }));
-    setNotice("Loaded the local fictional Allentown retrieval pilot: three rows, loopback fixture websites, no live sources and no sends. Save the setup, preview, then select rows to import.");
+      };
+    }, "Loaded the local fictional Allentown retrieval pilot: three rows, loopback fixture websites, no live sources and no sends. Save the setup, preview, then select rows to import.");
+  };
+
+  const saveProspectDiscoverySetup = (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    mutateWorkspace((draft) => {
+      draft.prospectDiscoveryConfig = prospectDiscoveryConfigFromForm(form, draft.prospectDiscoveryConfig || {});
+    }, "Prospect discovery setup saved. It remains default-off; live public retrieval requires separate future activation and is not enabled here.");
+  };
+
+  const loadProspectAudit = async () => {
+    if (!serverSynced) return;
+    try {
+      const [auditRes, preflightRes] = await Promise.all([fetch("/api/bizdev/prospect-discovery/audit"), fetch("/api/bizdev/prospect-discovery/preflight")]);
+      if (auditRes.ok) setProspectAudit(await auditRes.json());
+      if (preflightRes.ok) setProspectPreflight((await preflightRes.json()).preflight || null);
+    } catch {
+      setProspectAudit(null);
+      setProspectPreflight(null);
+    }
   };
 
   const previewApprovedProspects = async (scheduled = false, sourceEvent = null) => {
