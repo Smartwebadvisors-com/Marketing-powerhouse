@@ -26,8 +26,8 @@ async function main() {
   const m52 = run(process.execPath, [path.join(__dirname, "verify-m52-supervised-email.cjs")]);
   check("smtp-inbox-provider-events-end-to-end", m52.status === 0 && /13\/13 checks passed/.test(m52.output), "isolated SMTP inbox, exact-copy send, duplicate block, reply/opt-out webhook passed");
 
-  const evidenceTests = run("npm", ["test", "--", "--runInBand", "--watchAll=false", "src/m53EvidenceInvitation.test.js", "src/fleetAiQueue.test.js", "src/fleetAiWorker.test.js", "src/supervisedDeliveryM51.test.js", "src/supervisedEmailTransportM52.test.js"]);
-  check("adapter-unit-regressions", evidenceTests.status === 0, "manual evidence/invitation, worker registration, AUTH PLAIN/LOGIN, kill switch and delivery gates passed");
+  const evidenceTests = run("npm", ["test", "--", "--runInBand", "--watchAll=false", "src/m53EvidenceInvitation.test.js", "src/fleetAiQueue.test.js", "src/fleetAiWorker.test.js", "src/supervisedDeliveryM51.test.js", "src/supervisedEmailTransportM52.test.js", "src/prospectPilotM44.test.js", "src/prospectVerificationM45.test.js"]);
+  check("adapter-unit-regressions", evidenceTests.status === 0, "manual evidence/invitation, worker registration, AUTH PLAIN/LOGIN, kill switch, discovery import/report and delivery gates passed");
 
   const privateEnv = {
     MP_PRIVATE_PILOT: "1",
