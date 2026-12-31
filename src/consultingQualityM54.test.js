@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-const { complimentaryReview, comprehensiveAssessment, seedDemoState } = require('./bizdevLogic');
+const { complimentaryReview, comprehensiveAssessment, seedDemoState, estimateComplimentaryCapacity } = require('./bizdevLogic');
 const { buildConsultingDecisionRule } = require('../server/consultingRules');
 
 const NOW = '2026-12-30T12:00:00.000Z';
@@ -105,4 +105,13 @@ describe('Milestone 5.4 consulting evidence-to-action quality', () => {
     expect(solidReview.action.title).toMatch(/estimate action prominent/i);
     expect(solidReview.action.measure).toMatch(/30 days/);
   });
+});
+
+test('retrieved fixture report renders grammatical evidence and stays within one-page capacity', () => {
+  const state = stateFor([evidence('ev1', 'The retrieved contact form asks for name, email and message but does not ask service type or qualification questions.', 'A customer may not know whether the job fits the service mix.', 'Would service-type questions help?')]);
+  const review = complimentaryReview(state, org);
+  const text = review.clientDocument.blocks.map((block) => block.text).join('\n');
+  expect(text).toMatch(/The retrieved contact form does not ask service type or qualification questions/);
+  expect(text).not.toMatch(/The does not ask service type/);
+  expect(estimateComplimentaryCapacity(review.clientDocument).exceedsCapacity).toBe(false);
 });

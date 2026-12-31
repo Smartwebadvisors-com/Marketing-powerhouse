@@ -6,6 +6,7 @@ const path = require("node:path");
 const net = require("node:net");
 const http = require("node:http");
 const { spawn, spawnSync } = require("node:child_process");
+const { buildPdfBuffer } = require("../server/assessmentExport");
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 function compact(value) { return String(value || "").replace(/\s+/g, " ").trim(); }
@@ -168,14 +169,24 @@ async function main() {
       [/after-hours intake/, /Test an after-hours intake path/, /after-hours/],
       [/separate quote paths/, /Test distinct repair and remodel quote paths/, /repair and remodel/],
     ];
+    const generatedReviews = [];
     const actionResults = actionChecks.map(([evidencePattern, titlePattern, detailPattern]) => {
       const org = (workspaceAfter.organizations || []).find((item) => (workspaceAfter.evidence || []).some((ev) => ev.organizationId === item.id && evidencePattern.test(ev.fact || "")));
       if (!org) return false;
       const scoped = { ...workspaceAfter, evidence: (workspaceAfter.evidence || []).filter((ev) => ev.organizationId === org.id) };
       const review = bizdev.complimentaryReview(scoped, org);
+      generatedReviews.push({ org, review });
       return titlePattern.test(review.action?.title || "") && detailPattern.test(review.action?.description || "") && /30 days/.test(review.action?.measure || "") && !/near the top|prominent|first screen/i.test(review.action?.description || "");
     });
     check("imported-evidence-produces-practical-tracked-actions", actionResults.every(Boolean), actionResults.join(","));
+    const pdfChecks = [];
+    for (const item of generatedReviews) {
+      const pdf = await buildPdfBuffer(item.review);
+      const pages = (pdf.toString("latin1").match(/\/Type \/Page(?!s)/g) || []).length;
+      const reportText = JSON.stringify(item.review.clientDocument?.blocks || []);
+      pdfChecks.push(pages === 1 && !/The does not ask|The separate quote paths/i.test(reportText) && bizdev.estimateComplimentaryCapacity(item.review.clientDocument).exceedsCapacity !== true);
+    }
+    check("complimentary-reports-grammatical-one-page-pdfs", generatedReviews.length === 3 && pdfChecks.every(Boolean), `reports=${generatedReviews.length}; checks=${pdfChecks.join(",")}`);
 
     const comparison = spawnSync(process.execPath, [path.join(__dirname, "check-m54-qwen-comparison.cjs"), `--report=${path.join(root, "qwen-comparison.json")}`], { cwd: path.join(__dirname, ".."), env: { ...process.env, MP_COMPARE_REAL_QWEN: "0" }, encoding: "utf8", timeout: 240000 });
     const comparisonReport = JSON.parse(fs.readFileSync(path.join(root, "qwen-comparison.json"), "utf8"));

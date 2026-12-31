@@ -5,7 +5,7 @@ function htmlPage(title, body) {
 }
 
 function fixtureSites(base) {
-  const padding = "Reliable local help for repairs, maintenance and small projects. ".repeat(18);
+  const padding = "Reliable local help for repairs, maintenance and small projects. ".repeat(5);
   return {
     keystone: htmlPage("Keystone Detail Services — fictional fixture", `<h1>Keystone Detail Services</h1><p>${padding}</p><p>Handyman repairs, punch-list work, painting, drywall and small maintenance projects.</p><a href="${base}/api/bizdev-fixtures/allentown/sites/keystone/contact">Contact us</a>`),
     "keystone/contact": htmlPage("Contact Keystone Detail Services — fictional fixture", `<h1>Contact Keystone Detail Services</h1><p>Tell us what you need and we will reply.</p><form action="/not-used"><label>Name <input name="name"></label><label>Email <input name="email" type="email"></label><label>Message <textarea name="message"></textarea></label><button type="submit">Request a call</button></form>`),

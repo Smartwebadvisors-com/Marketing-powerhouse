@@ -776,6 +776,19 @@ export function classifyEvidence(evidence) {
   };
 }
 
+function opportunitySentenceFromFact(fact) {
+  const sentence = String(fact || "").trim().replace(/\s+/g, " ");
+  if (!sentence) return "";
+  const parts = sentence.split(/\s+but\s+/i);
+  if (parts.length < 2) return sentence;
+  const before = parts[0].trim();
+  const after = parts.slice(1).join(" but ").trim().replace(/\.$/, "");
+  const subject = before.match(/^the\s+(.+?)\s+(?:is|are|was|were|has|have|does|do|asks?|includes?|offers?|mentions?|shows?)\b/i)?.[1];
+  if (/^the\s+/i.test(after)) return `${after.replace(/^./, (char) => char.toUpperCase())}.`;
+  if (subject && /^(?:is|are|was|were|has|have|does|do)\b/i.test(after)) return `The ${subject} ${after}.`;
+  return sentence;
+}
+
 function evidenceInsights(evidence) {
   const text = `${evidence.fact || ""} ${evidence.implication || ""}`;
   const analysis = classifyEvidence(evidence);
@@ -784,8 +797,7 @@ function evidenceInsights(evidence) {
   const strength = findingEligible && analysis.aspects.includes("strength")
     ? (/explains? ([^.;]+)/i.test(text) ? `The page clearly explains ${text.match(/explains? ([^.;]+)/i)[1].split(/\s+but\s+/i)[0]}.` : evidence.fact)
     : "";
-  const opportunityClause = String(evidence.fact || "").split(/\s+but\s+/i)[1]?.trim().replace(/^the\s+/i, "");
-  const opportunity = findingEligible && analysis.aspects.includes("opportunity") ? (opportunityClause ? `The ${opportunityClause.replace(/\.$/, "")}.` : evidence.fact) : "";
+  const opportunity = findingEligible && analysis.aspects.includes("opportunity") ? opportunitySentenceFromFact(evidence.fact) : "";
   const isEstimatePath = /estimate|quote|remodel|project/.test(lower);
   const isContactPath = /contact|call|request|booking|form|estimate|quote/.test(lower);
   const serviceQualificationGap = /does not ask service type|service type or qualification|qualification questions/.test(lower) && /form|message|contact/.test(lower);
