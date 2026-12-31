@@ -715,6 +715,12 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
       modelNames,
       activeProspectJobs: activeProspectJobs.length,
       prospectJobs: prospectJobs.length,
+      queueCounts: {
+        queued: queue.jobs.filter((job) => job.status === "queued").length,
+        leased: queue.jobs.filter((job) => job.status === "leased").length,
+        succeeded: queue.jobs.filter((job) => job.status === "succeeded").length,
+        failed: queue.jobs.filter((job) => job.status === "failed").length,
+      },
       queuePaused: queue.paused === true,
       workspacePaused: workspace.paused === true,
       externalInference: false,

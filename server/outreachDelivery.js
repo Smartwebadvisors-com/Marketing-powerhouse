@@ -149,6 +149,7 @@ async function verifyTransport(workspace, env = process.env, now = new Date().to
   const enabled = env.MP_OUTREACH_DELIVERY_ENABLED === "1";
   const activation = env.MP_OUTREACH_DELIVERY_ACTIVATION === ACTIVATION_PHRASE;
   if (!enabled || !activation) return { ok: false, status: 403, reason: "delivery-controls-blocked-before-verification" };
+  if (env.MP_OUTREACH_KILL_SWITCH === "1") return { ok: false, status: 403, reason: "delivery-kill-switch-active" };
   const config = smtpConfig(env);
   if (!config.enabled || !config.configured) return { ok: false, status: 422, reason: "smtp-configuration-incomplete" };
   if (privatePilotEnabled() && !config.loopbackOrPrivate) return { ok: false, status: 422, reason: "private-pilot-smtp-requires-loopback-or-private-sink" };
