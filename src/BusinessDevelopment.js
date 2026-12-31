@@ -453,10 +453,7 @@ function describeReviewValue(value) {
 }
 
 
-const ALLENTOWN_HANDYMAN_PILOT_CSV = `name,industry,servicearea,website,email,fact,implication,ownerquestion,observedat
-Keystone Detail Services,Handyman,Allentown PA,https://keystone-detail.example,owner@keystone-detail.example,The name/email/message form does not ask service type or qualification questions.,A customer may not know whether the job fits the service mix; business impact is unverified.,Would service-type and qualification questions help you respond faster?,2026-12-30
-Steady Home Maintenance,Handyman,Allentown PA,https://steady-home.example,owner@steady-home.example,There is no clearly visible after-hours intake for phone-led estimate requests.,A customer with an evening repair need may delay the request; business impact is unverified.,Would after-hours intake be useful for your job mix?,2026-12-30
-Small Fix Remodeling,Handyman,Allentown PA,https://small-fix.example,owner@small-fix.example,Separate quote paths for repairs and remodels are not clearly visible.,A customer may be unsure which path fits a small repair versus a remodel; business impact is unverified.,Would separate repair and remodel quote paths make inquiries clearer?,2026-12-30`;
+
 
 export function addImportRows(draft, valid, totalRows, fileName) {
   const batch = { id: uid("batch"), fileName, createdAt: isoNow(), organizationIds: [], contactIds: [], skipped: totalRows - valid.length, undone: false };
@@ -1103,26 +1100,25 @@ export default function BusinessDevelopment() {
 
 
   const loadAllentownPilotExample = () => {
+    const fixtureBase = window.location.origin;
     mutateWorkspace((draft) => {
       draft.prospectDiscoveryConfig = {
-        ...(draft.prospectDiscoveryConfig || {}),
         enabled: true,
-        operatorApproved: false,
+        operatorApproved: true,
         targetIndustries: ["Handyman"],
         serviceArea: "Allentown PA",
-        exclusions: draft.prospectDiscoveryConfig?.exclusions || draft.setup?.excludedCompanies || "",
+        exclusions: "",
         approvedSources: [{
-          id: "fictional-allentown-handyman-pilot",
-          label: "Fictional Allentown PA handyman pilot — 3 rows",
-          type: "manual-csv",
+          id: "local-allentown-fixture-directory",
+          label: "Local fictional Allentown fixture directory",
+          type: "directory-feed",
+          url: `${fixtureBase}/api/bizdev-fixtures/allentown/directory.csv`,
           format: "csv",
-          inlineContent: ALLENTOWN_HANDYMAN_PILOT_CSV,
           enabled: true,
-          permissionConfirmed: false,
-          operatorApproved: false,
+          permissionConfirmed: true,
+          operatorApproved: true,
           maxRows: 3,
           retrieveWebsites: true,
-          notes: "Fictional .example pilot rows modeled on anonymized handyman website patterns; no real prospect data.",
         }],
         maxRowsPerSource: 3,
         maxPagesPerSite: 3,
@@ -1133,7 +1129,7 @@ export default function BusinessDevelopment() {
         liveActivation: { enabled: false, attestation: "", territoryApproved: false },
         updatedAt: isoNow(),
       };
-    }, "Loaded a 3-result fictional Allentown PA handyman pilot. Review the source permission boxes yourself before preview; no live retrieval or real prospect data is enabled.");
+    }, "Loaded the local fictional Allentown retrieval pilot: three rows, loopback fixture websites, no live sources and no sends. Save the setup, preview, then select rows to import.");
   };
 
   const saveProspectDiscoverySetup = (event) => {
@@ -1879,6 +1875,14 @@ export default function BusinessDevelopment() {
         </div>
         <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={(event) => previewApprovedProspects(false, event)} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length || !Object.keys(prospectSelected).some((key) => prospectSelected[key])}>Import approved rows ({Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length} selected)</button></div>
         <p className="bd-muted">Empty, offline, stale or failed results are shown honestly. Retrieval jobs are bounded, read-only, deduplicated and queued for trusted local Fleet workers; no paid AI, external inference, outreach or send occurs. Future live use requires separate operator activation, source permission review, production safeguards and deployment prerequisites.</p>
+        <details className="bd-muted"><summary>Three-row pilot checklist</summary>
+          <ol>
+            <li>Use the fictional local fixture first. Confirm rows, websites and dates in the preview before importing.</li>
+            <li>Start the authenticated Fleet worker, wait for queued retrieval, then preview again for retrieved facts.</li>
+            <li>Select only rows you reviewed. Listings never imply buyer intent or marketing consent.</li>
+            <li>For any future live source, write down permission, robots/terms, territory, caps and pause authority before activation.</li>
+          </ol>
+        </details>
       </form>
       {prospectImportFeedback ? <p className="bd-muted" data-testid="prospect-import-feedback">{prospectImportFeedback}</p> : null}
       {prospectPreview ? <div className="bd-form"><h3>Approved-source preview</h3>

@@ -15,19 +15,25 @@ function check(name, condition, detail = "") {
 }
 function run(command, args, env = {}) {
   const result = spawnSync(command, args, { cwd: path.join(__dirname, ".."), env: { ...process.env, CI: "true", ...env }, encoding: "utf8", timeout: 240000 });
-  return { status: result.status, output: `${result.stdout || ""}\n${result.stderr || ""}` };
+  return { status: result.status, error: result.error, output: `${result.stdout || ""}\n${result.stderr || ""}` };
 }
+function runNpm(args, env = {}) {
+  const npmCli = process.env.npm_execpath;
+  if (npmCli && fs.existsSync(npmCli) && /npm-cli\.js$/i.test(npmCli)) return run(process.execPath, [npmCli, ...args], env);
+  return run(process.platform === "win32" ? "npm.cmd" : "npm", args, env);
+}
+
 
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "m53-adapter-verify-"));
   const m45 = run(process.execPath, [path.join(__dirname, "verify-m45-fleet.cjs")]);
-  check("fixture-directory-worker-model-end-to-end", m45.status === 0 && /"passed": 17/.test(m45.output) && /worker-registration-heartbeat-last-success/.test(m45.output), "actual worker process, fixture directory/sites, controlled model endpoint, offline/retry/pause and heartbeat passed");
+  check("fixture-directory-worker-model-end-to-end", m45.status === 0 && /"passed": 17/.test(m45.output) && /worker-registration-heartbeat-last-success/.test(m45.output), m45.status === 0 ? "actual worker process, fixture directory/sites, controlled model endpoint, offline/retry/pause and heartbeat verified" : `harness failed status=${m45.status}; ${m45.error?.message || m45.output.slice(-300)}`);
 
   const m52 = run(process.execPath, [path.join(__dirname, "verify-m52-supervised-email.cjs")]);
-  check("smtp-inbox-provider-events-end-to-end", m52.status === 0 && /13\/13 checks passed/.test(m52.output), "isolated SMTP inbox, exact-copy send, duplicate block, reply/opt-out webhook passed");
+  check("smtp-inbox-provider-events-end-to-end", m52.status === 0 && /13\/13 checks passed/.test(m52.output), m52.status === 0 ? "isolated SMTP inbox, exact-copy send, duplicate block, reply/opt-out webhook verified" : `harness failed status=${m52.status}; ${m52.error?.message || m52.output.slice(-300)}`);
 
-  const evidenceTests = run("npm", ["test", "--", "--runInBand", "--watchAll=false", "src/m53EvidenceInvitation.test.js", "src/fleetAiQueue.test.js", "src/fleetAiWorker.test.js", "src/supervisedDeliveryM51.test.js", "src/supervisedEmailTransportM52.test.js", "src/prospectPilotM44.test.js", "src/prospectVerificationM45.test.js"]);
-  check("adapter-unit-regressions", evidenceTests.status === 0, "manual evidence/invitation, worker registration, AUTH PLAIN/LOGIN, kill switch, discovery import/report and delivery gates passed");
+  const evidenceTests = runNpm(["test", "--", "--runInBand", "--watchAll=false", "src/m53EvidenceInvitation.test.js", "src/fleetAiQueue.test.js", "src/fleetAiWorker.test.js", "src/supervisedDeliveryM51.test.js", "src/supervisedEmailTransportM52.test.js", "src/prospectPilotM44.test.js", "src/prospectVerificationM45.test.js"]);
+  check("adapter-unit-regressions", evidenceTests.status === 0, evidenceTests.status === 0 ? "manual evidence/invitation, worker registration, AUTH PLAIN/LOGIN, kill switch, discovery import/report and delivery gates verified" : `unit harness failed status=${evidenceTests.status}; ${evidenceTests.error?.message || evidenceTests.output.slice(-300)}`);
 
   const privateEnv = {
     MP_PRIVATE_PILOT: "1",

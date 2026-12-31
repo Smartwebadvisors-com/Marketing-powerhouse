@@ -154,6 +154,16 @@ function normalizeUrl(value) {
   }
 }
 
+function nonRetrievableDemoUrl(value) {
+  try {
+    const url = new URL(normalizeUrl(value) || "");
+    const host = url.hostname.toLowerCase();
+    return host === "example" || host.endsWith(".example");
+  } catch {
+    return false;
+  }
+}
+
 function normalizeDomain(value) {
   try {
     return new URL(normalizeUrl(value) || "").hostname.toLowerCase().replace(/^www\./, "");
@@ -271,7 +281,7 @@ function extractWebsiteEvidence(html, url, retrievedAt = new Date().toISOString(
   const facts = [];
   if (first) {
     const ratio = lower.length ? first.index / lower.length : 0;
-    const position = ratio < 0.35 ? "near the top" : ratio < 0.7 ? "in the middle" : "below several long sections";
+    const position = ratio < 0.35 ? "near the top" : ratio < 0.7 ? "in the middle" : first.index > 700 ? "below several long sections" : "near the end of a short page";
     facts.push({
       kind: "customer-path",
       fact: `The retrieved page includes a customer action ${position}.`,
@@ -284,6 +294,46 @@ function extractWebsiteEvidence(html, url, retrievedAt = new Date().toISOString(
   } else {
     missingInfo.push("No clear customer action was found in the retrieved text.");
     facts.push({ kind: "customer-path", fact: "No clear customer action was found in the retrieved public text.", implication: "Missing action text is an evidence limit, not proof of a business problem.", ownerQuestion: "What customer action should visitors take first?", opportunity: false, sourceUrl: url, observedAt: retrievedAt });
+  }
+  const rawLower = raw.toLowerCase();
+  const formLike = /<form\b/i.test(rawLower) || /\bname\s*=\s*["'](?:name|email|message)["']/.test(rawLower);
+  const asksServiceType = /service\s*type|type\s+of\s+service|project\s*type|job\s*type|qualification\s+question/.test(lower);
+  if (formLike && /name|email|message/.test(rawLower) && !asksServiceType) {
+    facts.push({
+      kind: "customer-path",
+      fact: "The retrieved contact form asks for name, email and message but does not ask service type or qualification questions.",
+      implication: "A customer may not know whether the job fits the service mix, and the team may have less information for prioritizing replies; business impact is unverified.",
+      ownerQuestion: "Would service-type and qualification questions help you respond faster without adding friction?",
+      opportunity: true,
+      sourceUrl: url,
+      observedAt: retrievedAt,
+    });
+  }
+  const phoneLedEstimate = /phone-led|phone led|call during normal business hours|call\s+(?:us\s+)?(?:for|to discuss)|phone\s+(?:for|to discuss)/.test(lower) && /estimate|quote|repair/.test(lower);
+  const afterHoursPath = /after-hours|after hours|evening|24\/7|online intake|web intake/.test(lower);
+  if (phoneLedEstimate && !afterHoursPath) {
+    facts.push({
+      kind: "customer-path",
+      fact: "The retrieved estimate path is phone-led, and no clearly visible after-hours intake is present in the retrieved text.",
+      implication: "A customer with an evening repair need may delay the request; business impact is unverified.",
+      ownerQuestion: "Would after-hours intake be useful for your job mix?",
+      opportunity: true,
+      sourceUrl: url,
+      observedAt: retrievedAt,
+    });
+  }
+  const repairAndRemodel = /repair/.test(lower) && /remodel/.test(lower) && /quote|estimate/.test(lower);
+  const distinctQuotePaths = /repair\s+quote|remodel\s+quote|repair\s+estimate|remodel\s+estimate|choose\s+repair|choose\s+remodel/.test(lower);
+  if (repairAndRemodel && !distinctQuotePaths) {
+    facts.push({
+      kind: "customer-path",
+      fact: "The retrieved text mentions repairs and remodels, but separate quote paths for repairs and remodels are not clearly visible.",
+      implication: "A customer may be unsure which path fits a small repair versus a remodel; business impact is unverified.",
+      ownerQuestion: "Would separate repair and remodel quote paths make inquiries clearer?",
+      opportunity: true,
+      sourceUrl: url,
+      observedAt: retrievedAt,
+    });
   }
   if (events) facts.push({ kind: "context", fact: "The retrieved page lists events or activities.", implication: "Events are context only and do not by themselves establish a supported opportunity.", ownerQuestion: "Which customer action matters most this month?", opportunity: false, sourceUrl: url, observedAt: retrievedAt });
   return {
@@ -419,6 +469,7 @@ const exportedApi = {
   normalizeProspectRow,
   normalizeUrl,
   normalizeDomain,
+  nonRetrievableDemoUrl,
   parseRobotsTxt,
   robotsAllows,
   extractSameOriginResearchLinks,
@@ -441,6 +492,7 @@ export {
   normalizeProspectRow,
   normalizeUrl,
   normalizeDomain,
+  nonRetrievableDemoUrl,
   parseRobotsTxt,
   robotsAllows,
   extractSameOriginResearchLinks,

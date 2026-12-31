@@ -35,7 +35,9 @@
     "pilot": "node scripts/pilot-check.cjs",
     "pilot:check": "node scripts/pilot-check.cjs",
     "verify:m51": "node scripts/verify-m51-supervised.cjs",
-    "verify:m53": "node scripts/verify-m53-adapters.cjs"
+    "verify:m53": "node scripts/verify-m53-adapters.cjs",
+    "verify:m54": "node scripts/verify-m54-live-quality.cjs",
+    "compare:m54": "node scripts/check-m54-qwen-comparison.cjs"
   },
   "eslintConfig": {
     "extends": [

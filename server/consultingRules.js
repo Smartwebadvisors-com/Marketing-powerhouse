@@ -24,7 +24,7 @@ function hasIntentEvidence(input = {}) {
 
 function hasRouteOpportunity(input = {}) {
   const text = textOf(input);
-  return /buried|below|hidden|miss|unclear|hard to find|contact step|estimate action|next step/.test(text) && /contact|request|estimate|quote|booking|consult/.test(text);
+  return /buried|below|hidden|unclear|hard to find|missing (?:customer )?(?:action|step|button|link|cta)|contact step|estimate action|next step/.test(text) && /contact|request|estimate|quote|booking|consult/.test(text);
 }
 
 function hasOwnerMeasurementEvidence(input = {}) {
@@ -40,6 +40,21 @@ function hasSchedulingAccessPattern(input = {}) {
 function hasAttachmentChannelPattern(input = {}) {
   const text = textOf(input);
   return hasOwnerMeasurementEvidence(input) && /photo|attachment|upload/i.test(text) && /required|trouble|last seen|exit/i.test(text) && /form|mobile|submission|online|web/.test(text) && /phone|call/.test(text);
+}
+
+function hasServiceQualificationPattern(input = {}) {
+  const text = textOf(input);
+  return /does not ask service type|service type or qualification|qualification questions/.test(text) && /form|message|contact/.test(text);
+}
+
+function hasAfterHoursIntakePattern(input = {}) {
+  const text = textOf(input);
+  return /after-hours|after hours/.test(text) && /intake|phone-led|phone led|estimate|repair/.test(text);
+}
+
+function hasQuotePathPattern(input = {}) {
+  const text = textOf(input);
+  return /separate quote paths|repairs and remodels|repair and remodel/.test(text) && /quote|estimate/.test(text);
 }
 
 function buildConsultingDecisionRule(input = {}) {
@@ -74,6 +89,48 @@ function buildConsultingDecisionRule(input = {}) {
       },
     };
   }
+  if (hasServiceQualificationPattern(input)) {
+    return {
+      type: "service-qualification-intake",
+      observations,
+      customerAction: "service-type selection",
+      unknowns: [...new Set(["Whether service-type detail improves qualification without reducing completion", "Whether an added input creates friction", ...(Array.isArray(baseline.unknowns) ? baseline.unknowns.map(String) : [])])].slice(0, 5),
+      diagnosticStep: {
+        step: "Before changing placement or wording, test the existing contact form route on a phone without submitting, then prototype a concise service-type selector with Other.",
+        decisionIfFails: "Missing route: improve visibility first; blocked route: repair the first obstacle before judging the selector, and remove prototype friction if completion falls.",
+        decisionIfWorks: "Working route: compare route clicks, completed inquiries and qualified requests over 30 days with the prior baseline, then check abandonment or shorter messages for added friction.",
+        learn: "whether visibility/access repair, service-type qualification or completion friction should be addressed first",
+      },
+    };
+  }
+  if (hasAfterHoursIntakePattern(input)) {
+    return {
+      type: "after-hours-intake",
+      observations,
+      customerAction: "after-hours estimate intake",
+      unknowns: [...new Set(["Whether after-hours intake creates completed qualified requests or only shifts timing/channel", "Whether customers prefer phone contact during business hours", ...(Array.isArray(baseline.unknowns) ? baseline.unknowns.map(String) : [])])].slice(0, 5),
+      diagnosticStep: {
+        step: "Before changing placement or wording, test the existing estimate contact route on a phone without submitting, then prototype a simple after-hours intake path with response expectations.",
+        decisionIfFails: "Missing route: improve visibility first; blocked route: repair the first obstacle before judging after-hours demand, and pause the intake path if it creates misleading expectations.",
+        decisionIfWorks: "Working route: compare route clicks, completed qualified requests and after-hours starts over 30 days with the prior baseline, checking completion friction before keeping the test.",
+        learn: "whether visibility/access repair, after-hours qualification demand or phone preference should be addressed first",
+      },
+    };
+  }
+  if (hasQuotePathPattern(input)) {
+    return {
+      type: "repair-remodel-quote-paths",
+      observations,
+      customerAction: "repair or remodel quote selection",
+      unknowns: [...new Set(["Whether distinct quote paths clarify fit or add unnecessary choice friction", "Whether one shared quote path is simpler for customers", ...(Array.isArray(baseline.unknowns) ? baseline.unknowns.map(String) : [])])].slice(0, 5),
+      diagnosticStep: {
+        step: "Before changing placement or wording, test the existing quote route on a phone without submitting, then prototype distinct repair and remodel quote paths with an unsure fallback.",
+        decisionIfFails: "Missing route: improve visibility first; blocked route: repair the first obstacle before judging separate quote paths, and remove extra choice friction if completion falls.",
+        decisionIfWorks: "Working route: compare route clicks, completed qualified requests and quote-path completion over 30 days with the prior baseline, checking whether the extra choice adds friction.",
+        learn: "whether visibility/access repair, quote-path qualification or completion friction should be addressed first",
+      },
+    };
+  }
   if (hasRouteOpportunity(input)) {
     const action = inferCustomerAction(input);
     return {
@@ -92,4 +149,4 @@ function buildConsultingDecisionRule(input = {}) {
   return null;
 }
 
-module.exports = { buildConsultingDecisionRule, inferCustomerAction };
+module.exports = { buildConsultingDecisionRule, inferCustomerAction, hasServiceQualificationPattern, hasAfterHoursIntakePattern, hasQuotePathPattern };

@@ -646,6 +646,15 @@ function launchReadinessReport() {
   };
 }
 
+function modelPlainEnglish(mpResult = {}) {
+  if (mpResult.outputValidated && mpResult.contributionUsed) return "A loopback model response executed, passed validation and supplied an accepted contribution for this assessment; review the quality metadata before relying on it.";
+  if (mpResult.outputValidated && mpResult.abstention) return "A loopback model response executed and validly abstained because it found insufficient evidence or no improvement; the evidence-backed baseline was used.";
+  if (mpResult.outputValidated) return "A loopback model response executed and passed validation but did not add client-visible value; the evidence-backed baseline was used.";
+  if (mpResult.modelReview?.modelExecuted) return "A loopback model response executed but failed validation for this assessment; the evidence-backed baseline was preserved.";
+  if (mpResult.modelReview?.modelAttempted) return "A loopback model was attempted for this assessment but did not produce usable execution; the evidence-backed baseline was preserved.";
+  return mpResult.adapter?.plainEnglish || "No verified local model execution is available; the evidence-backed baseline was used.";
+}
+
 function mountBizdev(app) {
   app.use("/api/bizdev", requireBizdevAuth);
 
@@ -930,13 +939,7 @@ function mountBizdev(app) {
           contributionUsed: mpResult.contributionUsed === true,
           abstention: mpResult.abstention === true,
           fallbackUsed: mpResult.fallbackUsed === true,
-          plainEnglish: mpResult.executedInference
-            ? "A loopback model response executed and passed validation for this assessment; review the quality metadata before relying on it."
-            : mpResult.modelReview?.modelExecuted
-              ? "A loopback model response executed but failed validation for this assessment; the evidence-backed baseline was preserved."
-              : mpResult.modelReview?.modelAttempted
-                ? "A loopback model was attempted for this assessment but did not produce usable execution; the evidence-backed baseline was preserved."
-                : mpResult.adapter.plainEnglish,
+          plainEnglish: modelPlainEnglish(mpResult),
           dependencyNeeded: mpResult.adapter.dependencyNeeded,
           synthesisMode: mpResult.output?.workflowBasis || "unavailable",
           qualityGate: mpResult.output?.qualityGate || null,
@@ -1369,6 +1372,7 @@ module.exports = {
   VERSION,
   launchReadinessReport,
   backupStats,
+  modelPlainEnglish,
   dataPath,
   storageMode,
 };

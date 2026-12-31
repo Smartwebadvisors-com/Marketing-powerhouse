@@ -342,4 +342,38 @@ describe('Milestone 4.4 live research pilot regressions', () => {
     const links = core.extractSameOriginResearchLinks('<a href="/contact">Contact</a><a href="/login">Login</a><a href="https://other.example/contact">Offsite</a><form action="/submit"></form>', 'http://127.0.0.1:43981/home', 5);
     expect(links).toEqual(['http://127.0.0.1:43981/contact']);
   });
+
+  test('fictional .example websites are skipped up front without queueing retry jobs', async () => {
+    const state = seedDemoState();
+    const inline = 'name,industry,servicearea,website,email,fact,observedat\nKeystone Detail Services,Handyman,Allentown PA,https://keystone-detail.example,owner@keystone-detail.example,Manual observation only.,2026-12-30';
+    const config = {
+      enabled: true,
+      operatorApproved: true,
+      targetIndustries: ['Handyman'],
+      serviceArea: 'Allentown PA',
+      retrieveWebsites: true,
+      maxRowsPerSource: 3,
+      approvedSources: [{ id: 'manual', label: 'Manual rows', type: 'manual-csv', format: 'csv', inlineContent: inline, enabled: true, permissionConfirmed: true, operatorApproved: true, retrieveWebsites: true }],
+    };
+    const preview = await prospect.previewProspectDiscovery(state, { config }, NOW);
+    expect(preview.rows).toHaveLength(1);
+    expect(preview.rows[0].websiteRetrievalStatus).toBe('skipped-demo-domain');
+    expect(preview.rows[0].missingInfo.join(' ')).toMatch(/not retrieved in the private pilot/);
+    expect(preview.queuedJobs).toHaveLength(0);
+    expect(createQueueAccess().read().jobs.filter((job) => job.type === "prospect-website-evidence")).toHaveLength(0);
+  });
+
+  test('fixture extraction identifies service qualification, after-hours intake and quote-path evidence without inventing visibility problems', () => {
+    const { fixtureSites } = require('../server/demoFixtures');
+    const base = 'http://127.0.0.1:3001';
+    const pages = fixtureSites(base);
+    const keystone = core.extractWebsiteEvidence(pages['keystone/contact'], `${base}/keystone/contact`, NOW);
+    expect(keystone.facts.map((item) => item.fact).join(' ')).toMatch(/does not ask service type or qualification questions/);
+    expect(keystone.facts.map((item) => item.fact).join(' ')).not.toMatch(/below several long sections/);
+    const steady = core.extractWebsiteEvidence(pages['steady/contact'], `${base}/steady/contact`, NOW);
+    expect(steady.facts.map((item) => item.fact).join(' ')).toMatch(/no clearly visible after-hours intake/);
+    const smallFix = core.extractWebsiteEvidence(pages['smallfix/contact'], `${base}/smallfix/contact`, NOW);
+    expect(smallFix.facts.map((item) => item.fact).join(' ')).toMatch(/separate quote paths for repairs and remodels are not clearly visible/);
+  });
+
 });

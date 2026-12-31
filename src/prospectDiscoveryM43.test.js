@@ -276,7 +276,7 @@ describe('Milestone 4.3 prospect discovery connectors', () => {
   test('website retrieval jobs dedupe within a day but permit dated refresh', async () => {
     const state = workspace();
     const config = manualConfig([
-      'name,industry,servicearea,website,email,fact,observedat\nRefresh Co,Home Services,Demo County,refreshco.example,owner@refreshco.example,Directory factual listing with service details,',
+      'name,industry,servicearea,website,email,fact,observedat\nRefresh Co,Home Services,Demo County,http://127.0.0.1:43981/refreshco,owner@refreshco.example,Directory factual listing with service details,',
     ]);
     config.retrieveWebsites = true;
     config.approvedSources[0].retrieveWebsites = true;

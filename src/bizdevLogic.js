@@ -753,7 +753,8 @@ export function classifyEvidence(evidence) {
   const missingOrNegativeObservation = /no clear customer action|missing action text|insufficient evidence|missing evidence|does not show enough evidence/.test(text);
   if (/asked|requested|request.*review|inbound/.test(text)) aspects.push("intent");
   if (!missingOrNegativeObservation && (/below|buried|miss|missing|quiet|hard|difficult|unclear|slow|confusing|not notice/.test(text) || prospectSourcesCore.supportedOpportunityText(text))) aspects.push("opportunity");
-  if (!missingOrNegativeObservation && /explains|publishes|visible|clear|specific|proof|strength|works/.test(text)) aspects.push("strength");
+  const negatedClarity = /no clearly visible|not clearly visible|not visible|no clear|unclear|hard to find|difficult to find/.test(text);
+  if (!missingOrNegativeObservation && !negatedClarity && /explains|publishes|visible|clear|specific|proof|strength|works/.test(text)) aspects.push("strength");
   if (!aspects.length) aspects.push("context");
   const evidenceType = status === "observed" ? "observed" : status === "owner-reported" ? "owner-reported" : status === "calculated" ? "calculated" : status === "hypothetical" ? "hypothetical" : "unavailable";
   const reasons = [];
@@ -775,6 +776,19 @@ export function classifyEvidence(evidence) {
   };
 }
 
+function opportunitySentenceFromFact(fact) {
+  const sentence = String(fact || "").trim().replace(/\s+/g, " ");
+  if (!sentence) return "";
+  const parts = sentence.split(/\s+but\s+/i);
+  if (parts.length < 2) return sentence;
+  const before = parts[0].trim();
+  const after = parts.slice(1).join(" but ").trim().replace(/\.$/, "");
+  const subject = before.match(/^the\s+(.+?)\s+(?:is|are|was|were|has|have|does|do|asks?|includes?|offers?|mentions?|shows?)\b/i)?.[1];
+  if (/^the\s+/i.test(after)) return `${after.replace(/^./, (char) => char.toUpperCase())}.`;
+  if (subject && /^(?:is|are|was|were|has|have|does|do)\b/i.test(after)) return `The ${subject} ${after}.`;
+  return sentence;
+}
+
 function evidenceInsights(evidence) {
   const text = `${evidence.fact || ""} ${evidence.implication || ""}`;
   const analysis = classifyEvidence(evidence);
@@ -783,12 +797,45 @@ function evidenceInsights(evidence) {
   const strength = findingEligible && analysis.aspects.includes("strength")
     ? (/explains? ([^.;]+)/i.test(text) ? `The page clearly explains ${text.match(/explains? ([^.;]+)/i)[1].split(/\s+but\s+/i)[0]}.` : evidence.fact)
     : "";
-  const opportunityClause = String(evidence.fact || "").split(/\s+but\s+/i)[1]?.trim().replace(/^the\s+/i, "");
-  const opportunity = findingEligible && analysis.aspects.includes("opportunity") ? (opportunityClause ? `The ${opportunityClause.replace(/\.$/, "")}.` : evidence.fact) : "";
+  const opportunity = findingEligible && analysis.aspects.includes("opportunity") ? opportunitySentenceFromFact(evidence.fact) : "";
   const isEstimatePath = /estimate|quote|remodel|project/.test(lower);
   const isContactPath = /contact|call|request|booking|form|estimate|quote/.test(lower);
+  const serviceQualificationGap = /does not ask service type|service type or qualification|qualification questions/.test(lower) && /form|message|contact/.test(lower);
+  const afterHoursGap = /after-hours|after hours/.test(lower) && /intake|phone-led|phone led|estimate|repair/.test(lower);
+  const quotePathGap = /separate quote paths|repairs and remodels|repair and remodel/.test(lower) && /quote|estimate/.test(lower);
+  const visibilityProblem = /below several long sections|buried|hidden|hard to find|low visibility|not visible|difficult to find/.test(lower);
   let action = null;
-  if (findingEligible && analysis.aspects.includes("opportunity") && isEstimatePath && isContactPath) {
+  if (findingEligible && analysis.aspects.includes("opportunity") && serviceQualificationGap) {
+    action = {
+      title: "Test a service-type selector",
+      description: "Add a concise service-type selector with an “Other” option before the message box. Keep it optional at first if completion drops, and use the answers only to route or prioritize replies.",
+      measure: "For 30 days, compare completed inquiries and qualified inquiries with the prior 30 days. Check abandonment or shorter messages for added friction before keeping or expanding the test.",
+      hypotheses: [
+        "A service-type selector may make inquiries easier to qualify without reducing completion.",
+        "Alternatively, the added input may create friction; compare completion before treating it as an improvement.",
+      ],
+    };
+  } else if (findingEligible && analysis.aspects.includes("opportunity") && afterHoursGap) {
+    action = {
+      title: "Test an after-hours intake path",
+      description: "Add a simple after-hours request path that tells customers when to expect a reply. Do not imply immediate emergency response unless the owner confirms it.",
+      measure: "For 30 days, compare after-hours starts, completed requests and qualified inquiries with the prior baseline. Check whether customers abandon the added path before treating it as useful.",
+      hypotheses: [
+        "After-hours intake may capture requests that would otherwise wait.",
+        "Alternatively, customers may prefer phone contact during business hours; measure completion rather than assuming demand.",
+      ],
+    };
+  } else if (findingEligible && analysis.aspects.includes("opportunity") && quotePathGap) {
+    action = {
+      title: "Test distinct repair and remodel quote paths",
+      description: "Offer clearly labeled repair and remodel quote choices, each with only the questions needed for that type of work and a shared fallback for unsure customers.",
+      measure: "For 30 days, compare completed quote requests and qualified inquiries by path with the prior baseline. Check whether the extra choice adds friction before keeping it.",
+      hypotheses: [
+        "Distinct quote paths may make the right inquiry clearer.",
+        "Alternatively, one simpler quote path may perform better; compare completion and qualification rather than assuming confusion.",
+      ],
+    };
+  } else if (findingEligible && analysis.aspects.includes("opportunity") && visibilityProblem && isEstimatePath && isContactPath) {
     const serviceLabel = /remodel/.test(lower) ? "Remodeling Estimate" : "Estimate";
     action = {
       title: `Make the ${serviceLabel.toLowerCase()} action prominent`,
@@ -799,7 +846,7 @@ function evidenceInsights(evidence) {
         "Track inquiry to appointment to estimate to job won before attributing any result to the page change.",
       ],
     };
-  } else if (findingEligible && analysis.aspects.includes("opportunity") && isContactPath) {
+  } else if (findingEligible && analysis.aspects.includes("opportunity") && visibilityProblem && isContactPath) {
     action = {
       title: "Make the customer next step easier to find",
       description: "Move the clearest contact or request action near the top of the first screen and label it in the customer’s words.",
@@ -1084,7 +1131,7 @@ export function synthesizeEvidenceRecords(evidenceItems = []) {
       hypothesis: "Limited booking availability may push some interested customers toward phone contact or prevent completion.",
       alternative: "Phone bookings may instead reflect customer preference or demand that would never have completed online.",
       test: "Before changing reply copy or buying leads, test one clearly labeled after-work booking option for a small period.",
-      metric: "Compare unique bookings per inquiry across web and phone by source with deduplication; separate incremental bookings from channel shifts and do not claim causality.",
+      metric: "For 30 days, compare unique bookings per inquiry across web and phone; separate incremental bookings from channel shifts. Dedupe by source; do not claim causality.",
       answerDependentChange: "If unique bookings increase, consider expanding availability; if bookings only shift channels, keep the reply copy and improve measurement instead.",
       evidenceSummary,
       timeWindows,
@@ -1101,7 +1148,7 @@ export function synthesizeEvidenceRecords(evidenceItems = []) {
       hypothesis: "The required attachment step may cause some customers to continue by phone rather than complete online.",
       alternative: "Callers may be different customers or may simply prefer phone contact, so online exits cannot be counted as losses.",
       test: "If the mobile route otherwise works, run a small test that lets customers submit first and add photos later.",
-      metric: "Measure unique qualified appointments across phone and web with source and deduplication; do not add unlinked cohorts together.",
+      metric: "For 30 days, compare unique qualified appointments across phone and web; do not add unlinked cohorts together. Dedupe by source.",
       answerDependentChange: "If unique qualified appointments rise without weakening qualification, continue carefully; if volume only shifts channels, keep the existing route and fix measurement first.",
       evidenceSummary,
       timeWindows,

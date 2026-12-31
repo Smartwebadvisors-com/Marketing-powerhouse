@@ -160,7 +160,11 @@ export function outreachEligibility(state, message, now = isoNow(), adapters = n
 }
 
 function withComplianceFooter(body) {
-  return `${body}\n\nIf this is not useful, reply “no” or “unsubscribe” and I will stop. Consent, opt-outs and replies are checked before every step.`;
+  const text = String(body || "");
+  const optOutSentence = "If this is not useful, reply “no” or “unsubscribe” and I will stop.";
+  const hasOptOut = /reply\s+[“"]?no[”"]?\s+or\s+[“"]?unsubscribe/i.test(text);
+  const base = hasOptOut ? text : `${text}\n\n${optOutSentence}`;
+  return /checked before every step/i.test(base) ? base : `${base} Consent, opt-outs and replies are checked before every step.`;
 }
 
 function outreachCopy(state, org, evidence, step) {

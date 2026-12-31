@@ -14,6 +14,7 @@ const { mountVideoFleet } = require('./server/videoFleet');
 const { mountCampaigns } = require('./server/campaigns');
 const { mountUploads, mountUploadsDelete } = require('./server/uploads');
 const { mountBrandAudit } = require('./server/brandAudit');
+const { mountDemoFixtures } = require('./server/demoFixtures');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -21,6 +22,7 @@ app.set('trust proxy', 1);
 mountHealth(app);
 mountStudio(app);
 mountPilotSafety(app);
+mountDemoFixtures(app);
 mountBizdev(app);
 mountFleetAi(app);
 mountPublicBizdev(app);

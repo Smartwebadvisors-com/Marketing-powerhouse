@@ -431,20 +431,20 @@ function pdfCompact(data) {
 function pdfBlockRhythm(data, block) {
   if (data.type === "paid") return { lineGap: 2.7, after: block.kind === "bullet" ? 4.5 : 5.5 };
   const compact = pdfCompact(data);
-  return { lineGap: compact ? 1.6 : 3.2, after: block.kind === "bullet" ? (compact ? 1.2 : 6) : (compact ? 2 : 7) };
+  return { lineGap: compact ? 1.2 : 3.2, after: block.kind === "bullet" ? (compact ? 0.8 : 6) : (compact ? 1.4 : 7) };
 }
 
 function pdfMeasureBlock(doc, block, width, data) {
   const compact = pdfCompact(data);
   const rhythm = pdfBlockRhythm(data, block);
-  const size = data.type === "complimentary" ? (compact ? 9.8 : 10.9) : 10.4;
+  const size = data.type === "complimentary" ? (compact ? 9.5 : 10.9) : 10.4;
   return pdfMeasureText(doc, pdfBlockText(block), { width, size, bold: block.kind === "emphasis", lineGap: rhythm.lineGap }) + rhythm.after;
 }
 
 function pdfWriteBlock(doc, block, x, width, data) {
   const compact = pdfCompact(data);
   const rhythm = pdfBlockRhythm(data, block);
-  const size = data.type === "complimentary" ? (compact ? 9.8 : 10.9) : 10.4;
+  const size = data.type === "complimentary" ? (compact ? 9.5 : 10.9) : 10.4;
   const isEmphasis = block.kind === "emphasis";
   pdfWriteText(doc, pdfBlockText(block), {
     x,
@@ -678,7 +678,7 @@ function pdfWriteHeader(doc, data) {
 function buildPdfBuffer(assessment) {
   const data = clientPayload(assessment);
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "LETTER", bufferPages: true, margins: { top: 42, bottom: 52, left: 58, right: 58 }, info: { Title: data.clientDocument.title, Author: "Smart Web Advisors" } });
+    const doc = new PDFDocument({ size: "LETTER", bufferPages: true, margins: { top: 34, bottom: 42, left: 50, right: 50 }, info: { Title: data.clientDocument.title, Author: "Smart Web Advisors" } });
     const fonts = unicodeFontPaths();
     doc._swaUnicodeReady = Boolean(fonts);
     if (fonts) {

@@ -586,7 +586,7 @@ ${selectionExample}
 {"decisionInsight":{"abstention":{"abstentionReasonId":"N1"}}}`}
 
 Return JSON only matching the narrow schema. Do not return workflow coverage, rewritten recommendations, report prose, consultation links or protected baseline fields.
-${retryFeedback ? `The previous narrow contribution failed these exact quality checks; correct only the failed fields in this contribution without changing correct fields or the evidence: ${retryFeedback}` : ""}`;
+${retryFeedback ? `The previous narrow contribution failed these exact quality checks; correct only the failed fields in this contribution without changing correct fields or the evidence. Preserve practical implementation, the measurement window, comparison baseline, friction check and opposing actions where the evidence supports them: ${retryFeedback}` : ""}`;
 }
 
 function evidenceRefsOrDefault(input, refs = []) {
@@ -678,6 +678,45 @@ function decisionOptionTemplates(input = {}) {
       secondAction: "simplify the first completion step",
     });
   }
+  const addServiceQualification = !intakeOnly && /does not ask service type|service type or qualification|qualification questions/.test(evidenceText) && /form|message|contact/.test(evidenceText);
+  if (addServiceQualification) {
+    templates.push({
+      key: "service-qualification",
+      unresolvedDecision: "Whether service-type detail improves qualification without creating completion friction",
+      evidenceRef: matchingDecisionEvidenceIds(input, /service type|qualification questions|form|message|contact/i).join(";"),
+      hypothesis: "A concise service-type selector may make inquiries easier to qualify.",
+      alternativeExplanation: "Alternatively, the added input could create friction without improving qualification.",
+      questionOrTest: "Test a service-type selector with Other and compare completed inquiries with qualified requests over 30 days.",
+      firstAction: "keep or refine the selector when completion holds and qualification improves",
+      secondAction: "remove or reduce the added input when friction rises without qualification benefit",
+    });
+  }
+  const addAfterHoursIntake = !intakeOnly && /after-hours|after hours/.test(evidenceText) && /intake|phone-led|phone led|estimate|repair/.test(evidenceText);
+  if (addAfterHoursIntake) {
+    templates.push({
+      key: "after-hours-intake",
+      unresolvedDecision: "Whether after-hours intake captures qualified demand or merely shifts existing phone demand",
+      evidenceRef: matchingDecisionEvidenceIds(input, /after-hours|after hours|phone|estimate|repair|intake/i).join(";"),
+      hypothesis: "A simple after-hours intake path may capture repair requests that would otherwise wait.",
+      alternativeExplanation: "Alternatively, customers may prefer phone contact during business hours or only shift timing.",
+      questionOrTest: "Test an after-hours intake path and compare completed qualified requests with after-hours starts over 30 days.",
+      firstAction: "keep the intake path when completed qualified requests rise without added friction",
+      secondAction: "pause the path and measure phone preference when it only shifts or obstructs requests",
+    });
+  }
+  const addQuotePathFit = !intakeOnly && /separate quote paths|repairs and remodels|repair and remodel/.test(evidenceText) && /quote|estimate/.test(evidenceText);
+  if (addQuotePathFit) {
+    templates.push({
+      key: "quote-path-fit",
+      unresolvedDecision: "Whether distinct repair and remodel quote paths clarify fit or add choice friction",
+      evidenceRef: matchingDecisionEvidenceIds(input, /separate quote paths|repairs and remodels|repair and remodel|quote|estimate/i).join(";"),
+      hypothesis: "Distinct quote paths may help customers choose the right repair or remodel inquiry.",
+      alternativeExplanation: "Alternatively, one shared quote path could be simpler and avoid unnecessary choice friction.",
+      questionOrTest: "Test distinct repair and remodel quote paths and compare completed qualified requests with path completion over 30 days.",
+      firstAction: "keep distinct paths when completion holds and qualified inquiries become clearer",
+      secondAction: "return to one simpler quote path when added choice creates friction",
+    });
+  }
   return templates.filter((item) => item.evidenceRef);
 }
 
@@ -699,6 +738,9 @@ function decisionOptionCoveredByBaseline(option, input = {}) {
   const report = `${consultingBaselineText(input)} ${JSON.stringify(rule?.intakeSupport || {})} ${JSON.stringify(rule?.diagnosticStep || {})}`.toLowerCase();
   if (option.key === "unlinked-outcome") return /deduplicat|unlinked|unique/.test(report) && /channel shift|another channel|phone|web/.test(report) && /noncompletion|never have completed|cannot be linked|outcomes are unknown|online exits/.test(report);
   if (option.key === "visibility-completion") return /visib|placement|prominent/.test(report) && /obstacle|drop-off|access/.test(report) && /route clicks|completed qualified|completed requests/.test(report);
+  if (option.key === "service-qualification") return /service-type|service type/.test(report) && /friction/.test(report) && /30\s*days/.test(report) && /qualified/.test(report);
+  if (option.key === "after-hours-intake") return /after-hours|after hours/.test(report) && /friction|phone preference/.test(report) && /30\s*days/.test(report) && /qualified/.test(report);
+  if (option.key === "quote-path-fit") return /repair|remodel/.test(report) && /friction/.test(report) && /30\s*days/.test(report) && /qualified/.test(report);
   if (option.key === "route-channel") return /phone|channel/.test(report) && /deduplicat|unlinked|unique/.test(report) && /completion|appointment/.test(report);
   if (option.key === "availability-preference") return /availability|after-work|slot/.test(report) && /phone|preference/.test(report) && /deduplicat|channel shift/.test(report);
   if (option.key === "reply-next-step") return input.consultingBaseline?.intakeOnly === true || (/first reply|next step/.test(report) && /clarify|revise/.test(report));
@@ -711,6 +753,7 @@ function decisionOptionCatalog(input = {}) {
     if (decisionOptionCoveredByBaseline(template, input)) return false;
     const errors = [];
     validateDecisionInsight({ decisionInsight: renderDecisionOption(template) }, input, errors);
+    if (errors.length && process.env.MP_DEBUG_DECISION_OPTIONS === "1") console.error(`decision option ${template.key} rejected: ${errors.join("; ")}`);
     return errors.length === 0;
   });
   const options = validTemplates.map((template, index) => {
@@ -949,11 +992,14 @@ function validateInferenceOutput(output, evidence, input = {}) {
         if (!String(support[field] || "").trim()) errors.push(`intakeSupport.${field} is required`);
       });
     } else {
+      const diagnosticRule = buildConsultingDecisionRule(input);
       const diagnostic = output?.diagnosticStep;
-      if (!diagnostic || typeof diagnostic !== "object" || Array.isArray(diagnostic)) errors.push("diagnosticStep structured object is required");
-      else ["step", "decisionIfFails", "decisionIfWorks", "learn"].forEach((field) => {
-        if (!String(diagnostic[field] || "").trim()) errors.push(`diagnosticStep.${field} is required`);
-      });
+      if (diagnosticRule?.diagnosticStep || diagnostic) {
+        if (!diagnostic || typeof diagnostic !== "object" || Array.isArray(diagnostic)) errors.push("diagnosticStep structured object is required when route evidence supports one");
+        else ["step", "decisionIfFails", "decisionIfWorks", "learn"].forEach((field) => {
+          if (!String(diagnostic[field] || "").trim()) errors.push(`diagnosticStep.${field} is required`);
+        });
+      }
     }
   }
   const text = JSON.stringify(output);
@@ -967,7 +1013,7 @@ function normalizedWords(text) {
 
 function significantTokens(text, limit = 14) {
   const stop = new Set(["about", "after", "before", "their", "there", "which", "while", "would", "could", "should", "owner", "business", "existing", "relevant", "change", "evidence", "review", "baseline"]);
-  const tokens = normalizedWords(text).filter((word) => word.length > 4 && !stop.has(word));
+  const tokens = normalizedWords(text).flatMap((word) => word.includes("-") ? [word, ...word.split("-")] : [word]).filter((word) => word.length > 4 && !stop.has(word));
   return limit > 0 ? tokens.slice(0, limit) : tokens;
 }
 
@@ -1334,7 +1380,8 @@ function validateDecisionInsight(output, input, errors) {
   if (normalizedWords(hypothesis).join(" ") === normalizedWords(alternative).join(" ") || (tokenOverlapRatio(hypothesis, alternative) > 0.9 && tokenOverlapRatio(alternative, hypothesis) > 0.9)) errors.push("decisionInsight alternative explanation must differ from the hypothesis");
   if (!/\b(?:ask|test|check|observe|compare|record|try|inspect)\b/i.test(question) || !/\b(?:reply|response|inquiry|customer|route|click|request|channel|phone|step|answer|completion|question|booking|appointment|availability|form|upload|photo|attachment)\b/i.test(question)) errors.push("decisionInsight.questionOrTest must be a concrete discriminating question or small test");
   if (!/\b(?:whether|if|which)\b/i.test(question) && !/\bcompare\b[^.!?]{0,90}\b(?:with|to|against|before|after)\b/i.test(question)) errors.push("decisionInsight.questionOrTest must use whether/if/which or an explicit comparison to distinguish the explanations");
-  if (/\b(?:all|every|several|multiple|many|ten|[2-9]\d*)\b/i.test(question)) errors.push("decisionInsight.questionOrTest must stay small rather than demand excessive evidence");
+  const excessiveEvidenceDemand = /\b(?:all|every|several|multiple|many|ten|[2-9]\d*)\b/i.test(question.replace(/\b(?:7|14|30)\s+days?\b/gi, ""));
+  if (excessiveEvidenceDemand) errors.push("decisionInsight.questionOrTest must stay small rather than demand excessive evidence");
   if (/\b(?:personal|email address|phone number|customer name)\b/i.test(question) && !/redact|remove|without personal/i.test(question)) errors.push("decisionInsight.questionOrTest must preserve privacy when customer details are involved");
   if (!/\bif\b/i.test(change) || !answerBranchesAreDistinct(change)) {
     errors.push("decisionInsight.answerDependentChange must use two materially different next actions for opposite answers");
@@ -1533,13 +1580,19 @@ function clausePolarityMatches(evidenceText, claimText) {
   const claimTokens = new Set(significantTokens(claimText, 0));
   if (!claimTokens.size) return true;
   const clauses = String(evidenceText || "").split(/[.!?\n;]+|\bbut\b|\bhowever\b|\bwhile\b|\bwhereas\b|\band\b/i).map((item) => item.trim()).filter(Boolean);
-  let best = { overlap: 0, negated: false };
+  const normalizedClaim = normalizedWords(claimText).join(" ");
+  if (clauses.some((clause) => normalizedWords(clause).join(" ") === normalizedClaim)) return true;
+  let bestPositive = { overlap: 0 };
+  let bestNegative = { overlap: 0 };
   clauses.forEach((clause) => {
     const clauseTokens = new Set(significantTokens(clause, 0));
     const overlap = [...claimTokens].filter((word) => clauseTokens.has(word)).length;
-    if (overlap > best.overlap) best = { overlap, negated: hasNegation(clause) };
+    const target = hasNegation(clause) ? bestNegative : bestPositive;
+    if (overlap > target.overlap) target.overlap = overlap;
   });
-  return best.overlap === 0 || best.negated === hasNegation(claimText);
+  const bestOverlap = Math.max(bestPositive.overlap, bestNegative.overlap);
+  if (bestOverlap === 0) return true;
+  return hasNegation(claimText) ? bestNegative.overlap >= bestPositive.overlap : bestPositive.overlap >= bestNegative.overlap;
 }
 
 
@@ -1556,11 +1609,15 @@ function supportedByEvidenceOrBaseline(text, input = {}, evidenceIds = []) {
   const evidence = Array.isArray(input.evidence) ? input.evidence : [];
   const cited = evidenceIds.length ? evidence.filter((item) => evidenceIds.includes(item.id)) : evidence;
   const evidenceText = cited.map((item) => `${item.fact || ""} ${item.implication || ""} ${item.ownerQuestion || ""}`).join(" ");
-  const supportText = evidenceText || consultingSupportText(input);
+  const baselineSupportText = consultingSupportText({ ...input, evidence: [] });
+  const supportText = `${evidenceText} ${baselineSupportText}`.trim();
+  const normalizedSupport = normalizedWords(supportText).join(" ");
+  const normalizedClaimText = normalizedWords(text).join(" ");
+  if (normalizedClaimText && normalizedSupport.includes(normalizedClaimText)) return true;
   const support = new Set(significantTokens(supportText, 0));
   const overlap = significantTokens(text, 0).filter((word) => support.has(word));
   const overlapSupported = overlap.length >= 2 || overlap.some((word) => word.length >= 8);
-  return overlapSupported && clausePolarityMatches(evidenceText || supportText, text);
+  return overlapSupported && clausePolarityMatches(supportText, text);
 }
 
 const QUANTITY_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
@@ -1664,7 +1721,8 @@ function evaluateConsultingQuality(output, input = {}) {
   unsupportedClaims(combinedOutput).forEach((finding) => errors.push(`fleet quality gate: ${finding}`));
   if (unsupportedFinancialQuantity(combinedOutput, input)) errors.push("unsupported invented budget, cost, revenue, ROI or financial quantity detected");
   if (input.assessmentType !== "paid" && baseline.intakeOnly) validateIntakeDecisionSupport(output, input, errors);
-  if (input.assessmentType !== "paid" && !baseline.intakeOnly) validateDiagnosticStep(output, input, errors);
+  const applicableDiagnosticRule = input.assessmentType !== "paid" && !baseline.intakeOnly ? buildConsultingDecisionRule(input) : null;
+  if (input.assessmentType !== "paid" && !baseline.intakeOnly && (output?.diagnosticStep || applicableDiagnosticRule?.diagnosticStep)) validateDiagnosticStep(output, input, errors);
   if (output?.decisionInsight) validateDecisionInsight(output, input, errors);
   (output?.evidenceFindings || []).forEach((item) => {
     if (String(item?.text || "").trim() && !supportedByEvidenceOrBaseline(item.text, input, Array.isArray(item.evidenceIds) ? item.evidenceIds.map(String) : [])) errors.push("unsupported claim detected in evidence finding");
@@ -1686,12 +1744,18 @@ function evaluateConsultingQuality(output, input = {}) {
     if (!ownerMeasurementBaseline && /compare|baseline|history|previous/.test(text)) errors.push("interest-only output invents a comparison, history or baseline");
   } else if (action?.description) {
     const candidateAction = `${recommendation.title || ""} ${recommendation.description || ""}`;
+    const evidenceCollectionOnly = /collect missing evidence|request the missing|confirm the decision/i.test(`${action.title || ""} ${action.description || ""}`) && /no customer-facing measurement/i.test(String(action.measure || ""));
     const phrases = quotedPhrases(action.description);
     if (phrases.length && !phrases.some((phrase) => candidateAction.toLowerCase().includes(phrase))) errors.push("action specificity drift: required quoted customer action is missing");
     if (tokenOverlapRatio(`${action.title || ""} ${action.description}`, candidateAction) < 0.3) errors.push("action specificity drift: model output does not preserve the evidence-backed action");
     errors.push(...measureDriftErrors(action.measure, recommendation.measure));
-    if (!/record|track|link|place|position|source|status|test|button|page/.test(candidateAction.toLowerCase())) errors.push("recommendation lacks a practical implementation or tracking detail");
-    if (!(recommendation.hypotheses || []).length && !/verify|confirm|signal|not proof|before treating|if flat|if quality/.test(String(recommendation.measure || "").toLowerCase())) errors.push("uncertainty or hypothesis separation is missing");
+    if (evidenceCollectionOnly) {
+      if (!/collect|request|confirm|evidence/.test(candidateAction.toLowerCase())) errors.push("evidence-collection fallback must preserve the missing-evidence action");
+      if (/increase|more qualified|revenue|sales|conversion lift/i.test(String(recommendation.measure || ""))) errors.push("evidence-collection fallback must not invent a customer-facing measurement or benefit");
+    } else {
+      if (!/record|track|link|place|position|source|status|test|button|page|selector|intake|path/.test(candidateAction.toLowerCase())) errors.push("recommendation lacks a practical implementation or tracking detail");
+      if (!(recommendation.hypotheses || []).length && !/verify|confirm|signal|not proof|before treating|if flat|if quality|check whether|compare/.test(String(recommendation.measure || "").toLowerCase())) errors.push("uncertainty or hypothesis separation is missing");
+    }
   }
   const before = action
     ? { title: action.title || "", description: action.description || "", measure: action.measure || "" }
@@ -2847,4 +2911,4 @@ async function assess(input = {}) {
   };
 }
 
-module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, evaluateConsultingQuality, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION, condenseNarrowContribution, validateNarrowContribution, normalizedInferenceOutput, decisionOptionCatalog, renderDecisionInsightSelection, CONTRIBUTION_BUDGETS };
+module.exports = { adapterStatus, capabilities, runOperation, assess, checkModelConnection, discoverLocalModels, selectLocalModel, deterministicSynthesis, validateEvidenceContract, validateSynthesisOutput, validateInferenceOutput, evaluateConsultingQuality, supportedByEvidenceOrBaseline, loadSkills, runLocalModelInference, EXPECTED_VERSION, REQUIRED_SKILLS, WORKFLOW_CONTRACT_VERSION, condenseNarrowContribution, validateNarrowContribution, normalizedInferenceOutput, decisionOptionCatalog, renderDecisionInsightSelection, CONTRIBUTION_BUDGETS };
