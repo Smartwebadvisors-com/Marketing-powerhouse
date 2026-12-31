@@ -364,6 +364,8 @@ function stableSourceKey(source, config) {
     id: source.id,
     url: source.url,
     format: source.format,
+    type: source.type,
+    tenant: source.tenant || "",
     contentHash: source.inlineContent ? crypto.createHash("sha256").update(source.inlineContent).digest("hex") : "",
     maxRows: Math.min(source.maxRows, config.maxRowsPerSource),
     retrieveWebsites: source.retrieveWebsites && config.retrieveWebsites,
