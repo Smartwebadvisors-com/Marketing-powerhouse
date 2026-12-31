@@ -241,3 +241,27 @@ test("target validation enforces step order and configured sender identity", asy
   expect(blocked.ok).toBe(false);
   expect(blocked.reason).toBe("configured-sender-mismatch");
 });
+
+test("external SMTP verification fails closed without the separate live transport switch", async () => {
+  const state = workspaceWithApprovedMessage();
+  const previousPilot = process.env.MP_PRIVATE_PILOT;
+  process.env.MP_PRIVATE_PILOT = "0";
+  try {
+    const result = await delivery.verifyTransport(state.workspace, {
+      MP_PRIVATE_PILOT: "0",
+      MP_OUTREACH_DELIVERY_ENABLED: "1",
+      MP_OUTREACH_DELIVERY_ACTIVATION: delivery.ACTIVATION_PHRASE,
+      MP_OUTREACH_TRANSPORT: "smtp",
+      MP_OUTREACH_SMTP_HOST: "smtp.smartwebadvisors.example",
+      MP_OUTREACH_SMTP_PORT: "587",
+      MP_OUTREACH_SMTP_USERNAME: "fictional-user",
+      MP_OUTREACH_SMTP_PASSWORD: "fictional-password",
+      MP_OUTREACH_SENDER_EMAIL: "larry@smartwebadvisors.example",
+      MP_OUTREACH_SENDER_NAME: "Larry",
+    });
+    expect(result).toMatchObject({ ok: false, status: 403, reason: "live-smtp-transport-requires-separate-enablement" });
+  } finally {
+    if (previousPilot === undefined) delete process.env.MP_PRIVATE_PILOT; else process.env.MP_PRIVATE_PILOT = previousPilot;
+  }
+});
+
