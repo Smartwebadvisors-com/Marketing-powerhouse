@@ -104,8 +104,9 @@ describe('scoped live discovery controls', () => {
       Result: [
         { ListingId: 1, DisplayName: 'Ace Example', ListingCategory: 'Handyman & Repair Services', City: 'Allentown', State: 'PA', Website: 'ace.example', ShortDescr: 'Handyman repairs and maintenance.', Email: 'person@example.com', WorkPhone: '555-0100', CategoryUrlName: 'Handyman-Repair-Services', ListingUrlName: 'Ace-Example-1' },
         { ListingId: 2, DisplayName: 'Ace Example', ListingCategory: 'Home Improvement', City: 'Allentown', State: 'PA', Website: 'ace.example', ShortDescr: 'Duplicate category row.', Email: 'person@example.com', WorkPhone: '555-0100' },
+        { ListingId: 3, DisplayName: 'Outside Example', ListingCategory: 'Handyman & Repair Services', City: 'Easton', State: 'PA', Website: 'outside.example', ShortDescr: 'Out-of-territory handyman row that must not enter the scoped pilot.' },
       ],
-    }, { maxRows: 3, targetIndustries: ['handyman'] }, { url: 'https://web.lehighvalleychamber.org/Handyman-Repair-Services' }, '2026-12-31T12:00:00.000Z');
+    }, { maxRows: 3, targetIndustries: ['handyman'], serviceArea: 'Allentown, PA' }, { url: 'https://web.lehighvalleychamber.org/Handyman-Repair-Services' }, '2026-12-31T12:00:00.000Z');
     expect(rows).toHaveLength(1);
     expect(rows[0].email).toBe('');
     expect(rows[0].phone).toBe('');
