@@ -21,6 +21,7 @@ test('standard invitation does not promise a strength without supporting strengt
   const draft = makeDraft(org, evidence, 'standard');
   expect(draft.body).toMatch(/only evidence we can support/);
   expect(draft.body).not.toMatch(/one thing that is already working/);
+  expect(draft.body).toMatch(/reply “no” or “unsubscribe” and I will stop/i);
 });
 
 test('manual operator-observed evidence is not labeled unavailable in the report source trail', () => {

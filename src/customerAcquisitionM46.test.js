@@ -51,6 +51,7 @@ describe('Milestone 4.6 acquisition consent and local-preview regressions', () =
     expect(first.suppressionChecked).toBe(true);
     expect(first.unsubscribeHandling).toMatch(/unsubscribe/);
     expect(first.body).toMatch(/reply “no” or “unsubscribe”/);
+    expect((first.body.match(/reply “no” or “unsubscribe”/g) || []).length).toBe(1);
     expect(first.body).toMatch(/checked before every step/);
     expect(first.body).not.toMatch(/simulation|simulated/i);
   });
@@ -85,6 +86,7 @@ test('all timed follow-up previews include unsubscribe handling before any simul
     expect(state.outreachMessages).toHaveLength(3);
     for (const message of state.outreachMessages) {
       expect(message.body).toMatch(/reply “no” or “unsubscribe”/);
+      expect((message.body.match(/reply “no” or “unsubscribe”/g) || []).length).toBe(1);
       expect(message.status).toBe('draft');
       expect(message.sentAt).toBeUndefined();
     }
