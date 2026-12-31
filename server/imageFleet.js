@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const express = require("express");
+const { zeroPaidAiEnabled, trustedEndpoint } = require("./zeroAiPolicy");
 
 const DEFAULT_WORKERS_FILE = "/root/app/worker-tunnels.json";
 const TEMPLATES_FILE = path.join(__dirname, "promptTemplates.json");
@@ -641,10 +642,13 @@ function buildImg2ImgWorkflow({
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 4000) {
+  if (zeroPaidAiEnabled() && !trustedEndpoint(url).ok) {
+    throw new Error("zero-paid-AI mode blocks unverified fleet media route");
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetch(url, { ...options, redirect: "manual", signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
@@ -1587,10 +1591,13 @@ function mountImageFleet(app) {
       const waitMs = Math.min(Math.max(Number.isFinite(requestedWait) ? requestedWait : 12000, 0), 90000);
 
       if (waitMs > 0) {
-        await Promise.race([
-          workerPromise,
-          new Promise((resolve) => setTimeout(resolve, waitMs)),
-        ]);
+        let waitTimer = null;
+        const waitTimeout = new Promise((resolve) => { waitTimer = setTimeout(resolve, waitMs); });
+        try {
+          await Promise.race([workerPromise, waitTimeout]);
+        } finally {
+          clearTimeout(waitTimer);
+        }
       }
 
       if (job.status === "completed" && job.image) {

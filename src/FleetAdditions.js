@@ -65,12 +65,14 @@ export function FleetDashboard({ onNavigate }) {
   const [data, setData] = useState(null);
   const [imgStatus, setImgStatus] = useState(null);
   const [vidStatus, setVidStatus] = useState(null);
+  const [integrations, setIntegrations] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
 
   useEffect(() => {
     fetch("/api/analytics/summary").then((r) => r.ok ? r.json() : null).then(setData).catch(() => {});
     fetch("/api/image/status").then((r) => r.ok ? r.json() : null).then(setImgStatus).catch(() => {});
     fetch("/api/video/status").then((r) => r.ok ? r.json() : null).then(setVidStatus).catch(() => {});
+    fetch("/api/integrations/status").then((r) => r.ok ? r.json() : null).then(setIntegrations).catch(() => {});
     fetch("/api/campaigns/list").then((r) => r.ok ? r.json() : null).then((d) => {
       if (d && Array.isArray(d.campaigns)) setCampaigns(d.campaigns);
     }).catch(() => {});
@@ -109,7 +111,9 @@ export function FleetDashboard({ onNavigate }) {
               Image lanes {imgStatus.healthyCount}/{imgStatus.totalCount} {imgStatus.healthyCount > 0 ? "online" : "down"}
             </Badge>
           )}
-          <Badge tone="good">LLM mesh lane</Badge>
+          <Badge tone={integrations?.text?.connected ? "good" : ["unverified", "offline"].includes(integrations?.text?.status) ? "danger" : "warn"}>
+            Text AI {integrations?.text?.connected ? "verified self-hosted" : integrations?.text?.status || "unknown"}
+          </Badge>
         </div>
       </div>
 

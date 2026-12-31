@@ -1,0 +1,25 @@
+#!/bin/bash
+# Keep Larry fleet services alive (cron/watchdog). Secrets stay in existing mode-600 files.
+B=/home/lanebot/larry_fleet; L=$B/logs
+PGB=/usr/lib/postgresql/16/bin
+$PGB/pg_isready -q -h 127.0.0.1 -p 55432 || $PGB/pg_ctl -D $B/pg/data -l $B/pg/pg.log start >/dev/null
+pgrep -u lanebot -f '^/home/lanebot/larry_fleet/src/sightline/.venv/bin/python /home/lanebot/larry_fleet/run/sightline_serve.py' >/dev/null || \
+  nohup /home/lanebot/larry_fleet/src/sightline/.venv/bin/python $B/run/sightline_serve.py >> $L/sightline.out 2>&1 &
+pgrep -u lanebot -f '^node /home/lanebot/larry_fleet/src/Marketing-powerhouse/server.js' >/dev/null || \
+  (cd $B/src/Marketing-powerhouse && set -a && [ -f $B/run/integrations.env ] && . $B/run/integrations.env; set +a && \
+   HOST=127.0.0.1 PORT=3011 \
+   STUDIO_AUTH_REQUIRED=1 \
+   MP_PRIVATE_PILOT=1 \
+   MP_ZERO_PAID_AI=1 \
+   BIZDEV_DEMO=0 \
+   BIZDEV_DATA_PATH=$B/data/business-development.json \
+   FLEET_AI_QUEUE_PATH=$B/data/fleet-ai-queue.json \
+   MP_LIVE_DISCOVERY_ENABLED=0 \
+   MP_ALLOW_LIVE_PROSPECT_RETRIEVAL=0 \
+   MP_OUTREACH_LIVE_TRANSPORT_ENABLED=0 \
+   MP_BIZDEV_FIXTURES_ENABLED=0 \
+   STUDIO_PASSWORD=$(cat $B/run/fleet_password) STUDIO_DATA_PATH=$B/data/powerhouse_studio.json \
+   nohup node /home/lanebot/larry_fleet/src/Marketing-powerhouse/server.js >> $L/powerhouse.out 2>&1 &)
+[ -f $B/run/tunnel_token ] && { pgrep -u lanebot -f '^/usr/local/bin/cloudflared .*larry-fleet' >/dev/null || \
+  TUNNEL_TOKEN=$(cat $B/run/tunnel_token) nohup /usr/local/bin/cloudflared --no-autoupdate --metrics 127.0.0.1:0 --logfile $L/larry-fleet-tunnel.log tunnel --protocol http2 --edge-ip-version 4 run >> $L/tunnel.out 2>&1 & }
+exit 0

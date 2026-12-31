@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import PowerhouseWorkspace from './PowerhouseWorkspace';
+import BusinessDevelopment from './BusinessDevelopment';
 import { coreInstructions } from './powerhouse';
 import { imageStudioLink, studioSnapshot, studioSyncPlan } from "./studioSync";
 import { GhlPublishPanel, ImageGenerationStudio, IntegrationsStatusBar } from "./FleetIntegrations";
@@ -38,6 +39,13 @@ const COLORS = {
 };
 
 const BUILD_LANE_MARKER = "marketing_powerhouse_image_enhance_20261210";
+const BUILD_IDENTITY = {
+  version: process.env.REACT_APP_APP_VERSION || "dev",
+  commit: process.env.REACT_APP_BUILD_COMMIT || "uncommitted-local",
+  environment: process.env.REACT_APP_BUILD_ENVIRONMENT || "development",
+  releaseTargetMode: process.env.REACT_APP_RELEASE_TARGET_MODE || "review-build-only",
+  expectedReleaseHost: process.env.REACT_APP_EXPECTED_RELEASE_HOST || "larry-powerhouse.p2psites.com",
+};
 
 const PRIMARY_SECTIONS = [
   { id: "dashboard", label: "Home / Dashboard", shortLabel: "Home", icon: "▦", group: "Core" },
@@ -53,6 +61,7 @@ const SECONDARY_SECTIONS = [
   { id: "bulk", label: "Bulk Generate", icon: "⎘", group: "Create" },
   { id: "repurpose", label: "Repurpose", icon: "♻", group: "Create" },
   { id: "powerhouse", label: "Powerhouse Workflows", icon: "✦", group: "Create" },
+  { id: "bizdev", label: "Business Development", shortLabel: "Biz Dev", icon: "◇", group: "Campaigns" },
   { id: "prospect-hunter", label: "Prospect Hunter", shortLabel: "Prospects", icon: "◎", group: "Campaigns" },
   { id: "campaign", label: "Campaign Plan", shortLabel: "Campaigns", icon: "◈", group: "Campaigns" },
   { id: "brand-analysis", label: "Brand Analysis", shortLabel: "Brand Analysis", icon: "◎", group: "Campaigns" },
@@ -217,8 +226,9 @@ function downloadCSV(filename, headers, rows) {
 }
 
 async function callClaude(apiKey, system, userPrompt, maxTokens = 2048) {
+  // Browser-held provider keys are blocked in zero-paid-AI mode; keep the parameter for legacy call sites.
+  void apiKey;
   const headers = { "Content-Type": "application/json" };
-  if (apiKey) headers["x-api-key"] = apiKey;
   const res = await fetch("/api/claude", {
     method: "POST",
     headers,
@@ -236,6 +246,23 @@ async function callClaude(apiKey, system, userPrompt, maxTokens = 2048) {
     data = null;
   }
   if (!res.ok) {
+    if (data?.queuedJobId && [429, 503].includes(res.status)) {
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const jobRes = await fetch(`/api/fleet-ai/jobs/${encodeURIComponent(data.queuedJobId)}`);
+        const jobData = jobRes.ok ? await jobRes.json().catch(() => null) : null;
+        const job = jobData?.job;
+        if (job?.status === "succeeded") {
+          const quality = job.result?.qualityReview;
+          if (quality && quality.status !== "passed") throw new Error(`Fleet AI output requires operator review: ${(quality.findings || []).join("; ") || job.error || "quality gate did not pass"}`);
+          const text = job.result?.content?.map((c) => c.text).join("\n") || "";
+          if (text.trim()) return text;
+          throw new Error("Fleet AI worker completed without text output.");
+        }
+        if (job?.status === "failed") throw new Error(job.error || "Fleet AI worker failed; deterministic fallback remains available.");
+      }
+      throw new Error("Fleet AI worker did not finish before the browser timeout; the queued job remains available for review.");
+    }
     const message = typeof data?.error === "string"
       ? data.error
       : data?.error?.message || txt || `API ${res.status}`;
@@ -378,6 +405,10 @@ const styles = {
     fontWeight: 600,
     cursor: "pointer",
     fontSize: 13,
+    minHeight: 44,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
   },
   btnGhost: {
     background: "transparent",
@@ -387,6 +418,10 @@ const styles = {
     borderRadius: 8,
     cursor: "pointer",
     fontSize: 13,
+    minHeight: 44,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
   },
   card: {
     background: COLORS.card,
@@ -3381,9 +3416,7 @@ export default function App() {
   const [active, setActive] = useLocalState("mp.active", "dashboard");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [openClientFormOnVisit, setOpenClientFormOnVisit] = useState(false);
-  const [apiKey, setApiKey] = useLocalState("mp.apiKey", "");
-  const [showKey, setShowKey] = useState(false);
-  const [serverKeyReady, setServerKeyReady] = useState(false);
+  const [apiKey] = useLocalState("mp.apiKey", "");
   const [brief, setBrief] = useLocalState("mp.brief", {
     brand: "",
     audience: "",
@@ -3426,7 +3459,6 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setIntegrations(data);
-        if (data?.text?.configured) setServerKeyReady(true);
       }
     } catch {
       /* keep previous status */
@@ -3477,13 +3509,6 @@ export default function App() {
     });
     (async () => {
       try {
-        const statusRes = await fetch("/api/claude/status");
-        const status = statusRes.ok ? await statusRes.json() : null;
-        if (!cancelled) setServerKeyReady(Boolean(status?.configured));
-      } catch {
-        if (!cancelled) setServerKeyReady(false);
-      }
-      try {
         const configRes = await fetch("/api/config");
         const config = configRes.ok ? await configRes.json() : null;
         if (!cancelled) {
@@ -3498,7 +3523,6 @@ export default function App() {
         const intData = intRes.ok ? await intRes.json() : null;
         if (!cancelled && intData && (intData.text || intData.image || intData.search || intData.ghl)) {
           setIntegrations(intData);
-          if (intData.text?.configured) setServerKeyReady(true);
         }
       } catch {
         /* optional in minimal unit-test mocks */
@@ -3570,7 +3594,6 @@ export default function App() {
     window.location.reload();
   };
 
-  const keyIsSet = Boolean((apiKey || "").trim()) || serverKeyReady;
 
   const activeClient = useMemo(
     () => clients.find((c) => c.id === activeClientId) || null,
@@ -3613,7 +3636,8 @@ export default function App() {
     navigateTo("clients");
   };
 
-  const secondaryGroups = SECONDARY_SECTIONS.reduce((acc, s) => {
+  const visibleSecondarySections = SECONDARY_SECTIONS;
+  const secondaryGroups = visibleSecondarySections.reduce((acc, s) => {
     (acc[s.group] = acc[s.group] || []).push(s);
     return acc;
   }, {});
@@ -3794,6 +3818,7 @@ export default function App() {
             }}
           />
         );
+      case "bizdev": return <BusinessDevelopment />;
       case "brief": return <ContentBrief apiKey={apiKey} brief={brief} setBrief={setBrief} client={activeClient} voice={voice} />;
       case "generator": return <Generator apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} ghlStatus={integrations?.ghl} onRefreshIntegrations={refreshIntegrations} />;
       case "bulk": return <BulkGenerate apiKey={apiKey} brief={brief} library={library} setLibrary={wrappedSetLibrary} client={activeClient} voice={voice} />;
@@ -4151,25 +4176,16 @@ export default function App() {
       <main style={styles.main} className="mp-main">
         <div className="mp-top-actions" style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 12 }}>
           {authRequired && <button style={styles.btnGhost} onClick={signOut}>Sign out</button>}
-          {showKey ? (
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <input
-                className="mp-api-input"
-                style={{ ...styles.input, width: 340 }}
-                type="password"
-                placeholder="sk-ant-..."
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
-              <Button onClick={() => setShowKey(false)}>Save</Button>
-            </div>
-          ) : (
-            <button style={styles.btnGhost} onClick={() => setShowKey(true)}>
-              {keyIsSet
-                ? (integrations?.text?.provider === "fleet-mesh" ? "● API Key Set (Fleet)" : "● API Key Set")
-                : "○ Set API Key"}
-            </button>
-          )}
+          <span style={{ alignSelf: "center", color: "#9fb0ca", fontSize: 12 }}>
+            Zero paid AI: browser key overrides blocked · self-hosted Fleet/local routes only
+          </span>
+          <span
+            data-testid="build-identity"
+            style={{ alignSelf: "center", color: "#b8c7df", fontSize: 11, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: "6px 8px", maxWidth: "100%", overflowWrap: "anywhere" }}
+            title={`Expected release target: ${BUILD_IDENTITY.expectedReleaseHost}`}
+          >
+            {BUILD_IDENTITY.environment} · v{BUILD_IDENTITY.version} · build {BUILD_IDENTITY.commit.slice(0, 12)} · {BUILD_IDENTITY.releaseTargetMode}
+          </span>
         </div>
         {renderSection()}
       </main>

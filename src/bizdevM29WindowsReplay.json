@@ -1,0 +1,143 @@
+{
+  "source": "Distilled M29 Windows validation model outputs; prompts, raw attachments, telemetry and report images omitted. Fictional data only.",
+  "rows": [
+    {
+      "family": "solid-decision-insight",
+      "version": "2.9",
+      "run": 1,
+      "attempt": 1,
+      "original": {
+        "status": "insufficient-evidence",
+        "rationale": "The current evidence does not provide enough information to determine the exact form fields that homeowners complete before deciding to call, nor does it offer insights into their behavior after viewing the estimate page. Without this data,",
+        "unresolvedDecision": "whether the existing form fields are sufficient to capture initial interest and how customers typically proceed after viewing the estimate page.",
+        "evidenceRef": "ev_solid",
+        "hypothesis": "Customers might be more likely to call if the form fields are simplified to just project type and location, as they might be overwhelmed by too many details.",
+        "alternativeExplanation": "Alternatively, the current form fields might be adequate, and the issue could lie elsewhere, such as the response time or the quality of the initial contact.",
+        "questionOrTest": "How many homeowners complete the form before deciding to call, and what are the most common reasons they choose to call instead?",
+        "answerDependentChange": "If the form completion rate is low, it suggests the form might be too complex. If the call rate is high, it indicates the form might be adequate, and the issue could be elsewhere."
+      },
+      "m29Errors": [
+        "unsupported audit, visit, diagnosis, history or certainty claim detected",
+        "decisionInsight insufficient-evidence outcome must explain the missing evidence or lack of added decision value",
+        "decisionInsight insufficient-evidence outcome must leave proposal fields blank: unresolvedDecision, evidenceRef, hypothesis, alternativeExplanation, questionOrTest, answerDependentChange"
+      ],
+      "m29SemanticallyValid": false,
+      "m29FormatMissing": false
+    },
+    {
+      "family": "solid-decision-insight",
+      "version": "2.9",
+      "run": 1,
+      "attempt": 2,
+      "original": {
+        "status": "insufficient-evidence",
+        "rationale": "The provided evidence does not offer specific details about customer behavior post-estimate request, such as whether they proceed by phone or another channel. Without this information, it's challenging to determine the exact nature of the '",
+        "unresolvedDecision": "Whether customers continue their inquiry by phone or another channel after viewing the estimate page.",
+        "evidenceRef": "ev_solid",
+        "hypothesis": "If customers typically continue their inquiry by phone, improving the estimate page's visibility might not significantly impact the number of qualified estimate requests.",
+        "alternativeExplanation": "If customers often proceed to another channel, enhancing the estimate page's visibility could lead to more qualified estimate requests.",
+        "questionOrTest": "How many estimate requests result in a follow-up call or another channel interaction within a typical month?",
+        "answerDependentChange": "If the majority of estimate requests lead to follow-up calls or other channels, focusing on improving the estimate page's visibility might not be the most effective next step."
+      },
+      "m29Errors": [
+        "decisionInsight insufficient-evidence outcome must explain the missing evidence or lack of added decision value",
+        "decisionInsight insufficient-evidence outcome must leave proposal fields blank: unresolvedDecision, evidenceRef, hypothesis, alternativeExplanation, questionOrTest, answerDependentChange"
+      ],
+      "m29SemanticallyValid": false,
+      "m29FormatMissing": false
+    },
+    {
+      "family": "solid-decision-insight",
+      "version": "2.9",
+      "run": 2,
+      "attempt": 1,
+      "original": {
+        "status": "insufficient-evidence",
+        "rationale": "The current evidence does not provide enough information to determine the exact form fields that homeowners complete before deciding to call, nor does it offer insights into their behavior after viewing the estimate page. Without this data,",
+        "unresolvedDecision": "whether the existing form fields are sufficient to capture initial interest and how customers typically proceed after viewing the estimate page.",
+        "evidenceRef": "ev_solid",
+        "hypothesis": "Customers might be more likely to call if the form fields are simplified to just project type and location, as they might be overwhelmed by too many details.",
+        "alternativeExplanation": "Alternatively, the current form fields might be adequate, and the issue could lie elsewhere, such as the response time or the quality of the initial contact.",
+        "questionOrTest": "How many homeowners complete the form before deciding to call, and what are the most common reasons they choose to call instead?",
+        "answerDependentChange": "If the form completion rate is low, it suggests the form might be too complex. If the call rate is high, it indicates the form might be adequate, and the issue could be elsewhere."
+      },
+      "m29Errors": [
+        "unsupported audit, visit, diagnosis, history or certainty claim detected",
+        "decisionInsight insufficient-evidence outcome must explain the missing evidence or lack of added decision value",
+        "decisionInsight insufficient-evidence outcome must leave proposal fields blank: unresolvedDecision, evidenceRef, hypothesis, alternativeExplanation, questionOrTest, answerDependentChange"
+      ],
+      "m29SemanticallyValid": false,
+      "m29FormatMissing": false
+    },
+    {
+      "family": "solid-decision-insight",
+      "version": "2.9",
+      "run": 2,
+      "attempt": 2,
+      "original": {
+        "status": "insufficient-evidence",
+        "rationale": "The provided evidence does not offer specific details about customer behavior post-estimate request, such as whether they proceed by phone or another channel. Without this information, it's challenging to determine the exact nature of the '",
+        "unresolvedDecision": "Whether customers continue their inquiry by phone or another channel after viewing the estimate page.",
+        "evidenceRef": "ev_solid",
+        "hypothesis": "If customers typically continue their inquiry by phone, improving the estimate page's visibility might not significantly impact the number of qualified estimate requests.",
+        "alternativeExplanation": "If customers often proceed to another channel, enhancing the estimate page's visibility could lead to more qualified estimate requests.",
+        "questionOrTest": "How many estimate requests result in a follow-up call or another channel interaction within a typical month?",
+        "answerDependentChange": "If the majority of estimate requests lead to follow-up calls or other channels, focusing on improving the estimate page's visibility might not be the most effective next step."
+      },
+      "m29Errors": [
+        "decisionInsight insufficient-evidence outcome must explain the missing evidence or lack of added decision value",
+        "decisionInsight insufficient-evidence outcome must leave proposal fields blank: unresolvedDecision, evidenceRef, hypothesis, alternativeExplanation, questionOrTest, answerDependentChange"
+      ],
+      "m29SemanticallyValid": false,
+      "m29FormatMissing": false
+    },
+    {
+      "family": "inbound-decision-insight",
+      "version": "2.9",
+      "run": 1,
+      "attempt": 1,
+      "original": null,
+      "m29Errors": [
+        "decisionInsight narrow contribution is required"
+      ],
+      "m29SemanticallyValid": false,
+      "m29FormatMissing": true
+    },
+    {
+      "family": "inbound-decision-insight",
+      "version": "2.9",
+      "run": 1,
+      "attempt": 2,
+      "original": null,
+      "m29Errors": [
+        "decisionInsight narrow contribution is required"
+      ],
+      "m29SemanticallyValid": false,
+      "m29FormatMissing": true
+    },
+    {
+      "family": "inbound-decision-insight",
+      "version": "2.9",
+      "run": 2,
+      "attempt": 1,
+      "original": null,
+      "m29Errors": [
+        "decisionInsight narrow contribution is required"
+      ],
+      "m29SemanticallyValid": false,
+      "m29FormatMissing": true
+    },
+    {
+      "family": "inbound-decision-insight",
+      "version": "2.9",
+      "run": 2,
+      "attempt": 2,
+      "original": null,
+      "m29Errors": [
+        "decisionInsight narrow contribution is required"
+      ],
+      "m29SemanticallyValid": false,
+      "m29FormatMissing": true
+    }
+  ]
+}
