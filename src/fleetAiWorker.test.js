@@ -46,6 +46,19 @@ describe("private fleet AI worker", () => {
     expect(sent.prompt).toContain("example.test");
   });
 
+  test("falls back to a verified local model when the preferred self-hosted model times out or returns empty", async () => {
+    let calls = 0;
+    const fetchImpl = jest.fn((url, options = {}) => {
+      calls += 1;
+      const model = JSON.parse(options.body || "{}").model;
+      if (model === "qwen2.5-coder:14b") return json({ response: "" });
+      return json({ response: "fallback constrained answer" });
+    });
+    const result = await executeLocal({ payload: { messages: [{ role: "user", content: "fictional timeout regression" }] } }, { endpoint: "http://127.0.0.1:11434/api/generate", model: "qwen2.5-coder:14b", fallbackModel: "qwen2.5:0.5b", timeoutMs: 1000 }, fetchImpl);
+    expect(result).toMatchObject({ text: "fallback constrained answer", model: "qwen2.5:0.5b", requestedModel: "qwen2.5-coder:14b", fallbackUsed: true });
+    expect(calls).toBe(2);
+  });
+
   test("polls outbound, completes a leased job and does not lease when the worker is unavailable", async () => {
     const env = {
       MP_SERVER_URL: "http://127.0.0.1:3003",

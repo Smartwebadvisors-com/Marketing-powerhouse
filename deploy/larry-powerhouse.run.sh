@@ -30,6 +30,7 @@ pgrep -u lanebot -f '^node /home/lanebot/larry_fleet/src/Marketing-powerhouse/se
    MP_FLEET_SERVER_URL=http://127.0.0.1:3011 \
    MP_MODEL_ENDPOINT=http://127.0.0.1:11434/api/generate \
    MP_MODEL_NAME=qwen2.5:0.5b \
+   MP_MODEL_FALLBACK_NAME=qwen2.5:0.5b \
    MP_PRIVATE_PILOT=0 \
    MP_LIVE_DISCOVERY_ENABLED=1 \
    MP_ALLOW_LIVE_PROSPECT_RETRIEVAL=1 \

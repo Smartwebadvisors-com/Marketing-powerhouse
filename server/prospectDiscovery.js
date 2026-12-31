@@ -40,7 +40,7 @@ function sanitizeSource(input = {}, index = 0) {
   return {
     id: compact(input.id, 80) || `source-${index + 1}`,
     label: compact(input.label, 160) || `Approved source ${index + 1}`,
-    type: ["directory-feed", "weblink-atlas-directory", "manual-csv", "manual-url", "referral-inbox", "inbound-export"].includes(input.type) ? input.type : "directory-feed",
+    type: ["directory-feed", "weblink-atlas-directory", "manual-csv", "manual-url", "referral-inbox", "inbound-export", "originalyp-directory", "servicejan-directory"].includes(input.type) ? input.type : "directory-feed",
     url: core.normalizeUrl(input.url),
     format: ["csv", "json", "html", "feed-json", "directory-html"].includes(input.format) ? input.format : "csv",
     tenant: compact(input.tenant, 120),
@@ -114,8 +114,9 @@ function scopedPilotLiveScopeValid(config) {
     && Number(config.maxPagesPerSite) <= 2
     && Number(config.minRequestIntervalMs) >= 1000
     && config.schedule?.enabled !== true
-    && urlSources.length === 1
-    && urlSources.every((source) => Number(source.maxRows) <= 3 && source.permissionConfirmed === true && source.operatorApproved === true);
+    && urlSources.length >= 1
+    && urlSources.length <= 4
+    && urlSources.every((source) => Number(source.maxRows) <= 3 && source.permissionConfirmed === true && source.operatorApproved === true && ["weblink-atlas-directory", "originalyp-directory", "servicejan-directory"].includes(source.type));
 }
 
 function scopedPilotLiveAuthorized(config, env = process.env) {
@@ -141,7 +142,7 @@ function scopedPilotLiveScopeErrors(config) {
   if (Number(config.maxPagesPerSite) > 2) errors.push("scoped pilot live retrieval allows at most two pages per company site");
   if (Number(config.minRequestIntervalMs) < 1000) errors.push("scoped pilot live retrieval requires at least 1000ms between requests");
   if (config.schedule?.enabled === true) errors.push("scoped pilot live retrieval is operator-triggered only; schedules must stay disabled");
-  if (urlSources.length !== 1) errors.push("scoped pilot live retrieval allows exactly one approved public URL source per run");
+  if (urlSources.length < 1 || urlSources.length > 4) errors.push("scoped pilot live retrieval allows one to four approved bounded public URL sources per run");
   return errors;
 }
 
@@ -246,6 +247,76 @@ function sourceTypeIsInbound(candidate) {
   return ["inbound-export", "inbound-request"].includes(compact(candidate.sourceType || candidate.sourceAdapterType || candidate.kind || "", 80));
 }
 
+
+function businessDedupeKey(candidate = {}) {
+  const domain = websiteDedupeKey(candidate.website || candidate.domain || "");
+  if (domain) return `domain:${domain}`;
+  const name = String(candidate.name || "").toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\b(llc|incorporated|inc|corporation|corp|company|co|ltd)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return name ? `name:${name.replace(/\s+/g, "-")}` : "";
+}
+
+function previousPreviewMatch(workspace, candidate) {
+  const key = businessDedupeKey(candidate);
+  if (!key) return null;
+  for (const run of Array.isArray(workspace.prospectDiscoveryPreviewRuns) ? workspace.prospectDiscoveryPreviewRuns : []) {
+    const row = (Array.isArray(run.rows) ? run.rows : []).find((item) => {
+      const rowKey = businessDedupeKey(item);
+      return rowKey && (rowKey === key || (candidate.website && item.website && websiteDedupeKey(candidate.website) === websiteDedupeKey(item.website)));
+    });
+    if (row) return { runId: run.id, at: run.at, score: row.researchPriorityScore };
+  }
+  return null;
+}
+
+function evidenceHasCustomerAction(evidence) {
+  return evidence.some((item) => /\b(call|contact|request|quote|estimate|booking|consultation|form|button|customer action|next step|intake)\b/i.test(`${item.fact || ""} ${item.implication || ""}`));
+}
+
+function explainableProspectScore(candidate, match, evidence, observedOpportunity, stale, conflicts) {
+  const text = `${candidate.name || ""} ${candidate.fact || ""} ${evidence.map((item) => `${item.fact || ""} ${item.kind || ""}`).join(" ")}`.toLowerCase();
+  const broadServiceMix = /20\+ services|broad (?:public )?service mix|across handyman services,|plumbing, electrical|generator, electrical|hvac, and handyman|alongside a broad range/.test(text);
+  const explicitSpecialist = match.industry && !broadServiceMix && (/\bhandyman\b/.test(String(candidate.name || "").toLowerCase()) || /directory category summary:\s*handyman\b/.test(text) || /provides handyman services/.test(text));
+  const servicePoints = !match.industry ? 0 : broadServiceMix ? 15 : explicitSpecialist ? 30 : 20;
+  const geographyPoints = match.geography ? 20 : 0;
+  const detailPoints = evidence.length ? 10 : 0;
+  const datedPoints = evidence.some((item) => Number.isFinite(Date.parse(item.observedAt || ""))) ? 5 : 0;
+  const corroboratedPoints = Number(candidate.sourceCount || 1) > 1 ? 8 : 0;
+  const websitePoints = candidate.websiteRetrievalStatus === "retrieved" || evidence.some((item) => item.retrievalStatus === "retrieved" && /website|customer action|page/i.test(item.kind || item.fact || "")) ? 7 : 0;
+  const visibilityPoints = evidence.some((item) => /review|social|local-search|visibility/i.test(item.kind || "")) ? 5 : 0;
+  const supportedPoints = observedOpportunity ? 15 : 0;
+  const measurablePathPoints = !observedOpportunity && evidenceHasCustomerAction(evidence) ? 5 : 0;
+  const breakdown = [
+    { dimension: "fit", points: servicePoints, max: 30, explanation: servicePoints === 30 ? "+30 fit: handyman is explicitly presented as the primary specialist service" : servicePoints === 20 ? "+20 fit: handyman category matches, but specialist focus is not explicit" : servicePoints === 15 ? "+15 fit: handyman appears inside a broader multi-service mix" : "+0 fit: target service does not match" },
+    { dimension: "fit", points: geographyPoints, max: 20, explanation: geographyPoints ? "+20 fit: Allentown, PA service area is demonstrated" : "+0 fit: service area does not match the scoped territory" },
+    { dimension: "fit", points: detailPoints, max: 10, explanation: detailPoints ? "+10 fit: dated public source evidence describes the business or service mix" : "+0 fit: no usable public service detail was retrieved" },
+    { dimension: "evidence", points: datedPoints, max: 5, explanation: datedPoints ? "+5 evidence: source evidence is dated" : "+0 evidence: no dated source evidence" },
+    { dimension: "evidence", points: corroboratedPoints, max: 8, explanation: corroboratedPoints ? "+8 evidence: independent sources corroborate the same business" : "+0 evidence: no independent-source corroboration yet" },
+    { dimension: "evidence", points: websitePoints, max: 7, explanation: websitePoints ? "+7 evidence: public business website evidence was retrieved" : "+0 evidence: public business website evidence is unknown or unavailable" },
+    { dimension: "evidence", points: visibilityPoints, max: 5, explanation: visibilityPoints ? "+5 evidence: review, social or local-search visibility evidence was retrieved" : "+0 evidence: review/social/local-search visibility is unknown" },
+    { dimension: "opportunity", points: supportedPoints, max: 15, explanation: supportedPoints ? "+15 opportunity: a dated observed customer-path obstacle is present" : "+0 opportunity: no supported customer-path obstacle observed" },
+    { dimension: "opportunity", points: measurablePathPoints, max: 5, explanation: measurablePathPoints ? "+5 opportunity-readiness: customer-path evidence exists for measurement, without implying a deficiency" : "+0 opportunity-readiness: no measurable customer-path evidence" },
+    { dimension: "intent", points: 0, max: 0, explanation: "+0 intent: buyer intent is unknown and is never inferred from a listing, score or contact route" },
+  ];
+  let total = breakdown.reduce((sum, item) => sum + item.points, 0);
+  if (stale) total -= 15;
+  if (conflicts.length) total -= 15;
+  const penaltyReasons = [stale ? "-15 evidence confidence: evidence is stale and must be refreshed" : "", conflicts.length ? "-15 evidence confidence: conflicting evidence reduces confidence" : ""].filter(Boolean);
+  return {
+    score: Math.max(0, Math.min(100, total)),
+    fitScore: servicePoints + geographyPoints + detailPoints,
+    evidenceConfidenceScore: datedPoints + corroboratedPoints + websitePoints + visibilityPoints,
+    opportunityScore: supportedPoints + measurablePathPoints,
+    buyerIntentScore: 0,
+    scoreBreakdown: breakdown,
+    rankingReasons: [...breakdown.map((item) => item.explanation), ...penaltyReasons],
+  };
+}
+
 function evaluateProspectCandidate(workspace, config, candidate, now = new Date().toISOString(), batchSeen = new Set()) {
   const clean = {
     ...candidate,
@@ -285,21 +356,14 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
   const stale = evidence.length > 0 && newestAge > 90;
   const observedOpportunity = evidence.some((item) => item.extractionStatus === "observed" && core.supportedOpportunityText(`${item.fact || ""} ${item.implication || ""}`));
   const match = filterMatches(config, clean);
-  let score = 0;
-  const reasons = [];
-  if (match.industry) { score += 20; reasons.push("industry matches the configured target"); } else reasons.push("industry does not match the configured target");
-  if (match.geography) { score += 20; reasons.push("service area matches the configured area"); } else reasons.push("service area is outside the configured area");
-  if (observedOpportunity) { score += 30; reasons.push("a dated observed customer-path opportunity is present"); } else reasons.push("no supported observed opportunity is present");
-  if (clean.email || clean.phone) { score += 15; reasons.push("a contact route is present but never qualifies a buyer by itself"); }
-  if (clean.referralPartner) { score += 15; reasons.push(`unverified referral context from ${clean.referralPartner}`); }
-  if (stale) { score -= 15; reasons.push("evidence is stale and must be refreshed"); }
-  if (conflicts.length) { score -= 15; reasons.push("conflicting evidence reduces confidence"); }
-  score = Math.max(0, Math.min(100, score));
+  const scoring = explainableProspectScore(clean, match, evidence, observedOpportunity, stale, conflicts);
+  const score = scoring.score;
+  const reasons = scoring.rankingReasons;
   const existing = findExistingOrganization(workspace, clean);
   const candidateDomain = websiteDedupeKey(clean.website || clean.domain);
   const domainMatch = candidateDomain ? (workspace.organizations || []).find((org) => anyWebsiteKeyMatch(clean, org)) : null;
   const branchAmbiguous = Boolean(domainMatch && String(domainMatch.branch || "") !== String(clean.branch || ""));
-  const batchKey = clean.key || websiteDedupeKey(clean.website || clean.domain) || normalizeEmail(clean.email) || normalizeName(clean.name);
+  const batchKey = businessDedupeKey(clean) || clean.key || normalizeEmail(clean.email) || normalizeName(clean.name);
   const duplicateInBatch = batchSeen.has(batchKey);
   batchSeen.add(batchKey);
   const suppressed = suppressionMatch(workspace, clean);
@@ -330,6 +394,11 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
     supportedOpportunity: observedOpportunity,
     evidenceStrength: observedOpportunity && !stale && !conflicts.length ? "supported" : evidence.length ? "limited" : "missing",
     researchPriorityScore: score,
+    fitScore: scoring.fitScore,
+    evidenceConfidenceScore: scoring.evidenceConfidenceScore,
+    opportunityScore: scoring.opportunityScore,
+    buyerIntentScore: scoring.buyerIntentScore,
+    scoreBreakdown: scoring.scoreBreakdown,
     rankingReasons: reasons,
     duplicate: Boolean(existing || duplicateInBatch),
     duplicateOf: existing?.id || "",
@@ -349,6 +418,9 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
     contactQualifiesBuyer: false,
     scoreQualifiesBuyer: false,
     humanReviewRequired: true,
+    seenInPreviousPreview: Boolean(previousPreviewMatch(workspace, clean)),
+    previousPreview: previousPreviewMatch(workspace, clean),
+    resultFreshness: previousPreviewMatch(workspace, clean) ? "repeated" : "new",
     evidenceLimits: {
       stale,
       conflicts,
@@ -359,7 +431,7 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
   };
 }
 
-const SOURCE_ADAPTER_IMPLEMENTATION_VERSION = "atlas-safe-redirect-2026-12-31";
+const SOURCE_ADAPTER_IMPLEMENTATION_VERSION = "multi-source-quality-2026-12-31";
 
 function stableSourceKey(source, config) {
   return crypto.createHash("sha256").update(JSON.stringify({
@@ -459,6 +531,14 @@ function discoveryExperimentFields(candidate) {
       lowEffortExperiment: "Add two plainly labeled paths on the existing quote page, one for repairs and one for remodels, while keeping the same simple form behind both paths.",
       thirtyDayMetric: "For 30 days compare quote-path selection, completed forms and owner notes about whether each inquiry fit the intended service category.",
       decisionRule: "Keep separate paths if completion stays stable and service fit becomes clearer; recombine them if completion drops or the distinction confuses customers.",
+    };
+  }
+  if (/public business website not supplied|missing website|website evidence unavailable/.test(evidenceText)) {
+    return {
+      uncertainty: `${uncertaintyBase} The permitted sources did not supply a public business website; this does not prove the business lacks one or that any customer path is weak.`,
+      lowEffortExperiment: "First verify the business's existing public website or profile through later owner-approved review. If a quote or contact page is confirmed, test one plainly labeled service-type selector using only services already publicly listed; keep the test passive and do not contact customers.",
+      thirtyDayMetric: "For 30 days compare form completion rate, selected service categories and owner notes about inquiry fit before and after the verified page change; if no website is confirmed, record website evidence as unknown rather than measuring a presumed defect.",
+      decisionRule: "Proceed only when the existing page is verified. Keep the selector if completion stays stable and inquiry fit becomes clearer; remove or simplify it if completion falls or the categories confuse the owner.",
     };
   }
   if (/no clear customer action/.test(evidenceText)) {
@@ -592,7 +672,8 @@ function resolveProspectShortlist(rows, now = new Date().toISOString(), options 
       };
     }
   }
-  const metadata = { jobId: job.id, model: job.model || "", workerStatus: job.status };
+  const latencyMs = Number.isFinite(Date.parse(job.completedAt || "")) && Number.isFinite(Date.parse(job.createdAt || "")) ? Math.max(0, Date.parse(job.completedAt) - Date.parse(job.createdAt)) : null;
+  const metadata = { jobId: job.id, model: job.model || "", requestedModel: job.result?.requestedModel || job.model || "", fallbackUsed: job.result?.fallbackUsed === true, latencyMs, workerStatus: job.status };
   let validation = { status: job.status, reason: `local enrichment ${job.status}; deterministic fallback used` };
   if (job.status === "succeeded") {
     validation = shortlistCore.validateProspectEnrichmentOutput(outputText(job.result), deterministic.rows);
@@ -609,8 +690,71 @@ function resolveProspectShortlist(rows, now = new Date().toISOString(), options 
   };
   return {
     shortlist,
-    enrichmentJob: { id: job.id, status: job.status, attempts: job.attempts, duplicate },
+    enrichmentJob: { id: job.id, status: job.status, attempts: job.attempts, duplicate, model: job.model || "", requestedModel: job.result?.requestedModel || job.model || "", fallbackUsed: job.result?.fallbackUsed === true, latencyMs },
   };
+}
+
+
+function uniqueEvidenceItems(items) {
+  const seen = new Set();
+  return (Array.isArray(items) ? items : []).filter((item) => {
+    const key = `${String(item.fact || "").toLowerCase().replace(/\s+/g, " ").trim()}|${item.sourceUrl || ""}`;
+    if (!item.fact || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 8);
+}
+
+function applyCorroborationBonus(row, sourceCount) {
+  if (sourceCount < 2) return row;
+  const corroboration = (row.scoreBreakdown || []).find((item) => /independent-source corroboration/.test(item.explanation));
+  if (!corroboration || corroboration.points === 8) return row;
+  corroboration.points = 8;
+  corroboration.explanation = "+8 evidence: independent sources corroborate the same business";
+  const next = { ...row };
+  next.scoreBreakdown = (row.scoreBreakdown || []).map((item) => ({ ...item }));
+  const target = next.scoreBreakdown.find((item) => /independent-source corroboration/.test(item.explanation) || item.explanation === corroboration.explanation);
+  if (target) {
+    target.points = 8;
+    target.explanation = "+8 evidence: independent sources corroborate the same business";
+  }
+  next.evidenceConfidenceScore = Math.min(25, (row.evidenceConfidenceScore || 0) + 8);
+  next.researchPriorityScore = Math.min(100, (row.researchPriorityScore || 0) + 8);
+  next.rankingReasons = (row.rankingReasons || []).map((reason) => /no independent-source corroboration/.test(reason) ? "+8 evidence: independent sources corroborate the same business" : reason);
+  return next;
+}
+
+function dedupeEvaluatedPreviewRows(rows) {
+  const merged = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const key = businessDedupeKey(row) || row.key;
+    if (!key) continue;
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, { ...row, sourceCount: 1, sourceAdapters: [row.sourceAdapter].filter(Boolean), sourceLabels: [row.sourceAdapterLabel].filter(Boolean), sourceUrls: [row.sourceUrl].filter(Boolean) });
+      continue;
+    }
+    const preferIncoming = (row.researchPriorityScore || 0) > (existing.researchPriorityScore || 0)
+      || ((row.researchPriorityScore || 0) === (existing.researchPriorityScore || 0) && (row.evidence || []).length > (existing.evidence || []).length);
+    const base = preferIncoming ? row : existing;
+    const other = preferIncoming ? existing : row;
+    const sourceAdapters = [...new Set([...(base.sourceAdapters || [base.sourceAdapter]), ...(other.sourceAdapters || [other.sourceAdapter])].filter(Boolean))];
+    const combined = {
+      ...base,
+      evidence: uniqueEvidenceItems([...(base.evidence || []), ...(other.evidence || [])]),
+      missingInfo: [...new Set([...(base.missingInfo || []), ...(other.missingInfo || [])])].slice(0, 8),
+      sourceAdapters,
+      sourceLabels: [...new Set([...(base.sourceLabels || [base.sourceAdapterLabel]), ...(other.sourceLabels || [other.sourceAdapterLabel])].filter(Boolean))],
+      sourceUrls: [...new Set([...(base.sourceUrls || [base.sourceUrl]), ...(other.sourceUrls || [other.sourceUrl])].filter(Boolean))],
+      sourceCount: sourceAdapters.length,
+      crossSourceDedupe: `Merged duplicate directory rows for the same business from ${sourceAdapters.length} sources; evidence was combined and the business is counted once.`,
+      duplicate: false,
+      duplicateOf: "",
+      duplicateReason: "",
+    };
+    merged.set(key, applyCorroborationBonus(combined, sourceAdapters.length));
+  }
+  return [...merged.values()].sort((a, b) => (b.researchPriorityScore || 0) - (a.researchPriorityScore || 0) || String(a.name).localeCompare(String(b.name)));
 }
 
 async function previewProspectDiscovery(workspace, input = {}, now = new Date().toISOString()) {
@@ -678,23 +822,35 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
       rows.push({ ...evaluateProspectCandidate(workspace, config, merged, now, batchSeen), sourceRetrievalStatus: parsed.retrievalStatus });
     });
   }
-  const resolvedShortlist = resolveProspectShortlist(rows, now);
+  const allDedupedRows = dedupeEvaluatedPreviewRows(rows);
+  const dedupedRows = allDedupedRows.slice(0, scopedPilotLiveAuthorized(config) ? 3 : rows.length || undefined);
+  const repeatedRows = allDedupedRows.filter((row) => row.seenInPreviousPreview).map((row) => ({ key: row.key, name: row.name, researchPriorityScore: row.researchPriorityScore, previousPreview: row.previousPreview, includedInTopRows: dedupedRows.some((item) => item.key === row.key) }));
+  const resolvedShortlist = resolveProspectShortlist(dedupedRows, now);
   return {
     ok: true,
     errors: [],
     warnings,
     config: publicConfig(config),
-    rows,
+    rows: dedupedRows,
     queuedJobs,
     shortlist: resolvedShortlist.shortlist,
     enrichmentJob: resolvedShortlist.enrichmentJob,
-    empty: rows.length === 0,
+    empty: dedupedRows.length === 0,
     offline: anyQueued,
-    staleCount: rows.filter((row) => row.evidenceLimits.stale).length,
+    staleCount: dedupedRows.filter((row) => row.evidenceLimits.stale).length,
     liveActivationRequired,
     liveMode: scopedPilotLiveAuthorized(config) ? "scoped-live" : privatePilotEnabled() ? "simulated-or-manual-pilot" : liveRetrievalAuthorized(config) ? "live" : "preview-disabled",
     deterministic: true,
     aiInference: resolvedShortlist.shortlist.aiInference || inferenceMetadata(),
+    dedupeSummary: {
+      evaluatedRows: rows.length,
+      uniqueRows: allDedupedRows.length,
+      crossSourceMergedRows: allDedupedRows.filter((row) => row.crossSourceDedupe).length,
+      repeatedRows,
+      omittedRepeatedRows: repeatedRows.filter((row) => !row.includedInTopRows),
+      newRowsInTopRows: dedupedRows.filter((row) => !row.seenInPreviousPreview).length,
+      repeatedRowsInTopRows: dedupedRows.filter((row) => row.seenInPreviousPreview).length,
+    },
     runAt: now,
   };
 }
@@ -1010,6 +1166,8 @@ module.exports = {
   sanitizeProspectDiscoveryConfig,
   validateProspectDiscoverySetup,
   evaluateProspectCandidate,
+  businessDedupeKey,
+  dedupeEvaluatedPreviewRows,
   previewProspectDiscovery,
   importApprovedProspects,
   parseInlineCandidates,

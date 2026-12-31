@@ -46,6 +46,7 @@ function config(env = process.env) {
     token: compact(env.FLEET_AI_WORKER_TOKEN),
     workerId: compact(env.FLEET_AI_WORKER_ID) || `worker-${require("node:os").hostname().toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
     model: compact(env.MP_MODEL_NAME) || "qwen2.5:7b-instruct",
+    fallbackModel: compact(env.MP_MODEL_FALLBACK_NAME),
     maxConcurrent: Math.max(1, Math.min(4, Number(env.FLEET_AI_WORKER_CONCURRENCY) || 1)),
     pollMs: Math.max(1000, Math.min(60000, Number(env.FLEET_AI_WORKER_POLL_MS) || 5000)),
     timeoutMs: Math.max(1000, Math.min(180000, Number(env.MP_MODEL_TIMEOUT_MS) || 120000)),
@@ -294,10 +295,177 @@ function weblinkRowsFromListingResponse(data, payload, source, retrievedAt) {
       observedAt: retrievedAt,
       sourceNote: `Weblink Atlas public listing ${item.ListingId || "unknown"}; contact fields intentionally minimized${item.MemberSince ? `; member since ${String(item.MemberSince).slice(0, 10)}` : ""}`,
       sourceUrl: listingPublicUrl(item, source.url || ""),
+      evidence: [
+        { kind: "directory", fact: description ? `Directory listing says: ${description}` : "Directory listing confirms the business name and category but supplies no useful service description.", implication: "Directory evidence supports category and locality only; buyer intent and contact permission are not established.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl: listingPublicUrl(item, source.url || ""), observedAt: retrievedAt, extractionStatus: "observed" },
+        { kind: "local-search-visibility", fact: `The Chamber directory includes ${name} in a public local Handyman/Repair category page; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: source.url || "", observedAt: retrievedAt, extractionStatus: "observed" },
+      ],
     });
     if (rows.length >= maxRows) break;
   }
   return rows;
+}
+
+
+function jsonLdBlocks(html) {
+  const blocks = [];
+  const pattern = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = pattern.exec(String(html || "")))) {
+    try { blocks.push(JSON.parse(match[1].replace(/&quot;/g, '"'))); } catch { /* ignore malformed public markup */ }
+  }
+  return blocks;
+}
+
+function retrieveAdapterRetrieved(page, adapter, extra = {}) {
+  return {
+    url: page.url,
+    status: page.status,
+    bytes: page.bytes,
+    redirects: page.redirects || [],
+    retrievedAt: page.retrievedAt,
+    adapter,
+    contactMinimized: true,
+    ...extra,
+  };
+}
+
+function originalypRowsFromHtml(html, payload, source, retrievedAt) {
+  const rows = [];
+  const seen = new Set();
+  const pattern = /<button\b[^>]*class=["'][^"']*\brecord\b[^"']*["'][\s\S]*?<\/button>/gi;
+  let match;
+  while ((match = pattern.exec(String(html || "")))) {
+    const block = match[0];
+    const pick = (re) => {
+      const found = block.match(re);
+      return found ? prospectCore.stripHtml(found[1]) : "";
+    };
+    const name = pick(/itemprop=["']name["'][^>]*>([\s\S]*?)<\//i) || pick(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
+    const locality = pick(/itemprop=["']addressLocality["'][^>]*>([\s\S]*?)<\//i).replace(/,\s*$/, "");
+    const region = pick(/itemprop=["']addressRegion["'][^>]*>([\s\S]*?)<\//i);
+    const href = (block.match(/href=["']([^"']+)["'][^>]*class=["'][^"']*record-website-link/i) || block.match(/class=["'][^"']*record-website-link[^"']*["'][^>]*href=["']([^"']+)["']/i) || [])[1] || "";
+    if (!name || !/^allentown$/i.test(locality) || !/^pa$/i.test(region)) continue;
+    const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const sourceUrl = href ? new URL(href, source.url).toString() : source.url;
+    rows.push({
+      name,
+      industry: "handyman",
+      branch: "Main",
+      serviceArea: `${locality}, ${region}`,
+      website: "",
+      email: "",
+      phone: "",
+      fact: `OriginalYP public directory listing retrieved ${String(retrievedAt).slice(0, 10)} places ${name} in its Handyman Services results for Allentown, PA. The listing supplies locality evidence but no public business website, review evidence, social profile or buying-intent evidence.`,
+      implication: "The directory category supports handyman fit and Allentown presence; it does not establish ownership, deficiencies, marketing consent or buyer intent.",
+      ownerQuestion: "For later review only: which existing public website or customer action should be verified before any assessment is offered?",
+      observedAt: retrievedAt,
+      sourceNote: "OriginalYP public server-rendered directory; street and phone details intentionally minimized",
+      sourceUrl,
+      evidence: [
+        { kind: "directory", fact: `OriginalYP lists ${name} under Handyman Services in Allentown, PA.`, implication: "Dated directory evidence supports category and locality only.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl, observedAt: retrievedAt, extractionStatus: "observed" },
+        { kind: "local-search-visibility", fact: `OriginalYP includes ${name} in a public local handyman directory page for Allentown; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: source.url, observedAt: retrievedAt, extractionStatus: "observed" },
+      ],
+      missingInfo: ["public business website not supplied by this permitted source", "review evidence unknown", "social profile evidence unknown", "buyer intent unknown"],
+    });
+    if (rows.length >= Math.max(1, Number(payload.maxRows) || 3)) break;
+  }
+  return rows;
+}
+
+async function retrieveOriginalypRows(source, payload, env, fetchImpl, retrievalLimits) {
+  const page = await fetchPermitted(source.url || payload.url, env, fetchImpl, { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState });
+  return { rows: originalypRowsFromHtml(page.text, payload, source, page.retrievedAt), retrieved: retrieveAdapterRetrieved(page, "originalyp-directory") };
+}
+
+function servicejanCardMap(html, sourceUrl) {
+  const cards = new Map();
+  const pattern = /<a\b[^>]*class=["'][^"']*pro-card[^"']*["'][^>]*href=["']([^"']+)["'][\s\S]*?<\/a>/gi;
+  let match;
+  while ((match = pattern.exec(String(html || "")))) {
+    const href = new URL(match[1], sourceUrl).toString();
+    const block = match[0];
+    const pick = (re) => {
+      const found = block.match(re);
+      return found ? prospectCore.stripHtml(found[1]) : "";
+    };
+    cards.set(href, {
+      name: pick(/<h3[^>]*>([\s\S]*?)<\/h3>/i),
+      place: pick(/<p\b[^>]*class=["'][^"']*pro-place[^"']*["'][^>]*>([\s\S]*?)<\/p>/i).replace(/,\s*,/g, ","),
+      category: pick(/<div\b[^>]*class=["'][^"']*pro-category[^"']*["'][^>]*>([\s\S]*?)<\/div>/i).replace(/\+\s*\d+.*$/, "").trim(),
+      excerpt: pick(/<p\b[^>]*class=["'][^"']*pro-excerpt[^"']*["'][^>]*>([\s\S]*?)<\/p>/i),
+    });
+  }
+  return cards;
+}
+
+function servicejanPreliminaryScore(item, card) {
+  const text = `${item.name || ""} ${card.category || ""} ${card.excerpt || ""}`.toLowerCase();
+  let score = 0;
+  if (/\bhandyman\b/.test(item.name || "")) score += 5;
+  if ((card.category || "").toLowerCase().startsWith("handyman")) score += 4;
+  if ((card.excerpt || "").toLowerCase().includes("handyman")) score += 3;
+  if (/home maintenance|home repair/.test(text)) score += 2;
+  if (/plumbing|electrical|hvac|generator|painting|landscaping|construction/.test(text)) score -= 2;
+  return score;
+}
+
+function servicejanBusinessJson(html, profileUrl) {
+  return jsonLdBlocks(html).find((item) => item && typeof item === "object" && item["@id"] === `${profileUrl}#business`)
+    || jsonLdBlocks(html).find((item) => item && typeof item === "object" && item.name && item.address && item["@type"] !== "Organization")
+    || null;
+}
+
+async function retrieveServicejanRows(source, payload, env, fetchImpl, retrievalLimits) {
+  const page = await fetchPermitted(source.url || payload.url, env, fetchImpl, { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState });
+  const itemList = jsonLdBlocks(page.text).find((item) => item && item["@type"] === "ItemList" && Array.isArray(item.itemListElement));
+  if (!itemList) return { rows: [], retrieved: retrieveAdapterRetrieved(page, "servicejan-directory", { emptyReason: "no server-rendered item list" }) };
+  const cards = servicejanCardMap(page.text, page.url);
+  const targetRows = (itemList.itemListElement || []).map((item) => {
+    const url = compact(item.url, 500);
+    const card = cards.get(url) || {};
+    const place = compact(card.place || "", 120).replace(/\s+/g, " ");
+    return { item, url, card, place };
+  }).filter((entry) => entry.url && /^allentown\s*,?\s*pa$/i.test(entry.place));
+  targetRows.sort((a, b) => servicejanPreliminaryScore(b.item, b.card) - servicejanPreliminaryScore(a.item, a.card));
+  const rows = [];
+  const maxRows = Math.max(1, Number(payload.maxRows) || 3);
+  for (const entry of targetRows.slice(0, maxRows)) {
+    const profile = await fetchPermitted(entry.url, env, fetchImpl, { maxBytes: 160 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState });
+    const business = servicejanBusinessJson(profile.text, entry.url) || {};
+    const areas = (Array.isArray(business.areaServed) ? business.areaServed : []).map((area) => compact(area.name, 80)).filter(Boolean).slice(0, 8);
+    const description = prospectCore.sanitizeUntrusted(business.description || entry.card.excerpt || "", 520);
+    const name = prospectCore.sanitizeUntrusted(business.name || entry.item.name || entry.card.name, 180);
+    if (!name) continue;
+    const factParts = [
+      `ServiceJan public directory profile retrieved ${String(profile.retrievedAt).slice(0, 10)} describes the business as: ${description || "service detail unavailable"}`,
+      areas.length ? `Published service area includes ${areas.slice(0, 5).join(", ")}.` : "Published service area detail unavailable.",
+      entry.card.category ? `Directory category summary: ${entry.card.category}.` : "Directory category summary unavailable.",
+    ];
+    rows.push({
+      name,
+      industry: "handyman",
+      branch: "Main",
+      serviceArea: "Allentown, PA",
+      website: "",
+      email: "",
+      phone: "",
+      fact: factParts.join(" "),
+      implication: "The public profile supports service/category fit and demonstrated Allentown service area only; it does not establish ownership, deficiencies, marketing consent or buyer intent.",
+      ownerQuestion: "For later review only: which customer action or service mix should be verified before any assessment is offered?",
+      observedAt: profile.retrievedAt,
+      sourceNote: "ServiceJan public server-rendered directory/profile; no contact details collected",
+      sourceUrl: entry.url,
+      evidence: [
+        { kind: "directory", fact: `ServiceJan lists ${name} in its handyman results for Allentown, PA.`, implication: "Dated directory evidence supports category and locality only.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl: page.url, observedAt: page.retrievedAt, extractionStatus: "observed" },
+        { kind: "directory-profile", fact: factParts.join(" "), implication: "Profile text is source evidence, not proof of a customer-path problem or buying intent.", ownerQuestion: "For later review only: which existing quote or service path should be verified?", sourceUrl: entry.url, observedAt: profile.retrievedAt, extractionStatus: "observed" },
+        { kind: "local-search-visibility", fact: `ServiceJan includes ${name} in a public local handyman directory page for Allentown; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: page.url, observedAt: page.retrievedAt, extractionStatus: "observed" },
+      ],
+      missingInfo: ["public business website not supplied by this permitted source", "review evidence unknown", "social profile evidence unknown", "buyer intent unknown"],
+    });
+  }
+  return { rows, retrieved: retrieveAdapterRetrieved(page, "servicejan-directory", { profileRequests: rows.length, bytes: page.bytes, apiRequests: 0 }) };
 }
 
 async function retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retrievalLimits) {
@@ -377,9 +545,14 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
   if (typeof payload.inlineContent === "string" && payload.inlineContent.trim()) {
     rawText = payload.inlineContent.slice(0, 128 * 1024);
     retrieved = { url: source.url || "inline-manual-content", status: 200, bytes: Buffer.byteLength(rawText), redirects: [], retrievedAt: new Date().toISOString(), inline: true };
-  } else if ((source.type || payload.sourceType) === "weblink-atlas-directory") {
+  } else if (["weblink-atlas-directory", "originalyp-directory", "servicejan-directory"].includes(source.type || payload.sourceType)) {
     try {
-      const adapterResult = await retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retrievalLimits);
+      const adapterType = source.type || payload.sourceType;
+      const adapterResult = adapterType === "weblink-atlas-directory"
+        ? await retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retrievalLimits)
+        : adapterType === "originalyp-directory"
+          ? await retrieveOriginalypRows(source, payload, env, fetchImpl, retrievalLimits)
+          : await retrieveServicejanRows(source, payload, env, fetchImpl, retrievalLimits);
       rows = adapterResult.rows;
       retrieved = adapterResult.retrieved;
     } catch (error) {
@@ -428,7 +601,22 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
     normalized.redirects = retrieved.redirects || [];
     normalized.transport = "fleet-worker";
     normalized.evidence = [];
-    if (normalized.fact) {
+    if (Array.isArray(row.evidence)) {
+      row.evidence.slice(0, 6).forEach((item) => {
+        if (!item || !item.fact) return;
+        normalized.evidence.push({
+          kind: compact(item.kind) || "directory",
+          fact: prospectCore.sanitizeUntrusted(item.fact, 700),
+          implication: prospectCore.sanitizeUntrusted(item.implication, 500),
+          ownerQuestion: prospectCore.sanitizeUntrusted(item.ownerQuestion, 300),
+          sourceUrl: prospectCore.normalizeUrl(item.sourceUrl) || compact(item.sourceUrl),
+          observedAt: Number.isFinite(Date.parse(item.observedAt)) ? new Date(item.observedAt).toISOString() : retrieved.retrievedAt,
+          extractionStatus: item.extractionStatus === "owner-reported" ? "owner-reported" : "observed",
+        });
+      });
+    }
+    if (Array.isArray(row.missingInfo)) normalized.missingInfo = [...new Set([...(normalized.missingInfo || []), ...row.missingInfo.map((item) => compact(item, 180)).filter(Boolean)])];
+    if (!normalized.evidence.length && normalized.fact) {
       normalized.evidence.push({
         kind: source.type === "referral-inbox" ? "referral" : source.type === "inbound-export" ? "inbound-request" : "directory",
         fact: normalized.fact,
@@ -494,20 +682,29 @@ async function executeLocal(job, cfg, fetchImpl = fetch) {
     if (!text.trim()) throw new Error("local model returned an empty response");
     return { text, interface: iface, model: cfg.model };
   }
-  const result = await fetchJson(cfg.endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: cfg.model,
-      prompt: chatPrompt(payload),
-      stream: false,
-      options: { temperature: typeof payload.temperature === "number" ? payload.temperature : 0.2, num_ctx: 8192, num_predict: payload.maxTokens || 700, seed: 42 },
-    }),
-  }, cfg.timeoutMs, fetchImpl);
-  if (!result.ok) throw new Error(`local Ollama endpoint HTTP ${result.status}`);
-  const text = result.data?.response || "";
-  if (!text.trim()) throw new Error("local model returned an empty response");
-  return { text, interface: iface, model: cfg.model };
+  const modelCandidates = [...new Set([cfg.model, cfg.fallbackModel].filter(Boolean))];
+  let lastError = null;
+  for (const model of modelCandidates) {
+    try {
+      const result = await fetchJson(cfg.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          prompt: chatPrompt(payload),
+          stream: false,
+          options: { temperature: typeof payload.temperature === "number" ? payload.temperature : 0.2, num_ctx: 8192, num_predict: payload.maxTokens || 700, seed: 42 },
+        }),
+      }, cfg.timeoutMs, fetchImpl);
+      if (!result.ok) throw new Error(`local Ollama endpoint HTTP ${result.status}`);
+      const text = result.data?.response || "";
+      if (!text.trim()) throw new Error("local model returned an empty response");
+      return { text, interface: iface, model, requestedModel: cfg.model, fallbackUsed: model !== cfg.model };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(`configured local model${modelCandidates.length > 1 ? " and fallback" : ""} failed: ${lastError?.message || "unknown error"}`);
 }
 
 async function pollOnce(env = process.env, fetchImpl = fetch) {
@@ -590,7 +787,7 @@ async function pollOnce(env = process.env, fetchImpl = fetch) {
         ok: true,
         model: output.model,
         route: { provider: "fleet-worker-self-hosted", interface: output.interface, externalInference: false, paid: false },
-        result: { content: [{ type: "text", text: output.text }], model: output.model, workerInterface: output.interface },
+        result: { content: [{ type: "text", text: output.text }], model: output.model, requestedModel: output.requestedModel || output.model, fallbackUsed: output.fallbackUsed === true, workerInterface: output.interface },
       }),
     }, 10000, fetchImpl);
     return { ok: completion.ok, leased: true, jobId: job.id, completed: completion.ok, detected };
@@ -630,4 +827,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, executeProspectRetrieval, retrieveWeblinkAtlasRows, weblinkRowsFromListingResponse, researchWebsite, fetchPermitted, pollOnce, chatPrompt };
+module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, executeProspectRetrieval, retrieveWeblinkAtlasRows, retrieveOriginalypRows, retrieveServicejanRows, originalypRowsFromHtml, servicejanCardMap, weblinkRowsFromListingResponse, researchWebsite, fetchPermitted, pollOnce, chatPrompt };

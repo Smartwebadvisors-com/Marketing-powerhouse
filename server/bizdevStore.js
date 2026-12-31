@@ -997,7 +997,19 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     retrievalStatus: row.retrievalStatus || row.sourceRetrievalStatus || "unknown",
     websiteRetrievalStatus: row.websiteRetrievalStatus || "not-requested",
     researchPriorityScore: row.researchPriorityScore,
-    rankingReasons: Array.isArray(row.rankingReasons) ? row.rankingReasons.slice(0, 5) : [],
+    fitScore: row.fitScore,
+    evidenceConfidenceScore: row.evidenceConfidenceScore,
+    opportunityScore: row.opportunityScore,
+    buyerIntentScore: row.buyerIntentScore,
+    scoreBreakdown: Array.isArray(row.scoreBreakdown) ? row.scoreBreakdown.slice(0, 10) : [],
+    resultFreshness: row.resultFreshness || "new",
+    seenInPreviousPreview: row.seenInPreviousPreview === true,
+    previousPreview: row.previousPreview || null,
+    sourceCount: row.sourceCount || 1,
+    sourceLabels: Array.isArray(row.sourceLabels) ? row.sourceLabels.slice(0, 5) : [],
+    sourceUrls: Array.isArray(row.sourceUrls) ? row.sourceUrls.slice(0, 6) : [],
+    crossSourceDedupe: row.crossSourceDedupe || "",
+    rankingReasons: Array.isArray(row.rankingReasons) ? row.rankingReasons.slice(0, 10) : [],
     evidence: (Array.isArray(row.evidence) ? row.evidence : []).slice(0, 4).map((item) => ({ fact: item.fact, implication: item.implication, ownerQuestion: item.ownerQuestion, sourceUrl: item.sourceUrl, observedAt: item.observedAt, extractionStatus: item.extractionStatus, retrievalStatus: item.retrievalStatus })),
     missingInfo: Array.isArray(row.missingInfo) ? row.missingInfo.slice(0, 6) : [],
     uncertainty: row.uncertainty || "",
@@ -1007,6 +1019,7 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     importable: row.importable === true,
     buyerIntent: row.buyerIntent || "unknown",
     nextStep: row.nextStep || "review",
+    modelContribution: (result.shortlist?.rows || []).find((item) => item.key === row.key)?.modelContribution || null,
   }));
   return {
     id: `pdp_${Date.parse(now).toString(36)}`,
@@ -1019,6 +1032,7 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     empty: result.empty === true,
     offline: result.offline === true,
     warnings: Array.isArray(result.warnings) ? result.warnings.slice(0, 8) : [],
+    dedupeSummary: result.dedupeSummary || null,
     rows,
   };
 }
@@ -1028,7 +1042,7 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
       const store = readStore();
       const workspace = store.workspaces.operator;
       const result = await prospectDiscovery.previewProspectDiscovery(workspace, req.body || {});
-      if (result.ok && req.body?.persistPreview === true) {
+      if (result.ok && req.body?.persistPreview === true && result.offline !== true) {
         const run = persistentPreviewRun(result, req.body || {});
         workspace.prospectDiscoveryPreviewRuns = [run, ...(workspace.prospectDiscoveryPreviewRuns || [])].slice(0, 10);
         workspace.activities.unshift({ id: `act_${Date.parse(run.at).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: `${run.rows.length} preview row(s) recorded in ${run.liveMode} mode; preview only, 0 imports and 0 outreach`, at: run.at });
