@@ -300,6 +300,7 @@ async function retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retriev
   const tenantHeaders = {
     origin: sourceOrigin,
     referer: `${sourceOrigin}/`,
+    "x-tenant-hostname": new URL(sourceUrl).hostname,
     ...(compact(source.tenant || payload.tenant) ? { "x-tenant": compact(source.tenant || payload.tenant) } : {}),
   };
   const tenantResponse = await fetchPermitted(`${apiBase}/Security/Public/AtlasMemberPortalSpa/Tenant/Current`, env, fetchImpl, { ...apiOptions, maxBytes: 32 * 1024, maxRedirects: 0, headers: tenantHeaders });
