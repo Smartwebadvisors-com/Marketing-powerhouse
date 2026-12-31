@@ -986,6 +986,7 @@ function mountBizdev(app) {
 
 
 function persistentPreviewRun(result, input = {}, now = new Date().toISOString()) {
+  const inference = result.aiInference || result.shortlist?.aiInference || {};
   const rows = (Array.isArray(result.rows) ? result.rows : []).slice(0, 5).map((row) => ({
     key: row.key,
     name: row.name,
@@ -1019,7 +1020,10 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     importable: row.importable === true,
     buyerIntent: row.buyerIntent || "unknown",
     nextStep: row.nextStep || "review",
-    modelContribution: (result.shortlist?.rows || []).find((item) => item.key === row.key)?.modelContribution || null,
+    modelContribution: (() => {
+      const contribution = (result.shortlist?.rows || []).find((item) => item.key === row.key)?.modelContribution || null;
+      return contribution ? { ...contribution, model: inference.model || "", requestedModel: inference.requestedModel || inference.model || "", jobId: inference.jobId || result.enrichmentJob?.id || "", latencyMs: inference.latencyMs ?? result.enrichmentJob?.latencyMs ?? null, fallbackUsed: inference.fallbackUsed === true } : null;
+    })(),
   }));
   return {
     id: `pdp_${Date.parse(now).toString(36)}`,
@@ -1033,6 +1037,16 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     offline: result.offline === true,
     warnings: Array.isArray(result.warnings) ? result.warnings.slice(0, 8) : [],
     dedupeSummary: result.dedupeSummary || null,
+    aiInference: {
+      status: inference.status || "not-requested",
+      model: inference.model || "",
+      requestedModel: inference.requestedModel || inference.model || "",
+      jobId: inference.jobId || result.enrichmentJob?.id || "",
+      latencyMs: inference.latencyMs ?? result.enrichmentJob?.latencyMs ?? null,
+      fallbackUsed: inference.fallbackUsed === true,
+      externalInference: false,
+      paidApi: false,
+    },
     rows,
   };
 }
