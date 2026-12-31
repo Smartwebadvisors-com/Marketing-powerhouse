@@ -239,12 +239,27 @@ function listingPublicUrl(item, sourceUrl) {
   }
 }
 
+function listingMatchesServiceArea(item, payload) {
+  const area = compact(payload.serviceArea).toLowerCase();
+  if (!area) return true;
+  const [expectedCity = "", expectedState = ""] = area.split(",").map((part) => part.trim());
+  const city = compact(item.City).toLowerCase();
+  const state = compact(item.State).toLowerCase();
+  if (expectedCity && !new RegExp(`(?:^|\\b)${expectedCity.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\b|$)`).test(city)) return false;
+  if (expectedState) {
+    const stateMatches = expectedState === "pa" || expectedState === "pennsylvania" ? ["pa", "pennsylvania"].includes(state) : state === expectedState;
+    if (!stateMatches) return false;
+  }
+  return true;
+}
+
 function weblinkRowsFromListingResponse(data, payload, source, retrievedAt) {
   const targetIndustry = firstTargetIndustry(payload);
   const maxRows = Math.max(1, Math.min(25, Number(payload.maxRows) || 3));
   const rows = [];
   const seen = new Set();
   for (const item of Array.isArray(data?.Result) ? data.Result : []) {
+    if (!listingMatchesServiceArea(item, payload)) continue;
     const name = prospectCore.sanitizeUntrusted(item.DisplayName || "", 180);
     const website = prospectCore.normalizeUrl(item.Website || "");
     const key = `${name} ${website}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
