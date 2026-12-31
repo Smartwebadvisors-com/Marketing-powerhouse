@@ -15,8 +15,14 @@ function check(name, condition, detail = "") {
 }
 function run(command, args, env = {}) {
   const result = spawnSync(command, args, { cwd: path.join(__dirname, ".."), env: { ...process.env, CI: "true", ...env }, encoding: "utf8", timeout: 240000 });
-  return { status: result.status, output: `${result.stdout || ""}\n${result.stderr || ""}` };
+  return { status: result.status, error: result.error, output: `${result.stdout || ""}\n${result.stderr || ""}` };
 }
+function runNpm(args, env = {}) {
+  const npmCli = process.env.npm_execpath;
+  if (npmCli && fs.existsSync(npmCli) && /npm-cli\.js$/i.test(npmCli)) return run(process.execPath, [npmCli, ...args], env);
+  return run(process.platform === "win32" ? "npm.cmd" : "npm", args, env);
+}
+
 
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "m53-adapter-verify-"));
