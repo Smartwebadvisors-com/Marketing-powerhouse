@@ -143,7 +143,7 @@ describe('scoped live discovery controls', () => {
       const json = (value, status = 200) => makeResponse(JSON.stringify(value), status, 'application/json');
       const text = (value, status = 200, type = 'text/plain') => makeResponse(value, status, type);
       if (target === 'https://web.lehighvalleychamber.org/robots.txt') return text('User-agent: *\nCrawl-delay: 0\n');
-      if (target === 'https://api-internal.weblinkconnect.com/robots.txt') return text('', 404);
+      if (target === 'https://api-internal.weblinkconnect.com/robots.txt') return text('Unauthorized', 401);
       if (target.startsWith('https://web.lehighvalleychamber.org/Handyman-Repair-Services')) return text('<html>directory shell</html>', 200, 'text/html');
       if (target.endsWith('/Security/Public/AtlasMemberPortalSpa/Tenant/Current')) {
         expect(options.headers['x-tenant']).toBe('LehighValleyPACOC');
