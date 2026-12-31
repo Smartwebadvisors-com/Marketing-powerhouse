@@ -141,7 +141,11 @@ async function fetchPermitted(url, env, fetchImpl, options = {}) {
   }
   const crawlDelayMs = robotsText ? prospectCore.robotsCrawlDelayMs(robotsText) : 0;
   if (throttle && crawlDelayMs) throttle.crawlDelayMsByHost[hostKey] = Math.max(Number(throttle.crawlDelayMsByHost[hostKey]) || 0, crawlDelayMs);
-  return prospectCore.fetchBoundedUntrusted(target.toString(), common);
+  try {
+    return await prospectCore.fetchBoundedUntrusted(target.toString(), common);
+  } catch (error) {
+    throw new Error(`${target.hostname}${target.pathname}: ${error.message}`);
+  }
 }
 
 function boundedInteger(value, fallback, min, max) {
@@ -292,7 +296,13 @@ async function retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retriev
   const directoryPage = await fetchPermitted(sourceUrl, env, fetchImpl, { maxBytes: 64 * 1024, timeoutMs: 5000, throttleState: retrievalLimits.throttleState });
   const apiBase = "https://api-internal.weblinkconnect.com/api";
   const apiOptions = { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState };
-  const tenantResponse = await fetchPermitted(`${apiBase}/Security/Public/AtlasMemberPortalSpa/Tenant/Current`, env, fetchImpl, { ...apiOptions, maxBytes: 32 * 1024, maxRedirects: 0 });
+  const sourceOrigin = new URL(sourceUrl).origin;
+  const tenantHeaders = {
+    origin: sourceOrigin,
+    referer: `${sourceOrigin}/`,
+    ...(compact(source.tenant || payload.tenant) ? { "x-tenant": compact(source.tenant || payload.tenant) } : {}),
+  };
+  const tenantResponse = await fetchPermitted(`${apiBase}/Security/Public/AtlasMemberPortalSpa/Tenant/Current`, env, fetchImpl, { ...apiOptions, maxBytes: 32 * 1024, maxRedirects: 0, headers: tenantHeaders });
   const tenant = JSON.parse(tenantResponse.text || "{}");
   if (!tenant.AccessToken || !tenant.Tenant) throw new Error("Weblink Atlas public tenant token response was incomplete.");
   const targetIndustry = firstTargetIndustry(payload);
@@ -307,8 +317,8 @@ async function retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retriev
       "content-type": "application/json",
       authorization: `Bearer ${tenant.AccessToken}`,
       "x-tenant": tenant.Tenant,
-      origin: new URL(sourceUrl).origin,
-      referer: `${new URL(sourceUrl).origin}/`,
+      origin: sourceOrigin,
+      referer: `${sourceOrigin}/`,
     },
     body: JSON.stringify(searchBody),
   });
