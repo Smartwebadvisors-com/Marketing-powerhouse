@@ -147,6 +147,7 @@ describe('scoped live discovery controls', () => {
       if (target.startsWith('https://web.lehighvalleychamber.org/Handyman-Repair-Services')) return text('<html>directory shell</html>', 200, 'text/html');
       if (target.endsWith('/Security/Public/AtlasMemberPortalSpa/Tenant/Current')) {
         expect(options.headers['x-tenant']).toBe('LehighValleyPACOC');
+        expect(options.headers['x-tenant-hostname']).toBe('web.lehighvalleychamber.org');
         expect(options.headers.origin).toBe('https://web.lehighvalleychamber.org');
         return json({ AccessToken: 'public-test-token', Tenant: 'TestTenant' });
       }

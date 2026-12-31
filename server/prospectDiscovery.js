@@ -359,8 +359,11 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
   };
 }
 
+const SOURCE_ADAPTER_IMPLEMENTATION_VERSION = "atlas-hostname-2026-12-31";
+
 function stableSourceKey(source, config) {
   return crypto.createHash("sha256").update(JSON.stringify({
+    adapterImplementation: SOURCE_ADAPTER_IMPLEMENTATION_VERSION,
     id: source.id,
     url: source.url,
     format: source.format,
@@ -376,6 +379,7 @@ function enqueueSourceJob(source, config, now = new Date().toISOString()) {
   const payload = {
     jobKind: "prospect-source",
     source: { ...source, inlineContent: undefined },
+    adapterImplementation: SOURCE_ADAPTER_IMPLEMENTATION_VERSION,
     maxRows: Math.min(source.maxRows, config.maxRowsPerSource),
     retrieveWebsites: source.retrieveWebsites && config.retrieveWebsites,
     maxPagesPerSite: config.maxPagesPerSite,
