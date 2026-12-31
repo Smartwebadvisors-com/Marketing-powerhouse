@@ -1394,6 +1394,8 @@ test("M2.9 decision insights distinguish useful alternatives redundancy sparse e
   expect(mpAdapter.validateNarrowContribution(inventedBehavior, intakeInput).errors.join(" ")).toMatch(/labeled uncertain|invent customer behavior/i);
   const predictedOutcome = { ...useful, answerDependentChange: "If no next step was offered, revise the reply; this will increase qualified conversions." };
   expect(mpAdapter.validateNarrowContribution(predictedOutcome, intakeInput).errors.join(" ")).toMatch(/predict benefits|different answers/i);
+  const contactBasedTest = { ...useful, questionOrTest: "Call customers to ask what almost stopped them." };
+  expect(mpAdapter.validateNarrowContribution(contactBasedTest, intakeInput).errors.join(" ")).toMatch(/must not recommend outreach or contact-based tests/i);
 
   const sparse = { status: "insufficient-evidence", rationale: "Insufficient evidence to improve the decision beyond the report.", unresolvedDecision: "", evidenceRef: "", hypothesis: "", alternativeExplanation: "", questionOrTest: "", answerDependentChange: "" };
   expect(mpAdapter.validateNarrowContribution(sparse, intakeInput)).toMatchObject({ valid: true, redundant: false, addedValue: false, semanticallyValid: true });

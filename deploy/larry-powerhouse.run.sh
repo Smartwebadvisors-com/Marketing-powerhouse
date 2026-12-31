@@ -14,12 +14,28 @@ pgrep -u lanebot -f '^node /home/lanebot/larry_fleet/src/Marketing-powerhouse/se
    BIZDEV_DEMO=0 \
    BIZDEV_DATA_PATH=$B/data/business-development.json \
    FLEET_AI_QUEUE_PATH=$B/data/fleet-ai-queue.json \
-   MP_LIVE_DISCOVERY_ENABLED=0 \
-   MP_ALLOW_LIVE_PROSPECT_RETRIEVAL=0 \
+   MP_LIVE_DISCOVERY_ENABLED=1 \
+   MP_SCOPED_LIVE_DISCOVERY_ENABLED=1 \
+   MP_ALLOW_LIVE_PROSPECT_RETRIEVAL=1 \
+   MP_DISCOVERY_IMPORTS_DISABLED=1 \
    MP_OUTREACH_LIVE_TRANSPORT_ENABLED=0 \
    MP_BIZDEV_FIXTURES_ENABLED=0 \
+   FLEET_AI_WORKER_TOKEN=$([ -f $B/run/fleet_ai_worker_token ] && cat $B/run/fleet_ai_worker_token || true) \
    STUDIO_PASSWORD=$(cat $B/run/fleet_password) STUDIO_DATA_PATH=$B/data/powerhouse_studio.json \
    nohup node /home/lanebot/larry_fleet/src/Marketing-powerhouse/server.js >> $L/powerhouse.out 2>&1 &)
+[ -f $B/run/fleet_ai_worker_token ] && { pgrep -u lanebot -f 'scripts/fleet-ai-worker.cjs' >/dev/null || \
+  (cd $B/src/Marketing-powerhouse && \
+   FLEET_AI_WORKER_TOKEN=$(cat $B/run/fleet_ai_worker_token) \
+   FLEET_AI_WORKER_ID=larry-prod-qwen-retrieval \
+   MP_FLEET_SERVER_URL=http://127.0.0.1:3011 \
+   MP_MODEL_ENDPOINT=http://127.0.0.1:11434/api/generate \
+   MP_MODEL_NAME=qwen2.5:0.5b \
+   MP_PRIVATE_PILOT=0 \
+   MP_LIVE_DISCOVERY_ENABLED=1 \
+   MP_ALLOW_LIVE_PROSPECT_RETRIEVAL=1 \
+   MP_MODEL_TIMEOUT_MS=120000 \
+   FLEET_AI_WORKER_POLL_MS=5000 \
+   nohup node scripts/fleet-ai-worker.cjs >> $L/fleet-ai-worker.out 2>&1 &) }
 [ -f $B/run/tunnel_token ] && { pgrep -u lanebot -f '^/usr/local/bin/cloudflared .*larry-fleet' >/dev/null || \
   TUNNEL_TOKEN=$(cat $B/run/tunnel_token) nohup /usr/local/bin/cloudflared --no-autoupdate --metrics 127.0.0.1:0 --logfile $L/larry-fleet-tunnel.log tunnel --protocol http2 --edge-ip-version 4 run >> $L/tunnel.out 2>&1 & }
 exit 0

@@ -88,6 +88,7 @@ function emptyState() {
     fleetCandidates: [],
     fleetDiscoveryRuns: [],
     fleetRoutingSnapshots: [],
+    prospectDiscoveryPreviewRuns: [],
     fleetDiscoveryAutomation: {
       enabled: false,
       autoCheck: false,
@@ -231,6 +232,7 @@ function sanitizeState(input) {
     fleetCandidates: arr(src.fleetCandidates),
     fleetDiscoveryRuns: arr(src.fleetDiscoveryRuns),
     fleetRoutingSnapshots: arr(src.fleetRoutingSnapshots).slice(0, 20),
+    prospectDiscoveryPreviewRuns: arr(src.prospectDiscoveryPreviewRuns).slice(0, 10),
     prospectDiscoveryConfig: (() => {
       const config = prospectDiscovery.sanitizeProspectDiscoveryConfig(src.prospectDiscoveryConfig || {});
       config.approvedSources = config.approvedSources.map((source) => ({ ...source, inlineContent: "" }));
@@ -982,10 +984,57 @@ function mountBizdev(app) {
     }));
   });
 
+
+function persistentPreviewRun(result, input = {}, now = new Date().toISOString()) {
+  const rows = (Array.isArray(result.rows) ? result.rows : []).slice(0, 5).map((row) => ({
+    key: row.key,
+    name: row.name,
+    industry: row.industry,
+    serviceArea: row.serviceArea,
+    website: row.website,
+    sourceUrl: row.sourceUrl,
+    sourceRetrievedAt: row.sourceRetrievedAt || row.observedAt || "",
+    retrievalStatus: row.retrievalStatus || row.sourceRetrievalStatus || "unknown",
+    websiteRetrievalStatus: row.websiteRetrievalStatus || "not-requested",
+    researchPriorityScore: row.researchPriorityScore,
+    rankingReasons: Array.isArray(row.rankingReasons) ? row.rankingReasons.slice(0, 5) : [],
+    evidence: (Array.isArray(row.evidence) ? row.evidence : []).slice(0, 4).map((item) => ({ fact: item.fact, implication: item.implication, ownerQuestion: item.ownerQuestion, sourceUrl: item.sourceUrl, observedAt: item.observedAt, extractionStatus: item.extractionStatus, retrievalStatus: item.retrievalStatus })),
+    missingInfo: Array.isArray(row.missingInfo) ? row.missingInfo.slice(0, 6) : [],
+    uncertainty: row.uncertainty || "",
+    lowEffortExperiment: row.lowEffortExperiment || "",
+    thirtyDayMetric: row.thirtyDayMetric || "",
+    decisionRule: row.decisionRule || "",
+    importable: row.importable === true,
+    buyerIntent: row.buyerIntent || "unknown",
+    nextStep: row.nextStep || "review",
+  }));
+  return {
+    id: `pdp_${Date.parse(now).toString(36)}`,
+    at: now,
+    liveMode: result.liveMode || "unknown",
+    previewOnly: true,
+    imported: 0,
+    outreach: 0,
+    operatorTriggered: input.scheduled !== true,
+    empty: result.empty === true,
+    offline: result.offline === true,
+    warnings: Array.isArray(result.warnings) ? result.warnings.slice(0, 8) : [],
+    rows,
+  };
+}
+
   app.post("/api/bizdev/prospect-discovery/preview", express.json({ limit: "300kb" }), async (req, res) => {
     try {
-      const workspace = readStore().workspaces.operator;
+      const store = readStore();
+      const workspace = store.workspaces.operator;
       const result = await prospectDiscovery.previewProspectDiscovery(workspace, req.body || {});
+      if (result.ok && req.body?.persistPreview === true) {
+        const run = persistentPreviewRun(result, req.body || {});
+        workspace.prospectDiscoveryPreviewRuns = [run, ...(workspace.prospectDiscoveryPreviewRuns || [])].slice(0, 10);
+        workspace.activities.unshift({ id: `act_${Date.parse(run.at).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: `${run.rows.length} preview row(s) recorded in ${run.liveMode} mode; preview only, 0 imports and 0 outreach`, at: run.at });
+        writeStore(store);
+        result.persistedPreviewRunId = run.id;
+      }
       res.status(result.ok ? 200 : 400).json(result);
     } catch (error) {
       res.status(400).json({ ok: false, errors: [error.message], rows: [], deterministic: true, aiInference: prospectDiscovery.inferenceMetadata() });
@@ -1037,16 +1086,30 @@ function mountBizdev(app) {
       generatedAt: new Date().toISOString(),
       activation: {
         privatePilot: privatePilotEnabled(),
-        liveEnabled: !privatePilotEnabled() && prospectDiscovery.liveRetrievalAuthorized(config),
+        liveEnabled: prospectDiscovery.liveUrlRetrievalAllowed(config),
+        scopedPilotLive: prospectDiscovery.scopedPilotLiveAuthorized(config),
         separateActivationRequired: true,
         demoDataIsolated: privatePilotEnabled(),
         adapterCapability: "production-capable-fleet-worker-retrieval-disabled-by-default",
         serverLiveSwitchConfigured: process.env.MP_LIVE_DISCOVERY_ENABLED === "1",
         workerLiveSwitchRequired: true,
+        discoveryImportsDisabled: process.env.MP_DISCOVERY_IMPORTS_DISABLED === "1",
+        outreachLiveTransportEnabled: process.env.MP_OUTREACH_LIVE_TRANSPORT_ENABLED === "1",
       },
       jobs: prospectJobs,
       events,
       activities,
+      counts: {
+        discoveryImportRuns: (workspace.activities || []).filter((item) => item.type === "prospect-discovery-import-run").length,
+        discoveryImports: (workspace.importBatches || []).filter((item) => item.source === "prospect-discovery" && item.undone !== true).reduce((sum, item) => sum + (Array.isArray(item.organizationIds) ? item.organizationIds.length : 0), 0),
+        previewOnlyRuns: (workspace.prospectDiscoveryPreviewRuns || []).length,
+        outreachMessages: (workspace.outreachMessages || []).length,
+        externalDeliveryAttempts: (workspace.deliveryLog || []).length,
+        outreachAuditEntries: (workspace.outreachAudit || []).length,
+        crmWrites: (workspace.simulatedCrmRecords || []).length,
+        paymentEvents: (workspace.paymentEvents || []).length,
+        bookingEvents: (workspace.simulatedBookingEvents || []).length,
+      },
     });
   });
 

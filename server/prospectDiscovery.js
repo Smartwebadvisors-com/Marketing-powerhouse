@@ -40,7 +40,7 @@ function sanitizeSource(input = {}, index = 0) {
   return {
     id: compact(input.id, 80) || `source-${index + 1}`,
     label: compact(input.label, 160) || `Approved source ${index + 1}`,
-    type: ["directory-feed", "manual-csv", "manual-url", "referral-inbox", "inbound-export"].includes(input.type) ? input.type : "directory-feed",
+    type: ["directory-feed", "weblink-atlas-directory", "manual-csv", "manual-url", "referral-inbox", "inbound-export"].includes(input.type) ? input.type : "directory-feed",
     url: core.normalizeUrl(input.url),
     format: ["csv", "json", "html", "feed-json", "directory-html"].includes(input.format) ? input.format : "csv",
     enabled: input.enabled !== false,
@@ -67,7 +67,7 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
     maxRowsPerSource: Math.max(1, Math.min(25, Number(input.maxRowsPerSource) || base.maxRowsPerSource)),
     maxPagesPerSite: Math.max(1, Math.min(5, Number(input.maxPagesPerSite) || base.maxPagesPerSite)),
     maxRetrievalSeconds: Math.max(5, Math.min(60, Number(input.maxRetrievalSeconds) || base.maxRetrievalSeconds)),
-    minRequestIntervalMs: Number.isFinite(requestInterval) ? Math.max(0, Math.min(5000, requestInterval)) : base.minRequestIntervalMs,
+    minRequestIntervalMs: Number.isFinite(requestInterval) ? Math.max(0, Math.min(15000, requestInterval)) : base.minRequestIntervalMs,
     retrieveWebsites: input.retrieveWebsites !== false,
     schedule: {
       enabled: scheduleInput.enabled === true,
@@ -100,6 +100,50 @@ function liveRetrievalAuthorized(config) {
     && approvedUrlSources.every((source) => source.permissionConfirmed === true && source.operatorApproved === true);
 }
 
+
+function scopedPilotLiveScopeValid(config) {
+  const area = compact(config.serviceArea, 160).toLowerCase();
+  const industries = (Array.isArray(config.targetIndustries) ? config.targetIndustries : []).map((item) => compact(item, 120).toLowerCase());
+  const urlSources = (Array.isArray(config.approvedSources) ? config.approvedSources : []).filter((source) => source && source.enabled !== false && source.url);
+  return /(?:^|\b)allentown(?:\b|,)/.test(area)
+    && (/(?:^|\b)pa(?:\b|$)/.test(area) || /pennsylvania/.test(area))
+    && industries.length === 1
+    && ["handyman", "handyman services", "handyman & repair services", "handyman repair services"].includes(industries[0])
+    && Number(config.maxRowsPerSource) <= 3
+    && Number(config.maxPagesPerSite) <= 2
+    && Number(config.minRequestIntervalMs) >= 1000
+    && config.schedule?.enabled !== true
+    && urlSources.length === 1
+    && urlSources.every((source) => Number(source.maxRows) <= 3 && source.permissionConfirmed === true && source.operatorApproved === true);
+}
+
+function scopedPilotLiveAuthorized(config, env = process.env) {
+  return privatePilotEnabled()
+    && env.MP_SCOPED_LIVE_DISCOVERY_ENABLED === "1"
+    && liveRetrievalAuthorized(config)
+    && scopedPilotLiveScopeValid(config);
+}
+
+function liveUrlRetrievalAllowed(config, privatePilot = privatePilotEnabled()) {
+  if (!liveRetrievalAuthorized(config)) return false;
+  return privatePilot ? scopedPilotLiveAuthorized(config) : true;
+}
+
+function scopedPilotLiveScopeErrors(config) {
+  const errors = [];
+  const area = compact(config.serviceArea, 160).toLowerCase();
+  const industries = (Array.isArray(config.targetIndustries) ? config.targetIndustries : []).map((item) => compact(item, 120).toLowerCase());
+  const urlSources = (Array.isArray(config.approvedSources) ? config.approvedSources : []).filter((source) => source && source.enabled !== false && source.url);
+  if (!(/(?:^|\b)allentown(?:\b|,)/.test(area) && (/(?:^|\b)pa(?:\b|$)/.test(area) || /pennsylvania/.test(area)))) errors.push("scoped pilot live retrieval is limited to Allentown, PA");
+  if (!(industries.length === 1 && ["handyman", "handyman services", "handyman & repair services", "handyman repair services"].includes(industries[0]))) errors.push("scoped pilot live retrieval is limited to one handyman target industry");
+  if (Number(config.maxRowsPerSource) > 3 || urlSources.some((source) => Number(source.maxRows) > 3)) errors.push("scoped pilot live retrieval allows at most three rows");
+  if (Number(config.maxPagesPerSite) > 2) errors.push("scoped pilot live retrieval allows at most two pages per company site");
+  if (Number(config.minRequestIntervalMs) < 1000) errors.push("scoped pilot live retrieval requires at least 1000ms between requests");
+  if (config.schedule?.enabled === true) errors.push("scoped pilot live retrieval is operator-triggered only; schedules must stay disabled");
+  if (urlSources.length !== 1) errors.push("scoped pilot live retrieval allows exactly one approved public URL source per run");
+  return errors;
+}
+
 function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEnabled() } = {}) {
   config = { ...defaultProspectDiscoveryConfig(), ...(config || {}), liveActivation: { ...defaultProspectDiscoveryConfig().liveActivation, ...((config || {}).liveActivation || {}) } };
   const errors = [];
@@ -113,11 +157,17 @@ function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEna
     if (!source.operatorApproved) errors.push(`${source.label}: explicit operator source approval is missing`);
     if (!source.url && !source.inlineContent) errors.push(`${source.label}: provide an approved URL, or paste manual CSV/JSON content again for this one-time preview because inline text is not stored`);
     if (source.url) {
-      const liveAllowed = !privatePilot && liveRetrievalAuthorized(config);
+      const liveAllowed = liveUrlRetrievalAllowed(config, privatePilot);
       try { core.validateRetrievalUrl(source.url, { privatePilot, allowPublicLive: liveAllowed }); } catch (error) { errors.push(`${source.label}: ${error.message}`); }
     }
   });
-  if (privatePilot && config.liveActivation.enabled) errors.push("live activation is unavailable in the private fictional pilot");
+  if (privatePilot && config.liveActivation.enabled) {
+    if (process.env.MP_SCOPED_LIVE_DISCOVERY_ENABLED !== "1") errors.push("scoped pilot live retrieval requires the separate server MP_SCOPED_LIVE_DISCOVERY_ENABLED=1 switch");
+    if (process.env.MP_LIVE_DISCOVERY_ENABLED !== "1") errors.push("scoped pilot live retrieval requires the separate server MP_LIVE_DISCOVERY_ENABLED=1 switch");
+    if (config.liveActivation.attestation !== LIVE_ACTIVATION_PHRASE) errors.push("scoped pilot live retrieval requires the exact separate activation attestation");
+    if (config.liveActivation.territoryApproved !== true) errors.push("scoped pilot live retrieval requires separate approval of the service area/territory");
+    errors.push(...scopedPilotLiveScopeErrors(config));
+  }
   if (!privatePilot && config.liveActivation.enabled && process.env.MP_LIVE_DISCOVERY_ENABLED !== "1") errors.push("future live use requires the separate server MP_LIVE_DISCOVERY_ENABLED=1 switch in addition to operator activation");
   if (!privatePilot && config.liveActivation.enabled && config.liveActivation.attestation !== LIVE_ACTIVATION_PHRASE) errors.push("future live use requires the exact separate activation attestation");
   if (!privatePilot && config.liveActivation.enabled && config.liveActivation.attestation === LIVE_ACTIVATION_PHRASE && config.liveActivation.territoryApproved !== true) errors.push("future live use requires separate approval of the service area/territory");
@@ -328,7 +378,10 @@ function enqueueSourceJob(source, config, now = new Date().toISOString()) {
     maxPagesPerSite: config.maxPagesPerSite,
     maxRetrievalSeconds: config.maxRetrievalSeconds,
     minRequestIntervalMs: config.minRequestIntervalMs,
-    privatePilot: privatePilotEnabled(),
+    targetIndustries: config.targetIndustries,
+    serviceArea: config.serviceArea,
+    scopedLive: scopedPilotLiveAuthorized(config),
+    privatePilot: !scopedPilotLiveAuthorized(config),
   };
   return createQueueAccess().enqueue({
     type: "prospect-source-retrieval",
@@ -336,7 +389,7 @@ function enqueueSourceJob(source, config, now = new Date().toISOString()) {
     payload,
     priority: 30,
     maxAttempts: 2,
-    fictional: privatePilotEnabled(),
+    fictional: !scopedPilotLiveAuthorized(config),
     reuseTerminalFailure: true,
     idempotencyKey: `prospect-source:${stableSourceKey(source, config)}:${String(now).slice(0, 10)}`,
   }, now);
@@ -346,13 +399,67 @@ function enqueueWebsiteJob(url, candidateKey, now = new Date().toISOString(), co
   return createQueueAccess().enqueue({
     type: "prospect-website-evidence",
     capability: "prospect-evidence-retrieval",
-    payload: { jobKind: "website-evidence", url, candidateKey, maxPagesPerSite: config.maxPagesPerSite, maxRetrievalSeconds: config.maxRetrievalSeconds, minRequestIntervalMs: config.minRequestIntervalMs, privatePilot: privatePilotEnabled() },
+    payload: { jobKind: "website-evidence", url, candidateKey, maxPagesPerSite: config.maxPagesPerSite, maxRetrievalSeconds: config.maxRetrievalSeconds, minRequestIntervalMs: config.minRequestIntervalMs, scopedLive: scopedPilotLiveAuthorized(config), privatePilot: !scopedPilotLiveAuthorized(config) },
     priority: 25,
     maxAttempts: 2,
-    fictional: privatePilotEnabled(),
+    fictional: !scopedPilotLiveAuthorized(config),
     reuseTerminalFailure: true,
     idempotencyKey: `prospect-website:${crypto.createHash("sha256").update(`${core.normalizeUrl(url)}:${compact(candidateKey, 120)}`).digest("hex").slice(0, 24)}:${String(now).slice(0, 10)}`,
   }, now);
+}
+
+function discoveryExperimentFields(candidate) {
+  const evidenceText = [
+    ...(Array.isArray(candidate.evidence) ? candidate.evidence.map((item) => `${item.fact || ""} ${item.implication || ""}`) : []),
+    ...(Array.isArray(candidate.missingInfo) ? candidate.missingInfo : []),
+  ].join(" ").toLowerCase();
+  const uncertaintyBase = "Retrieved public evidence does not establish buyer intent, marketing consent, lost revenue or current conversion performance.";
+  if (/same page|empty fragment|mobile rendering was not verified/.test(evidenceText)) {
+    return {
+      uncertainty: `${uncertaintyBase} The quote-link destination is uncertain because text-only retrieval cannot verify mobile menus, modals or anchored forms.`,
+      lowEffortExperiment: "On one phone and one desktop, verify where the quote or estimate link lands; if it does not reach a usable quote form or anchored form, point it directly to that destination without changing services or pricing.",
+      thirtyDayMetric: "For 30 days compare quote-form starts, completed quote forms and abandoned quote-page visits before and after the link correction.",
+      decisionRule: "Keep the correction if completed quote forms rise or stay flat while abandonment falls; revert or redesign only if completion drops materially or owner feedback reports added confusion.",
+    };
+  }
+  if (/service type|qualification question|job type/.test(evidenceText)) {
+    return {
+      uncertainty: `${uncertaintyBase} Missing qualification detail may be neutral or even helpful friction; only measurement can show whether it affects fit or completion.`,
+      lowEffortExperiment: "Add a simple service-type selector with an Other option plus at most one plain-English qualification question to the existing form; keep the experiment passive and do not contact customers as part of the test.",
+      thirtyDayMetric: "For 30 days compare form completion rate, qualified inquiry rate and incomplete submissions against the prior baseline or a simple before/after note.",
+      decisionRule: "Keep the selector if completion does not fall materially and qualified inquiries become easier to identify; remove or simplify it if completion falls or owners report friction.",
+    };
+  }
+  if (/after-hours|after hours|phone-led|evening|weekend/.test(evidenceText)) {
+    return {
+      uncertainty: `${uncertaintyBase} A phone-led path may still work well for the business; no evening demand or lost request is assumed.`,
+      lowEffortExperiment: "Publish one clear after-hours intake expectation on the existing estimate page, such as what information to leave in the form and when the office reviews it; do not add calls, messages or automatic follow-up.",
+      thirtyDayMetric: "For 30 days compare after-hours form starts, completed forms and next-business-day review time before and after the wording change.",
+      decisionRule: "Keep the wording if completed after-hours requests rise without reducing total completion; simplify it if completion falls or inquiries become less qualified.",
+    };
+  }
+  if (/repairs and remodels|separate quote paths|repair quote|remodel quote/.test(evidenceText)) {
+    return {
+      uncertainty: `${uncertaintyBase} A shared quote path may be intentional; the evidence does not prove customers are choosing the wrong path.`,
+      lowEffortExperiment: "Add two plainly labeled paths on the existing quote page, one for repairs and one for remodels, while keeping the same simple form behind both paths.",
+      thirtyDayMetric: "For 30 days compare quote-path selection, completed forms and owner notes about whether each inquiry fit the intended service category.",
+      decisionRule: "Keep separate paths if completion stays stable and service fit becomes clearer; recombine them if completion drops or the distinction confuses customers.",
+    };
+  }
+  if (/no clear customer action/.test(evidenceText)) {
+    return {
+      uncertainty: `${uncertaintyBase} Retrieval may have missed a button rendered by scripts or a mobile layout.`,
+      lowEffortExperiment: "Add or clarify one primary customer action near the top of the main service page, using wording already supported by the business services, then review the page on phone and desktop.",
+      thirtyDayMetric: "For 30 days compare customer-action clicks or form starts and completed inquiries before and after the clarification.",
+      decisionRule: "Keep the clearer action if completed inquiries rise or stay stable; revise the wording if completion falls or owner feedback says it misrepresents services.",
+    };
+  }
+  return {
+    uncertainty: uncertaintyBase,
+    lowEffortExperiment: "Choose one evidence-supported website clarity improvement from the retrieved observation, make the smallest passive page change, and avoid any customer-contact test.",
+    thirtyDayMetric: "For 30 days compare completed inquiries or quote-form completions before and after the change, with owner notes about inquiry fit.",
+    decisionRule: "Keep the change only if completion or inquiry fit improves without a material drop in total completions; otherwise revert and record the evidence limit.",
+  };
 }
 
 function candidatesFromWorkerResult(result, source) {
@@ -361,6 +468,7 @@ function candidatesFromWorkerResult(result, source) {
   return {
     candidates: (Array.isArray(retrieval.candidates) ? retrieval.candidates : []).map((candidate) => ({
       ...candidate,
+      ...discoveryExperimentFields(candidate),
       sourceAdapter: source.id,
       sourceAdapterLabel: source.label,
       sourceUrl: retrieval.retrievalStatus === "failed" ? source.url : (candidate.sourceUrl || source.url),
@@ -496,7 +604,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
   const errors = validateProspectDiscoverySetup(config);
   const warnings = [];
   if (workspace.paused || (input.scheduled === true && config.schedule.paused)) errors.push("discovery is paused");
-  const liveActivationRequired = !privatePilotEnabled() && config.approvedSources.some((source) => source.enabled && source.url) && !liveRetrievalAuthorized(config);
+  const liveActivationRequired = config.approvedSources.some((source) => source.enabled && source.url) && !liveUrlRetrievalAllowed(config);
   if (errors.length) return { ok: false, errors, warnings, config, rows: [], queuedJobs: [], shortlist: { ...shortlistCore.buildProspectShortlist([], now), aiInference: { status: "blocked", deterministicFallback: true, externalInference: false, paidApi: false } }, empty: false, offline: false, liveActivationRequired, deterministic: true, aiInference: inferenceMetadata() };
   const rows = [];
   const queuedJobs = [];
@@ -569,6 +677,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
     offline: anyQueued,
     staleCount: rows.filter((row) => row.evidenceLimits.stale).length,
     liveActivationRequired,
+    liveMode: scopedPilotLiveAuthorized(config) ? "scoped-live" : privatePilotEnabled() ? "simulated-or-manual-pilot" : liveRetrievalAuthorized(config) ? "live" : "preview-disabled",
     deterministic: true,
     aiInference: resolvedShortlist.shortlist.aiInference || inferenceMetadata(),
     runAt: now,
@@ -703,13 +812,13 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
   const structuredWorkers = recentWorkers.filter((worker) => (worker.capabilities || []).includes("structured-output"));
   const modelNames = [...new Set(structuredWorkers.flatMap((worker) => worker.models || []))];
   const paidOrExternalJobs = prospectJobs.filter((job) => job.paidApi === true || job.externalProvider === true);
-  const liveRequired = !privatePilotEnabled() && config.approvedSources.some((source) => source.enabled && source.url) && !liveRetrievalAuthorized(config);
+  const liveRequired = config.approvedSources.some((source) => source.enabled && source.url) && !liveUrlRetrievalAllowed(config);
   const checks = [];
   const add = (id, status, label, detail, nextStep) => checks.push({ id, status, label, detail, nextStep });
   add("operator-setup", setupErrors.length ? "fail" : "pass", "Operator setup and approval", setupErrors.length ? setupErrors.join("; ") : `${config.targetIndustries.length} industries, territory '${config.serviceArea}', ${config.approvedSources.length} approved source(s), exclusions and explicit operator approval are configured.`, setupErrors.length ? "Complete the plain-English discovery setup before previewing." : "Preview before import; setup approval is not evidence review.");
   add("source-permissions", config.approvedSources.every((source) => !source.enabled || (!source.url && !source.inlineContent) || (source.permissionConfirmed && source.operatorApproved)) ? "pass" : "fail", "Approved-source permissions", `${config.approvedSources.filter((source) => source.enabled).length} enabled source(s); every URL/manual source must be individually permission-confirmed and operator-approved.`, "Review source permission before any future live activation.");
-  add("retrieval-limits", config.maxRowsPerSource >= 1 && config.maxRowsPerSource <= 25 && config.maxPagesPerSite >= 1 && config.maxPagesPerSite <= 5 && config.maxRetrievalSeconds >= 5 && config.maxRetrievalSeconds <= 60 && config.minRequestIntervalMs >= 0 && config.minRequestIntervalMs <= 5000 ? "pass" : "fail", "Retrieval limits", `${config.maxRowsPerSource} rows/source, ${config.maxPagesPerSite} pages/site, ${config.maxRetrievalSeconds}s/site, ${config.minRequestIntervalMs}ms between requests.`, "Keep limits conservative; lower them before live use if source terms require it.");
-  add("activation-boundary", privatePilotEnabled() || !liveRequired ? "pass" : "fail", "Live activation remains separate", privatePilotEnabled() ? "Private pilot is isolated; public/live collection is blocked." : liveRequired ? "Live retrieval prerequisites are incomplete." : "Live activation prerequisites are complete in configuration, but this does not verify live behavior.", "Do not activate live retrieval without the separate written checklist.");
+  add("retrieval-limits", config.maxRowsPerSource >= 1 && config.maxRowsPerSource <= 25 && config.maxPagesPerSite >= 1 && config.maxPagesPerSite <= 5 && config.maxRetrievalSeconds >= 5 && config.maxRetrievalSeconds <= 60 && config.minRequestIntervalMs >= 0 && config.minRequestIntervalMs <= 15000 ? "pass" : "fail", "Retrieval limits", `${config.maxRowsPerSource} rows/source, ${config.maxPagesPerSite} pages/site, ${config.maxRetrievalSeconds}s/site, ${config.minRequestIntervalMs}ms between requests.`, "Keep limits conservative; lower them before live use if source terms require it.");
+  add("activation-boundary", !liveRequired ? "pass" : "fail", "Live activation remains separate", scopedPilotLiveAuthorized(config) ? "Scoped live retrieval is authorized only for the exact Allentown PA handyman pilot; unrelated pilot safeguards remain active." : privatePilotEnabled() ? "Private pilot is isolated; public/live collection is blocked except the separately approved scoped pilot configuration." : liveRequired ? "Live retrieval prerequisites are incomplete." : "Live activation prerequisites are complete in configuration, but this does not verify live behavior.", "Do not activate live retrieval without the separate written checklist.");
   add("durable-queue", Array.isArray(queue.jobs) && Array.isArray(queue.events) ? "pass" : "fail", "Durable local queue", `${prospectJobs.length} prospect job(s), ${activeProspectJobs.length} active, queue ${queue.paused ? "paused" : "not paused"}.`, "Use pause/resume explicitly; no hidden background scheduler is implied.");
   add("worker-health", retrievalWorkers.length ? "pass" : "warn", "Fleet worker health", retrievalWorkers.length ? `${retrievalWorkers.length} recent worker(s) can lease deterministic prospect retrieval.` : recentWorkers.length ? "Recent worker(s) exist but none advertised prospect-evidence-retrieval." : "No recent Fleet worker heartbeat; retrieval will remain honestly queued offline.", retrievalWorkers.length ? "Worker polling is healthy enough for retrieval." : "Start or recover the local worker; deterministic fallback remains safe while queued.");
   add("model-identity", structuredWorkers.length && modelNames.length ? "pass" : "warn", "Local model identity", structuredWorkers.length && modelNames.length ? `Structured-output worker advertised local model(s): ${modelNames.join(", ")}.` : "No structured-output worker/model identity is currently verified; deterministic evidence fallback is expected.", "Optional Qwen enrichment is not required for retrieval or rankings.");
@@ -724,7 +833,8 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
     status: failed.length ? "blocked" : warnings.length ? "degraded" : "ready",
     plainEnglish: failed.length ? "Setup is not safe to preview yet. Fix the failed items first." : warnings.length ? "Setup is safe for deterministic preview, but one or more optional worker/model lanes need attention." : "Setup, source permissions, queue and worker health are ready for isolated verification.",
     fictionalMode: privatePilotEnabled(),
-    liveCollectionEnabled: !privatePilotEnabled() && liveRetrievalAuthorized(config),
+    liveCollectionEnabled: liveUrlRetrievalAllowed(config),
+    scopedPilotLive: scopedPilotLiveAuthorized(config),
     deterministicFallbackAvailable: true,
     checks,
     diagnostics: {
@@ -800,6 +910,7 @@ function importApprovedProspects(workspace, input = {}, now = new Date().toISOSt
   const config = sanitizeProspectDiscoveryConfig(input.config || workspace.prospectDiscoveryConfig || {});
   const setupErrors = validateProspectDiscoverySetup(config);
   if (workspace.paused) setupErrors.push("workspace is paused");
+  if (process.env.MP_DISCOVERY_IMPORTS_DISABLED === "1") setupErrors.push("discovery imports are disabled by server control; preview-only mode is active");
   if (setupErrors.length) throw new Error(`Prospect discovery setup gates blocked import: ${setupErrors.join("; ")}`);
   const keys = Array.isArray(input.keys) ? input.keys.map((item) => compact(item, 160)).filter(Boolean) : [];
   if (!keys.length) throw new Error("Select at least one previewed candidate; import requires explicit operator approval.");
@@ -891,6 +1002,9 @@ module.exports = {
   enqueueWebsiteJob,
   candidatesFromWorkerResult,
   liveRetrievalAuthorized,
+  scopedPilotLiveAuthorized,
+  scopedPilotLiveScopeValid,
+  liveUrlRetrievalAllowed,
   resolveProspectShortlist,
   workspaceDailyShortlist,
   prospectDiscoveryPreflight,
