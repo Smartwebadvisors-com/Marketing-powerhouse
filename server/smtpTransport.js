@@ -193,8 +193,9 @@ class SmtpSession {
       tlsActive = true;
       ehlo = await this.command(`EHLO smartwebadvisors.local`, 250);
     }
-    const authLine = ehlo.lines.find((line) => /^250[ -]AUTH(?:\s|=)/i.test(line)) || "";
-    authLine.replace(/^250[ -]AUTH(?:\s|=)?/i, "").split(/\s+/).map((item) => item.trim().toUpperCase()).filter(Boolean).forEach((item) => this.authMechanisms.add(item));
+    ehlo.lines.filter((line) => /^250[ -]AUTH(?:\s|=)/i.test(line)).forEach((line) => {
+      line.replace(/^250[ -]AUTH(?:\s|=)?/i, "").split(/\s+/).map((item) => item.trim().toUpperCase()).filter(Boolean).forEach((item) => this.authMechanisms.add(item));
+    });
     if (!tlsActive && !this.config.loopbackOrPrivate && !this.config.allowPlaintext) {
       throw new Error("SMTP transport refused plaintext external delivery; enable STARTTLS/TLS or use an isolated private test sink");
     }
