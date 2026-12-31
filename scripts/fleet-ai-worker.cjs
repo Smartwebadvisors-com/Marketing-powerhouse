@@ -114,6 +114,7 @@ async function fetchPermitted(url, env, fetchImpl, options = {}) {
     method: options.method,
     body: options.body,
     headers: options.headers,
+    robotsUnavailable: options.robotsUnavailable,
     dispatcherFactory: options.dispatcherFactory || (typeof fetch === "function" && fetchImpl === fetch ? ((target) => pinnedRetrievalDispatcher(target, env)) : null),
   };
   const target = prospectCore.validateRetrievalUrl(url, common);
@@ -131,9 +132,13 @@ async function fetchPermitted(url, env, fetchImpl, options = {}) {
       robotsText = robots.text;
       if (throttle) throttle.robotsCache[hostKey] = { text: robotsText, status: robots.status, checkedAt: robots.retrievedAt };
     } catch (error) {
-      if (!/HTTP 404/.test(String(error.message))) throw error;
+      const message = String(error.message);
+      const publicAtlasApiRobotsUnavailable = options.robotsUnavailable === "allow-public-atlas-api"
+        && target.hostname === "api-internal.weblinkconnect.com"
+        && /HTTP (401|403)/.test(message);
+      if (!/HTTP 404/.test(message) && !publicAtlasApiRobotsUnavailable) throw error;
       robotsText = "";
-      if (throttle) throttle.robotsCache[hostKey] = { text: "", status: 404, checkedAt: new Date().toISOString() };
+      if (throttle) throttle.robotsCache[hostKey] = { text: "", status: /HTTP 404/.test(message) ? 404 : "unavailable-authorized-public-api", checkedAt: new Date().toISOString() };
     }
   }
   if (robotsText && !prospectCore.robotsAllows(robotsText, target.pathname + target.search)) {
@@ -295,7 +300,7 @@ async function retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retriev
   const sourceUrl = source.url || payload.url;
   const directoryPage = await fetchPermitted(sourceUrl, env, fetchImpl, { maxBytes: 64 * 1024, timeoutMs: 5000, throttleState: retrievalLimits.throttleState });
   const apiBase = "https://api-internal.weblinkconnect.com/api";
-  const apiOptions = { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState };
+  const apiOptions = { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState, robotsUnavailable: "allow-public-atlas-api" };
   const sourceOrigin = new URL(sourceUrl).origin;
   const tenantHeaders = {
     origin: sourceOrigin,

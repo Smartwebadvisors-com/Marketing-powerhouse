@@ -359,7 +359,7 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
   };
 }
 
-const SOURCE_ADAPTER_IMPLEMENTATION_VERSION = "atlas-hostname-2026-12-31";
+const SOURCE_ADAPTER_IMPLEMENTATION_VERSION = "atlas-api-robots-2026-12-31";
 
 function stableSourceKey(source, config) {
   return crypto.createHash("sha256").update(JSON.stringify({
