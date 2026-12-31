@@ -209,6 +209,9 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
   };
   const errors = [];
   if (payload.jobKind === "website-evidence") {
+    if (payload.privatePilot !== false && prospectCore.nonRetrievableDemoUrl(payload.url)) {
+      return { deterministic: true, jobKind: "website-evidence", transport: "fleet-worker", retrievalStatus: "skipped-demo-domain", url: payload.url || "", evidence: null, errors: [], skippedReason: "fictional .example domain is not retrievable in the private pilot", fetchedAt: new Date().toISOString() };
+    }
     try {
       const evidence = await researchWebsite(payload.url, env, fetchImpl, retrievalLimits);
       return { deterministic: true, jobKind: "website-evidence", transport: "fleet-worker", retrievalStatus: "retrieved", url: evidence.finalUrl, evidence, errors: evidence.followUpErrors || [], fetchedAt: new Date().toISOString() };
@@ -264,7 +267,10 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
         extractionStatus: ["referral-inbox", "inbound-export"].includes(source.type) ? "owner-reported" : "observed",
       });
     }
-    if (payload.retrieveWebsites !== false && normalized.website && candidates.length < Math.min(maxRows, 5)) {
+    if (payload.retrieveWebsites !== false && normalized.website && env.MP_PRIVATE_PILOT !== "0" && prospectCore.nonRetrievableDemoUrl(normalized.website)) {
+      normalized.websiteRetrievalStatus = "skipped-demo-domain";
+      normalized.missingInfo = [...new Set([...(normalized.missingInfo || []), "fictional .example website was not retrieved in the private pilot; use loopback fixture sites or manual evidence"])];
+    } else if (payload.retrieveWebsites !== false && normalized.website && candidates.length < Math.min(maxRows, 5)) {
       try {
         const evidence = await researchWebsite(normalized.website, env, fetchImpl, retrievalLimits);
         normalized.websiteEvidence = evidence;

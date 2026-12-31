@@ -515,7 +515,10 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
     parsed.candidates.forEach((candidate) => {
       let merged = { ...candidate, sourceAdapter: source.id, sourceAdapterLabel: source.label };
       const usesIndividualWebsiteJobs = source.type === "manual-url" || Boolean(source.inlineContent);
-      if (usesIndividualWebsiteJobs && config.retrieveWebsites && merged.website && merged.websiteRetrievalStatus !== "retrieved") {
+      if (usesIndividualWebsiteJobs && config.retrieveWebsites && merged.website && merged.websiteRetrievalStatus !== "retrieved" && privatePilotEnabled() && core.nonRetrievableDemoUrl(merged.website)) {
+        merged.websiteRetrievalStatus = "skipped-demo-domain";
+        merged.missingInfo = [...new Set([...(merged.missingInfo || []), "fictional .example website was not retrieved in the private pilot; use the loopback fixture sites or record manual evidence"])];
+      } else if (usesIndividualWebsiteJobs && config.retrieveWebsites && merged.website && merged.websiteRetrievalStatus !== "retrieved") {
         const websiteJobResult = enqueueWebsiteJob(merged.website, merged.key, now, config);
         const websiteJob = websiteJobResult.result.job;
         if (websiteJob.status === "succeeded" && websiteJob.result?.retrieval?.evidence) {
