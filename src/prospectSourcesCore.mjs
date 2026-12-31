@@ -15,6 +15,8 @@ function stripHtml(value) {
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, num) => String.fromCodePoint(Number.parseInt(num, 10)))
     .replace(/&quot;/gi, '"'), 12000);
 }
 
@@ -125,6 +127,7 @@ const FIELD_ALIASES = {
   ownerQuestion: ["ownerquestion", "question"],
   observedAt: ["observedat", "date", "dated", "updatedat", "sourceDate".toLowerCase()],
   sourceNote: ["sourcenote", "sourceid", "rowid", "id"],
+  sourceUrl: ["sourceurl", "profileurl", "listingurl"],
   marketingConsent: ["marketingconsent", "emailconsent", "consent"],
   consentBasis: ["consentbasis", "consentsource"],
   consentCapturedAt: ["consentcapturedat", "consentdate"],
@@ -200,7 +203,7 @@ function normalizeProspectRow(row, source = {}, index = 0) {
     sourceNote: sanitizeUntrusted(pick(row, FIELD_ALIASES.sourceNote), 180),
     sourceAdapter: source.id || "",
     sourceAdapterLabel: source.label || source.id || "approved source",
-    sourceUrl: source.url || "",
+    sourceUrl: normalizeUrl(pick(row, FIELD_ALIASES.sourceUrl)) || source.url || "",
     marketingConsent: /^(true|yes|granted|explicit)$/i.test(compact(pick(row, FIELD_ALIASES.marketingConsent))),
     consentBasis: sanitizeUntrusted(pick(row, FIELD_ALIASES.consentBasis), 240),
     consentCapturedAt: compact(pick(row, FIELD_ALIASES.consentCapturedAt), 80),

@@ -14,8 +14,10 @@ const {
   scopedPilotLiveAuthorized,
   enqueueSourceJob,
   importApprovedProspects,
+  evaluateProspectCandidate,
+  dedupeEvaluatedPreviewRows,
 } = require('../server/prospectDiscovery');
-const { executeProspectRetrieval, weblinkRowsFromListingResponse } = require('../scripts/fleet-ai-worker.cjs');
+const { executeProspectRetrieval, weblinkRowsFromListingResponse, originalypRowsFromHtml } = require('../scripts/fleet-ai-worker.cjs');
 const core = require('../src/prospectSourcesCore.mjs');
 
 function scopedConfig(overrides = {}) {
@@ -67,6 +69,15 @@ describe('scoped live discovery controls', () => {
     const config = scopedConfig();
     expect(validateProspectDiscoverySetup(config, { privatePilot: true })).toEqual([]);
     expect(scopedPilotLiveAuthorized(config)).toBe(true);
+    const multi = scopedConfig({
+      approvedSources: [
+        ...config.approvedSources,
+        { ...config.approvedSources[0], id: 'originalyp', type: 'originalyp-directory', url: 'https://www.originalyp.com/results/records?classification=HANDYMAN+SERVICES&location=Allentown%2C+PA', tenant: '' },
+        { ...config.approvedSources[0], id: 'servicejan', type: 'servicejan-directory', url: 'https://www.servicejan.com/services/handyman/pa/allentown', tenant: '' },
+      ],
+    });
+    expect(validateProspectDiscoverySetup(multi, { privatePilot: true })).toEqual([]);
+    expect(scopedPilotLiveAuthorized(multi)).toBe(true);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scoped-queue-'));
     process.env.FLEET_AI_QUEUE_PATH = path.join(tmp, 'queue.json');
     const enqueued = enqueueSourceJob(config.approvedSources[0], config, '2026-12-31T12:00:00.000Z');
@@ -180,4 +191,84 @@ describe('scoped live discovery controls', () => {
     expect(output.candidates[0].websiteRetrievalStatus).toBe('retrieved');
     expect(output.candidates[0].evidence.some((item) => /does not ask service type/.test(item.fact))).toBe(true);
   });
+
+
+  test('OriginalYP parser extracts exact Allentown handyman rows while minimizing contact details', () => {
+    const html = `<button class="record"><a href="/allentown-pa/dr-handyman/handyman-services/ne1?from=search" class="record-website-link"><section><h2 itemprop="name">DR HANDYMAN</h2><span itemprop="streetAddress">385 Stonegate Ct.</span><span itemprop="addressLocality">Allentown,</span><span itemprop="addressRegion">PA</span><h3 itemprop="telephone">(484) 265-1567</h3></section></a></button>
+    <button class="record"><section><h2 itemprop="name">NEARBY HANDYMAN</h2><span itemprop="addressLocality">Emmaus,</span><span itemprop="addressRegion">PA</span></section></button>`;
+    const rows = originalypRowsFromHtml(html, { maxRows: 3 }, { url: 'https://www.originalyp.com/results/records?classification=HANDYMAN+SERVICES&location=Allentown%2C+PA' }, '2026-12-31T16:00:00.000Z');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].name).toBe('DR HANDYMAN');
+    expect(rows[0].serviceArea).toBe('Allentown, PA');
+    expect(rows[0].phone).toBe('');
+    expect(rows[0].email).toBe('');
+    expect(rows[0].website).toBe('');
+    expect(rows[0].sourceUrl).toContain('/allentown-pa/dr-handyman/');
+    expect(rows[0].missingInfo.join(' ')).toContain('review evidence unknown');
+  });
+
+  test('ServiceJan adapter retrieves server-rendered Allentown profiles through bounded mocked HTTP', async () => {
+    const sourceUrl = 'https://www.servicejan.com/services/handyman/pa/allentown';
+    const profileUrl = 'https://www.servicejan.com/pro/lehigh-handyman-repair-wizards-llc-allentown-pa-c5rayjmcg';
+    const listing = `<html><script type="application/ld+json">${JSON.stringify({ '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Lehigh Handyman (Repair Wizards, LLC)', url: profileUrl }] })}</script><a class="pro-card" href="/pro/lehigh-handyman-repair-wizards-llc-allentown-pa-c5rayjmcg"><div class="pro-category">Handyman</div><h3>Lehigh Handyman (Repair Wizards, LLC)</h3><p class="pro-place">Allentown<!-- -->, <!-- -->PA</p><p class="pro-excerpt">Lehigh Handyman provides handyman services in Allentown, Pennsylvania.</p></a></html>`;
+    const profile = `<html><script type="application/ld+json">${JSON.stringify({ '@type': 'HomeAndConstructionBusiness', '@id': `${profileUrl}#business`, name: 'Lehigh Handyman (Repair Wizards, LLC)', description: 'Provides handyman services for home and business repairs, maintenance, and remodeling.', address: { addressLocality: 'Allentown', addressRegion: 'PA' }, areaServed: [{ name: 'Allentown, PA' }, { name: 'Bethlehem, PA' }] })}</script></html>`;
+    const fetchImpl = async (url) => {
+      const target = String(url);
+      const response = (text, status = 200, type = 'text/html') => ({ status, headers: { get: (name) => String(name).toLowerCase() === 'content-type' ? type : null }, text: async () => text });
+      if (target === 'https://www.servicejan.com/robots.txt') return response('User-agent: *\nAllow: /\nDisallow: /api/\n', 200, 'text/plain');
+      if (target === sourceUrl) return response(listing);
+      if (target === profileUrl) return response(profile);
+      throw new Error(`unexpected fetch ${target}`);
+    };
+    const output = await executeProspectRetrieval({ payload: { jobKind: 'prospect-source', source: { id: 'servicejan', type: 'servicejan-directory', url: sourceUrl }, maxRows: 3, retrieveWebsites: true, minRequestIntervalMs: 0, targetIndustries: ['handyman'], serviceArea: 'Allentown, PA' } }, {}, fetchImpl, { MP_PRIVATE_PILOT: '0', MP_ALLOW_LIVE_PROSPECT_RETRIEVAL: '1', MP_LIVE_DISCOVERY_ENABLED: '1' });
+    expect(output.retrievalStatus).toBe('retrieved');
+    expect(output.candidates).toHaveLength(1);
+    expect(output.candidates[0].name).toBe('Lehigh Handyman (Repair Wizards, LLC)');
+    expect(output.candidates[0].industry).toBe('handyman');
+    expect(output.candidates[0].serviceArea).toBe('Allentown, PA');
+    expect(output.candidates[0].phone).toBe('');
+    expect(output.candidates[0].evidence.some((item) => item.kind === 'directory-profile' && item.sourceUrl === profileUrl)).toBe(true);
+    expect(output.candidates[0].missingInfo.join(' ')).toContain('public business website not supplied');
+  });
+
+  test('explainable scoring separates fit evidence opportunity and unknown intent', () => {
+    const workspace = { organizations: [], contacts: [], evidence: [], suppressions: [], importBatches: [], prospectDiscoveryPreviewRuns: [] };
+    const row = evaluateProspectCandidate(workspace, scopedConfig(), {
+      key: 'lehigh-handyman', name: 'Lehigh Handyman (Repair Wizards, LLC)', industry: 'handyman', serviceArea: 'Allentown, PA', fact: 'Directory category summary: Handyman. Provides handyman services in Allentown.', evidence: [{ kind: 'directory-profile', fact: 'ServiceJan lists handyman services in Allentown, PA.', sourceUrl: 'https://www.servicejan.com/pro/example', observedAt: '2026-12-31T16:00:00.000Z', extractionStatus: 'observed' }], missingInfo: [], websiteRetrievalStatus: 'missing-website',
+    }, '2026-12-31T16:30:00.000Z', new Set());
+    expect(row.fitScore).toBe(60);
+    expect(row.evidenceConfidenceScore).toBe(5);
+    expect(row.opportunityScore).toBe(0);
+    expect(row.buyerIntentScore).toBe(0);
+    expect(row.researchPriorityScore).toBe(65);
+    expect(row.buyerIntent).toBe('unknown');
+    expect(row.scoreBreakdown.map((item) => item.explanation).join(' ')).toContain('+30 fit');
+    expect(row.scoreBreakdown.map((item) => item.explanation).join(' ')).toContain('+0 intent');
+  });
+
+  test('cross-source dedupe merges repeated businesses once and explains corroboration', () => {
+    const base = {
+      key: 'ally-one', name: 'Ally Handyman Services, LLC', researchPriorityScore: 57, evidenceConfidenceScore: 5, sourceAdapter: 'servicejan', sourceAdapterLabel: 'ServiceJan', sourceUrl: 'https://www.servicejan.com/pro/example', evidence: [{ fact: 'ServiceJan profile evidence', sourceUrl: 'https://www.servicejan.com/pro/example' }], missingInfo: [], scoreBreakdown: [{ dimension: 'evidence', points: 0, max: 8, explanation: '+0 evidence: no independent-source corroboration yet' }], rankingReasons: ['+0 evidence: no independent-source corroboration yet'],
+    };
+    const rows = dedupeEvaluatedPreviewRows([base, { ...base, key: 'ally-two', name: 'Ally Handyman Services', sourceAdapter: 'originalyp', sourceAdapterLabel: 'OriginalYP', sourceUrl: 'https://www.originalyp.com/example', evidence: [{ fact: 'OriginalYP listing evidence', sourceUrl: 'https://www.originalyp.com/example' }] }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].sourceCount).toBe(2);
+    expect(rows[0].researchPriorityScore).toBe(65);
+    expect(rows[0].evidence).toHaveLength(2);
+    expect(rows[0].crossSourceDedupe).toContain('counted once');
+    expect(rows[0].duplicate).toBe(false);
+  });
+
+
+
+  test('previous preview matches annotate repeats without counting them as new', () => {
+    const workspace = { organizations: [], contacts: [], evidence: [], suppressions: [], importBatches: [], prospectDiscoveryPreviewRuns: [{ id: 'pdp_previous', at: '2026-12-31T15:00:00.000Z', rows: [{ name: 'City Wide Facility Solutions', website: 'https://gocitywide.com/lehighvalley/', researchPriorityScore: 20 }] }] };
+    const row = evaluateProspectCandidate(workspace, scopedConfig(), {
+      key: 'city-wide', name: 'City Wide Facility Solutions', industry: 'handyman', serviceArea: 'Allentown, PA', website: 'https://gocitywide.com/lehighvalley/', fact: 'Directory lists 20+ services including handyman services.', evidence: [{ kind: 'directory', fact: 'Directory lists 20+ services including handyman services.', sourceUrl: 'https://web.lehighvalleychamber.org/Handyman-Repair-Services', observedAt: '2026-12-31T16:00:00.000Z', extractionStatus: 'observed' }], missingInfo: [],
+    }, '2026-12-31T16:30:00.000Z', new Set());
+    expect(row.resultFreshness).toBe('repeated');
+    expect(row.seenInPreviousPreview).toBe(true);
+    expect(row.previousPreview).toMatchObject({ runId: 'pdp_previous', score: 20 });
+  });
+
 });
