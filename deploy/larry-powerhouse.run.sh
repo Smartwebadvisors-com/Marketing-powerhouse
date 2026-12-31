@@ -19,6 +19,7 @@ pgrep -u lanebot -f '^node /home/lanebot/larry_fleet/src/Marketing-powerhouse/se
    MP_ALLOW_LIVE_PROSPECT_RETRIEVAL=1 \
    MP_DISCOVERY_IMPORTS_DISABLED=1 \
    MP_OUTREACH_LIVE_TRANSPORT_ENABLED=0 \
+   MP_OUTREACH_KILL_SWITCH=1 \
    MP_BIZDEV_FIXTURES_ENABLED=0 \
    FLEET_AI_WORKER_TOKEN=$([ -f $B/run/fleet_ai_worker_token ] && cat $B/run/fleet_ai_worker_token || true) \
    STUDIO_PASSWORD=$(cat $B/run/fleet_password) STUDIO_DATA_PATH=$B/data/powerhouse_studio.json \
