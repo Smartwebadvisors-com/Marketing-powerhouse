@@ -47,7 +47,9 @@ Verified behavior:
 8. offline local model still permits deterministic retrieval;
 9. online loopback model identity is recorded when advertised;
 10. a valid constrained abstention leaves deterministic fallback/ranking intact;
-11. audit and preflight contain no token or endpoint values and no paid/external jobs.
+11. explicit worker registration/heartbeat/last-success diagnostics;
+12. selected-row import preserves dated source provenance and repeat import deduplicates;
+13. audit and preflight contain no token or endpoint values and no paid/external jobs.
 
 The loopback “Qwen” endpoint is a fixture that returns constrained JSON. It validates contract handling only; it is not a real model. A `pass` result therefore means the application, queue and worker code paths were exercised correctly in isolation. It does not mean real Fleet workers, real Qwen, real DNS, real robots interpretation or public collection were verified.
 

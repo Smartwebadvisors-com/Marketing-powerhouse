@@ -719,8 +719,8 @@ export function makeDraft(org, evidence, variant = "standard") {
     ? `Introduction idea for ${org.name}`
     : `A review idea for ${org.name}`;
   const body = variant === "warm"
-    ? `Hello ${org.referralPartner || "there"},\n\nWould you be comfortable introducing me to the owner of ${org.name}? Your referral is the reason for reaching out, so this is a warm introduction, not a cold pitch. ${firstObservation}\n\nIf the owner is interested, I can prepare a short written complimentary review and send it by email. There is no call required.\n\nLarry\nSmart Web Advisors`
-    : `Hello,\n\nI noticed that ${firstObservation}.\n\nI prepare a short complimentary review for local businesses. It shows one thing that is already working, up to three supported opportunities, and one practical step to try. Would you like me to send the review by email?\n\nLarry\nSmart Web Advisors`;
+    ? `Hello ${org.referralPartner || "there"},\n\nWould you be comfortable introducing me to the owner of ${org.name}? Your referral is the reason for reaching out, so this is a warm introduction, not a cold pitch. ${firstObservation}\n\nIf the owner is interested, I can prepare a short written complimentary review and send it by email. There is no call required.\n\nIf this is not useful, reply “no” or “unsubscribe” and I will stop.\n\nLarry\nSmart Web Advisors`
+    : `Hello,\n\nI noticed that ${firstObservation}.\n\nI prepare a short complimentary review for local businesses. It shows only evidence we can support, up to three supported opportunities, and one practical step to try. Would you like me to send the review by email?\n\nIf this is not useful, reply “no” or “unsubscribe” and I will stop.\n\nLarry\nSmart Web Advisors`;
   return {
     id: `draft_${org.id}_${variant}`,
     organizationId: org.id,
@@ -817,11 +817,12 @@ function uniqueStrings(items) {
 function sourceLine(e) {
   const date = String(e.observedAt || e.retrievedAt || "").slice(0, 10) || "date unavailable";
   const source = e.sourceUrl || e.url || "source unavailable";
-  const status = String(e.extractionStatus || "unavailable");
+  const status = String(e.extractionStatus || e.status || "unavailable");
   const retrieval = String(e.retrievalStatus || "");
   if (retrieval === "retrieved") return `${source} retrieved successfully ${date}`;
   if (e.evidenceOrigin === "fixture" || retrieval === "fixture-not-retrieved") return `${source} fictional sample URL recorded ${date}; it was not visited or retrieved`;
   if (status === "owner-reported" || retrieval === "owner-statement") return `${source} owner statement dated ${date}; not independently retrieved`;
+  if (retrieval === "recorded-manual" || e.evidenceOrigin === "manual-entry") return `${source} manual ${status === "observed" ? "operator-observed" : status} evidence recorded ${date}; no crawl or independent retrieval claimed`;
   if (status === "unavailable" || retrieval === "failed" || retrieval === "not-retrieved") {
     const access = e.accessState === "blocked" ? "blocked by retrieval safeguards or access limits" : e.accessState === "missing" ? "missing or unreachable" : "unavailable";
     return `${source} not retrieved; evidence ${access}${date === "date unavailable" ? "" : ` as of ${date}`}`;

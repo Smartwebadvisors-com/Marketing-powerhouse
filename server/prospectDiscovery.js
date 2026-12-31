@@ -629,8 +629,14 @@ function workerDiagnosticRows(queue, now) {
       retryLimit: worker.retryLimit ?? 2,
       modelError: worker.modelError || "",
       routePolicy: worker.routePolicy || "unverified",
-      actualModelUsed: completedByWorker?.model || "none completed",
-      actualModelCompletedAt: completedByWorker?.completedAt || "",
+      registeredAt: worker.registeredAt || "",
+      lastSuccessAt: worker.lastSuccessAt || "",
+      lastSuccessJobId: worker.lastSuccessJobId || "",
+      lastFailureAt: worker.lastFailureAt || "",
+      lastFailureReason: worker.lastFailureReason || "",
+      actionableFailure: worker.modelError || worker.lastFailureReason || (heartbeatStatus === "fresh" ? "" : "Start or recover the outbound-polling worker; queued jobs remain safe."),
+      actualModelUsed: completedByWorker?.model || worker.lastSuccessJobId && (queue.jobs || []).find((job) => job.id === worker.lastSuccessJobId)?.model || "none completed",
+      actualModelCompletedAt: completedByWorker?.completedAt || worker.lastSuccessAt || "",
     };
   });
 }
@@ -709,6 +715,12 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
       modelNames,
       activeProspectJobs: activeProspectJobs.length,
       prospectJobs: prospectJobs.length,
+      queueCounts: {
+        queued: queue.jobs.filter((job) => job.status === "queued").length,
+        leased: queue.jobs.filter((job) => job.status === "leased").length,
+        succeeded: queue.jobs.filter((job) => job.status === "succeeded").length,
+        failed: queue.jobs.filter((job) => job.status === "failed").length,
+      },
       queuePaused: queue.paused === true,
       workspacePaused: workspace.paused === true,
       externalInference: false,

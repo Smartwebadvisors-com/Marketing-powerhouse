@@ -185,9 +185,21 @@ async function main() {
     const enrichedPreview = json(await request(appPort, "POST", "/api/bizdev/prospect-discovery/preview", { config }, headers));
     check("valid-abstention-keeps-deterministic-fallback", ["abstained", "queued", "invalid"].includes(enrichedPreview.aiInference?.status) && enrichedPreview.aiInference?.externalInference === false && enrichedPreview.aiInference?.paidApi === false, `AI=${enrichedPreview.aiInference?.status}; external=${enrichedPreview.aiInference?.externalInference}`);
 
+    const beforeImport = json(await request(appPort, "GET", "/api/bizdev", null, headers));
+    const importResponse = json(await request(appPort, "POST", "/api/bizdev/prospect-discovery/import", { revision: beforeImport.revision, config, candidates: retrievedPreview.rows, keys: [row.key] }, headers));
+    const importedOrg = (importResponse.workspace?.organizations || []).find((item) => item.name === "Riverbend Verify Plumbing");
+    const importedEvidence = (importResponse.workspace?.evidence || []).filter((item) => item.organizationId === importedOrg?.id);
+    check("selected-row-imports-with-provenance-qualification", importResponse.imported?.length === 1 && importedOrg && importedOrg.researchPriorityScore >= 80 && importedEvidence.length >= 1 && importedEvidence.every((item) => item.sourceUrl && item.observedAt && item.evidenceProvenance), `imported=${importResponse.imported?.length || 0}; evidence=${importedEvidence.length}; score=${importedOrg?.researchPriorityScore}`);
+    const repeatWorkspace = json(await request(appPort, "GET", "/api/bizdev", null, headers));
+    const repeatImport = json(await request(appPort, "POST", "/api/bizdev/prospect-discovery/import", { revision: repeatWorkspace.revision, config, candidates: retrievedPreview.rows, keys: [row.key] }, headers));
+    check("repeat-selected-import-is-duplicate-not-copied", repeatImport.imported?.length === 0 && /duplicate/.test((repeatImport.skipped || []).map((item) => item.reason).join(" ")), `repeat imported=${repeatImport.imported?.length || 0}; skipped=${(repeatImport.skipped || []).map((item) => item.reason).join("|")}`);
+
+
     const preflightFinal = json(await request(appPort, "GET", "/api/bizdev/prospect-discovery/preflight", null, headers)).preflight;
     const preflightText = JSON.stringify(preflightFinal || {});
     check("preflight-worker-model-ready", preflightFinal && preflightFinal.diagnostics.retrievalWorkerCount >= 1 && preflightFinal.diagnostics.structuredWorkerCount >= 1 && preflightFinal.diagnostics.modelNames.includes("qwen2.5:7b-instruct"), `status=${preflightFinal?.status}; retrieval=${preflightFinal?.diagnostics?.retrievalWorkerCount}; structured=${preflightFinal?.diagnostics?.structuredWorkerCount}`);
+    const workerRow = (preflightFinal?.diagnostics?.workers || []).find((worker) => worker.workerId === "m45-windows-verification-worker");
+    check("worker-registration-heartbeat-last-success", Boolean(workerRow && workerRow.registeredAt && workerRow.heartbeatStatus === "fresh" && workerRow.lastSuccessAt && workerRow.actualModelUsed === "qwen2.5:7b-instruct"), `registered=${workerRow?.registeredAt || "missing"}; heartbeat=${workerRow?.heartbeatStatus}; success=${workerRow?.lastSuccessAt || "none"}; model=${workerRow?.actualModelUsed}`);
     check("preflight-redacts-secrets", !preflightText.includes(workerToken) && !preflightText.includes(String(appPort)) && !preflightText.includes(String(fixturePort)), "no token or local endpoint values in preflight JSON");
     const audit = json(await request(appPort, "GET", "/api/bizdev/prospect-discovery/audit", null, headers));
     check("audit-no-paid-or-external", audit.activation?.privatePilot === true && audit.activation?.liveEnabled === false && (audit.jobs || []).every((job) => job.paidApi === false && job.externalProvider === false), `jobs=${audit.jobs?.length || 0}; live=${audit.activation?.liveEnabled}`);

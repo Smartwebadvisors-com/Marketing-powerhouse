@@ -527,6 +527,7 @@ export default function BusinessDevelopment() {
   const [discoverySelected, setDiscoverySelected] = useState({});
   const [prospectPreview, setProspectPreview] = useState(null);
   const [prospectSelected, setProspectSelected] = useState({});
+  const [prospectImportFeedback, setProspectImportFeedback] = useState("");
   const [prospectAudit, setProspectAudit] = useState(null);
   const [prospectPreflight, setProspectPreflight] = useState(null);
   const [dailyShortlist, setDailyShortlist] = useState(null);
@@ -1182,6 +1183,7 @@ export default function BusinessDevelopment() {
       if (!res.ok || data.ok === false) throw new Error((data.errors || [data.error || "Preview failed safely."]).join("; "));
       setProspectPreview(data);
       setProspectSelected({});
+      setProspectImportFeedback(`${data.rows.length} row(s) ready for review; none selected yet.`);
       loadProspectAudit();
       if (data.offline) setNotice(`Discovery evidence retrieval is queued for an available local Fleet worker. ${data.queuedJobs.length} job(s) are waiting; no external AI or live discovery ran.`);
       else if (data.empty) setNotice("Approved discovery returned an honest empty result. No quota was filled with weak prospects.");
@@ -1202,6 +1204,7 @@ export default function BusinessDevelopment() {
   const importApprovedProspectRows = async () => {
     const keys = Object.keys(prospectSelected).filter((key) => prospectSelected[key]);
     if (!prospectPreview?.rows?.length || !keys.length) {
+      setProspectImportFeedback("No rows selected. Use the Approve import checkboxes beside the preview results first.");
       setNotice("Select at least one previewed prospect explicitly before import.");
       return;
     }
@@ -1227,9 +1230,11 @@ export default function BusinessDevelopment() {
       stateRef.current = workspace;
       setProspectPreview(null);
       setProspectSelected({});
+      setProspectImportFeedback(`${data.imported.length} imported; ${data.skipped.length} skipped. Review the new records before any draft or outreach.`);
       loadProspectAudit();
       setNotice(`${data.imported.length} approved prospects imported server-side; ${data.skipped.length} skipped. No outreach, booking or send occurred.`);
     } catch (error) {
+      setProspectImportFeedback(`Import blocked safely: ${error.message}`);
       setNotice(error.message);
     }
   };
@@ -1548,7 +1553,7 @@ export default function BusinessDevelopment() {
         draft.evidence.unshift({
           id: uid("ev"), organizationId: manualEvidence.organizationId, sourceUrl: org?.website || "manual-entry", retrievedAt: isoNow(), observedAt: isoNow(),
           fact: manualEvidence.fact, implication: manualEvidence.implication, ownerQuestion: manualEvidence.ownerQuestion,
-          extractionStatus: manualEvidence.evidenceType, confidence: manualEvidence.confidence, gaps: "Manual offline evidence entry; operator verification required.", retrievalStatus: manualEvidence.evidenceType === "owner-reported" ? "owner-statement" : "not-retrieved", evidenceOrigin: "manual-entry", dateKind: "operator-entered date",
+          extractionStatus: manualEvidence.evidenceType, confidence: manualEvidence.confidence, gaps: "Manual offline evidence entry; operator verification required.", retrievalStatus: manualEvidence.evidenceType === "owner-reported" ? "owner-statement" : manualEvidence.evidenceType === "observed" ? "recorded-manual" : "not-retrieved", evidenceOrigin: "manual-entry", dateKind: "operator-entered date",
         });
         addActivity(draft, manualEvidence.organizationId, "manual-evidence", "Manual evidence added offline; no retrieval claimed");
       }, "Manual evidence added offline.");
@@ -1872,12 +1877,14 @@ export default function BusinessDevelopment() {
           <Field label="Schedule interval minutes"><input {...numberInputWheelProps} name="intervalMinutes" type="number" min="60" max="10080" defaultValue={prospectConfig.schedule?.intervalMinutes || 1440} /></Field>
           <label className="bd-check"><input name="schedulePaused" type="checkbox" defaultChecked={prospectConfig.schedule?.paused} /> Pause scheduled discovery</label>
         </div>
-        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={(event) => previewApprovedProspects(false, event)} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length}>Import selected approved rows</button></div>
+        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={(event) => previewApprovedProspects(false, event)} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length || !Object.keys(prospectSelected).some((key) => prospectSelected[key])}>Import approved rows ({Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length} selected)</button></div>
         <p className="bd-muted">Empty, offline, stale or failed results are shown honestly. Retrieval jobs are bounded, read-only, deduplicated and queued for trusted local Fleet workers; no paid AI, external inference, outreach or send occurs. Future live use requires separate operator activation, source permission review, production safeguards and deployment prerequisites.</p>
       </form>
+      {prospectImportFeedback ? <p className="bd-muted" data-testid="prospect-import-feedback">{prospectImportFeedback}</p> : null}
       {prospectPreview ? <div className="bd-form"><h3>Approved-source preview</h3>
         <p className="bd-muted">{prospectPreview.offline ? `Offline/queued: ${prospectPreview.queuedJobs.length} worker job(s) waiting. ` : ""}{prospectPreview.empty ? "Empty result: no rows met the approved source parse. " : `${prospectPreview.rows.length} rows analyzed. `}{prospectPreview.staleCount ? `${prospectPreview.staleCount} row(s) have stale evidence. ` : ""}{prospectPreview.aiInference?.label || `Local AI enrichment: ${prospectPreview.aiInference?.status || "deterministic fallback"}; external inference 0; paid API 0.`}</p>
         {prospectPreview.warnings?.length ? <p className="bd-warning">{prospectPreview.warnings.join("; ")}</p> : null}
+        <div className="bd-section-head"><p className="bd-muted"><strong>{Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length}</strong> of {prospectPreview.rows.length} preview row(s) selected for import. Selection is separate from evidence review and never establishes consent or buyer intent.</p><div className="bd-actions"><button type="button" className="secondary" onClick={() => setProspectSelected(Object.fromEntries(prospectPreview.rows.filter((row) => row.importable).map((row) => [row.key, true])))}>Select all importable rows</button><button type="button" className="secondary" onClick={() => setProspectSelected({})}>Clear selection</button></div></div>
         {prospectPreview.shortlist ? <ResearchShortlist shortlist={prospectPreview.shortlist} keyPrefix="preview-shortlist" /> : null}
         {prospectPreview.rows.length ? <div className="bd-table-wrap"><table><thead><tr><th>Approve import</th><th>Business/source</th><th>Evidence and gaps</th><th>Research priority, intent and one next step</th></tr></thead><tbody>{prospectPreview.rows.map((row) => <tr key={row.key}>
           <td><input aria-label={`Approve import for ${row.name}`} type="checkbox" checked={Boolean(prospectSelected[row.key])} disabled={!row.importable} onChange={(event) => setProspectSelected({ ...prospectSelected, [row.key]: event.target.checked })} /></td>
@@ -1890,8 +1897,8 @@ export default function BusinessDevelopment() {
         {prospectPreflight ? <>
           <p className="bd-muted"><strong>{prospectPreflight.status}:</strong> {prospectPreflight.plainEnglish} Fixture success does not verify real Fleet connectivity, real Qwen quality or public data.</p>
           <div className="bd-table-wrap"><table><thead><tr><th>Check</th><th>Status</th><th>Plain-English result</th><th>Next step</th></tr></thead><tbody>{prospectPreflight.checks.map((check) => <tr key={check.id}><td>{check.label}</td><td>{check.status}</td><td>{check.detail}</td><td>{check.nextStep}</td></tr>)}</tbody></table></div>
-          <p className="bd-muted">Diagnostics: {prospectPreflight.diagnostics.retrievalWorkerCount} retrieval worker(s), {prospectPreflight.diagnostics.structuredWorkerCount} structured-output worker(s), models {prospectPreflight.diagnostics.modelNames.join(", ") || "unverified"}, active prospect jobs {prospectPreflight.diagnostics.activeProspectJobs}. Duplicate active keys: {prospectPreflight.diagnostics.duplicateActiveIdempotencyKeys?.length || 0}. Secrets and endpoints are redacted.</p>
-          {prospectPreflight.diagnostics.workers?.length ? <div className="bd-table-wrap"><table><thead><tr><th>Worker</th><th>Heartbeat</th><th>Capabilities</th><th>Model/timeout/retry</th><th>Actual model used</th></tr></thead><tbody>{prospectPreflight.diagnostics.workers.map((worker) => <tr key={worker.workerId}><td>{worker.workerId}</td><td>{worker.heartbeatStatus}{worker.heartbeatAgeSeconds != null ? ` · ${worker.heartbeatAgeSeconds}s ago` : ""}</td><td>{worker.capabilities.join(", ")}</td><td>{worker.models.join(", ") || "unverified"}<br />{worker.timeoutMs}ms timeout · {worker.retryLimit} retries{worker.modelError ? <><br />Model issue: {worker.modelError}</> : null}</td><td>{worker.actualModelUsed}</td></tr>)}</tbody></table></div> : null}
+          <p className="bd-muted">Diagnostics: {prospectPreflight.diagnostics.retrievalWorkerCount} retrieval worker(s), {prospectPreflight.diagnostics.structuredWorkerCount} structured-output worker(s), models {prospectPreflight.diagnostics.modelNames.join(", ") || "unverified"}, active prospect jobs {prospectPreflight.diagnostics.activeProspectJobs}; queue {prospectPreflight.diagnostics.queueCounts?.queued || 0} queued/{prospectPreflight.diagnostics.queueCounts?.leased || 0} leased/{prospectPreflight.diagnostics.queueCounts?.failed || 0} failed. Duplicate active keys: {prospectPreflight.diagnostics.duplicateActiveIdempotencyKeys?.length || 0}. Secrets and endpoints are redacted.</p>
+          {prospectPreflight.diagnostics.workers?.length ? <div className="bd-table-wrap"><table><thead><tr><th>Worker</th><th>Heartbeat</th><th>Capabilities</th><th>Model/timeout/retry</th><th>Last success/failure</th><th>Actual model used</th></tr></thead><tbody>{prospectPreflight.diagnostics.workers.map((worker) => <tr key={worker.workerId}><td>{worker.workerId}</td><td>{worker.heartbeatStatus}{worker.heartbeatAgeSeconds != null ? ` · ${worker.heartbeatAgeSeconds}s ago` : ""}</td><td>{worker.capabilities.join(", ")}</td><td>{worker.models.join(", ") || "unverified"}<br />{worker.timeoutMs}ms timeout · {worker.retryLimit} retries{worker.modelError ? <><br />Model issue: {worker.modelError}</> : null}</td><td>{worker.lastSuccessAt ? <>Success {new Date(worker.lastSuccessAt).toLocaleString()}<br /></> : "No success recorded"}{worker.lastFailureAt ? <><br />Failure {new Date(worker.lastFailureAt).toLocaleString()}: {worker.lastFailureReason}</> : null}{worker.actionableFailure ? <><br /><em>{worker.actionableFailure}</em></> : null}</td><td>{worker.actualModelUsed}</td></tr>)}</tbody></table></div> : null}
           <p className="bd-muted">Status separation: simulated — {prospectPreflight.diagnostics.simulatedLocalRemote?.simulated?.status}; local — {prospectPreflight.diagnostics.simulatedLocalRemote?.local?.status}; remote — {prospectPreflight.diagnostics.simulatedLocalRemote?.remote?.status}. {prospectPreflight.diagnostics.offlineFallback?.behavior}</p>
           <details className="bd-muted"><summary>Worker start/stop instructions</summary><p>{prospectPreflight.diagnostics.workerInstructions?.persistentWindows?.join(" ")}</p><p>Stop: {prospectPreflight.diagnostics.workerInstructions?.stopWindows?.join(" ")}</p><p>{prospectPreflight.diagnostics.workerInstructions?.restartNote}</p></details>
         </> : <p className="bd-empty">Preflight is available after connecting to the authenticated server. It checks setup, source permissions, limits, queue, worker health, model identity, pause state and zero-paid boundaries without exposing secrets.</p>}
@@ -2015,7 +2022,7 @@ export default function BusinessDevelopment() {
         </div>
         <p className="bd-muted">Follow-up requires explicit recorded marketing consent in addition to evidence review. It cannot queue or dispatch until the prior step has confirmed simulated delivery. Dispatch rechecks pause, suppression, consent, eligibility, adapter health and exact approval. Uncertainty fails closed.</p>
         {consentBlockedCandidates.length ? <p className="bd-muted"><strong>Consent needed before follow-up:</strong> {consentBlockedCandidates.slice(0, 4).map((org) => org.name).join(", ")}{consentBlockedCandidates.length > 4 ? ` and ${consentBlockedCandidates.length - 4} more` : ""}. Evidence review or a contact address is not consent; import or record explicit consent before these appear in the selector.</p> : null}
-        {deliveryReadiness ? <div className="bd-next"><strong>Supervised delivery control: {deliveryReadiness.deliverable ? `${deliveryReadiness.adapter} ready` : "blocked/off"}</strong> <span>{deliveryReadiness.deliverable ? `Server controls and the ${deliveryReadiness.adapter} adapter are configured for the permitted test mode.` : "Separate server controls, sender readiness, exact activation or adapter verification are incomplete or off."} Approval alone never sends; activation sends nothing; only the explicit per-message button can attempt dispatch. Live external delivery implemented/enabled: no; SMTP transport code is present for isolated verification only.</span>{deliveryReadiness.adapter === "smtp" ? <> <button type="button" className="secondary" onClick={verifyDeliveryTransport}>Verify SMTP sender transport</button></> : null}{deliveryReadiness.checks?.filter((check) => check.status !== "pass").length ? <><br /><em>Blocked checks: {deliveryReadiness.checks.filter((check) => check.status !== "pass").map((check) => check.id).join(", ")}</em></> : null}</div> : null}
+        {deliveryReadiness ? <div className="bd-next"><strong>Supervised delivery control: {deliveryReadiness.deliverable ? `${deliveryReadiness.adapter} ready` : "blocked/off"}</strong> <span>{deliveryReadiness.deliverable ? `Server controls and the ${deliveryReadiness.adapter} adapter are configured for the permitted test mode.` : "Separate server controls, sender readiness, exact activation or adapter verification are incomplete or off."} Approval alone never sends; activation sends nothing; only the explicit per-message button can attempt dispatch. Production-capable SMTP delivery is implemented but disabled by default; live external delivery permitted in this mode: {deliveryReadiness.externalDeliveryPermittedInCurrentMode ? "yes" : "no"}. Kill switch: {deliveryReadiness.killSwitchActive ? "active" : "off"}.</span>{deliveryReadiness.adapter === "smtp" ? <> <button type="button" className="secondary" onClick={verifyDeliveryTransport}>Verify SMTP sender transport</button></> : null}{deliveryReadiness.checks?.filter((check) => check.status !== "pass").length ? <><br /><em>Blocked checks: {deliveryReadiness.checks.filter((check) => check.status !== "pass").map((check) => check.id).join(", ")}</em></> : null}</div> : null}
       </div>
       <div className="bd-metrics">
         <div><strong>{outreachMetrics.byStatus.draft}</strong><span>draft</span></div>
