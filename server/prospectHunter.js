@@ -109,6 +109,7 @@ const US_STATES = {
   alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", california: "ca", colorado: "co", connecticut: "ct", delaware: "de", florida: "fl", georgia: "ga", hawaii: "hi", idaho: "id", illinois: "il", indiana: "in", iowa: "ia", kansas: "ks", kentucky: "ky", louisiana: "la", maine: "me", maryland: "md", massachusetts: "ma", michigan: "mi", minnesota: "mn", mississippi: "ms", missouri: "mo", montana: "mt", nebraska: "ne", nevada: "nv", "new hampshire": "nh", "new jersey": "nj", "new mexico": "nm", "new york": "ny", "north carolina": "nc", "north dakota": "nd", ohio: "oh", oklahoma: "ok", oregon: "or", pennsylvania: "pa", "rhode island": "ri", "south carolina": "sc", "south dakota": "sd", tennessee: "tn", texas: "tx", utah: "ut", vermont: "vt", virginia: "va", washington: "wa", "west virginia": "wv", wisconsin: "wi", wyoming: "wy", "district of columbia": "dc",
 };
 const STATE_ABBR_TO_NAME = Object.fromEntries(Object.entries(US_STATES).map(([name, abbr]) => [abbr, name]));
+const AMBIGUOUS_STATE_ABBREVIATIONS = new Set(["hi", "in", "me", "oh", "ok", "or"]);
 const GENERIC_GEO_TOKENS = new Set(["city", "county", "state", "region", "area", "valley", "metro", "northern", "southern", "eastern", "western", "central", "north", "south", "east", "west"]);
 
 function normalizeGeoText(value) {
@@ -120,6 +121,37 @@ function broadGeography(geography) {
   return /^(united states|united states of america|usa|u s|us|america|nationwide|national)$/.test(normalized);
 }
 
+const STATE_NAMES_BY_LENGTH = Object.keys(US_STATES).sort((a, b) => b.length - a.length);
+
+function addStateTerms(terms, term) {
+  if (US_STATES[term]) {
+    terms.add(term);
+    terms.add(US_STATES[term]);
+    return true;
+  }
+  if (STATE_ABBR_TO_NAME[term]) {
+    terms.add(term);
+    terms.add(STATE_ABBR_TO_NAME[term]);
+    return true;
+  }
+  return false;
+}
+
+function splitTrailingState(normalized) {
+  const tokens = normalized.split(" ").filter(Boolean);
+  for (const state of STATE_NAMES_BY_LENGTH) {
+    const stateTokens = state.split(" ");
+    if (tokens.length > stateTokens.length && tokens.slice(-stateTokens.length).join(" ") === state) {
+      return { state, remainder: tokens.slice(0, -stateTokens.length).join(" ") };
+    }
+  }
+  const last = tokens[tokens.length - 1] || "";
+  if (tokens.length > 1 && STATE_ABBR_TO_NAME[last]) {
+    return { state: last, remainder: tokens.slice(0, -1).join(" ") };
+  }
+  return null;
+}
+
 function geographyTerms(geography) {
   if (broadGeography(geography)) return [];
   const original = cleanText(geography, 120);
@@ -128,59 +160,136 @@ function geographyTerms(geography) {
   const commaPieces = original.split(",").map((piece) => normalizeGeoText(piece)).filter(Boolean);
   let pieces = commaPieces.length ? commaPieces : [normalized];
   const last = pieces[pieces.length - 1] || "";
-  const lastTokens = last.split(" ").filter(Boolean);
-  const trailingAbbr = lastTokens.length > 1 ? lastTokens[lastTokens.length - 1] : last;
-  if (US_STATES[last]) {
-    terms.add(last);
+  if (addStateTerms(terms, last)) {
     pieces = pieces.slice(0, -1);
-  } else if (STATE_ABBR_TO_NAME[last]) {
-    terms.add(last);
-    terms.add(STATE_ABBR_TO_NAME[last]);
-    pieces = pieces.slice(0, -1);
-  } else if (STATE_ABBR_TO_NAME[trailingAbbr] && lastTokens.length > 1) {
-    terms.add(trailingAbbr);
-    terms.add(STATE_ABBR_TO_NAME[trailingAbbr]);
-    const withoutState = lastTokens.slice(0, -1).join(" ");
-    pieces = [...pieces.slice(0, -1), withoutState].filter(Boolean);
-  } else if (US_STATES[normalized]) {
-    terms.add(normalized);
-    pieces = [];
+  } else {
+    const trailingState = splitTrailingState(last);
+    if (trailingState) {
+      addStateTerms(terms, trailingState.state);
+      if (trailingState.remainder) terms.add(normalized);
+      pieces = [...pieces.slice(0, -1), trailingState.remainder].filter(Boolean);
+    } else if (US_STATES[normalized]) {
+      addStateTerms(terms, normalized);
+      pieces = [];
+    }
   }
   for (const piece of pieces) {
     if (!piece) continue;
     if (US_STATES[piece]) {
-      terms.add(piece);
+      addStateTerms(terms, piece);
       continue;
     }
     const tokens = piece.split(" ").filter(Boolean);
     if (!tokens.length) continue;
-    if (tokens.length > 1) terms.add(piece);
+    if (tokens.length > 1) {
+      terms.add(piece);
+      continue;
+    }
     const first = tokens[0];
-    if (first.length >= 4 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
-    if (tokens.length === 1 && first.length >= 4 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
+    if (first.length >= 3 && !GENERIC_GEO_TOKENS.has(first)) terms.add(first);
   }
   return [...terms].filter((term) => term.length >= 2).slice(0, 10);
 }
 
+function isStateTerm(term) {
+  return Boolean(US_STATES[term] || STATE_ABBR_TO_NAME[term]);
+}
+
+function matchableGeoTerms(terms) {
+  return terms.filter((term) => {
+    if (!STATE_ABBR_TO_NAME[term] || !AMBIGUOUS_STATE_ABBREVIATIONS.has(term)) return true;
+    return !terms.includes(STATE_ABBR_TO_NAME[term]);
+  });
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function termInNormalizedText(term, normalizedText) {
-  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = escapeRegExp(term);
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(normalizedText);
+}
+
+function flexiblePlacePattern(place) {
+  return String(place).split(" ").filter(Boolean).map(escapeRegExp).join("[\\s.-]+");
+}
+
+function stateAbbreviationEvidenceMatch(abbreviation, localTerms, rawText) {
+  const state = escapeRegExp(abbreviation);
+  const upper = escapeRegExp(abbreviation.toUpperCase());
+  if (!localTerms.length) {
+    if (!AMBIGUOUS_STATE_ABBREVIATIONS.has(abbreviation)) {
+      const standalone = new RegExp(`(^|[^A-Za-z0-9])(${upper})(?![A-Za-z0-9])`, "g");
+      for (const match of rawText.matchAll(standalone)) {
+        if (match[1] !== ".") return true;
+      }
+      const zipState = new RegExp(`\\b${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+      if (zipState.test(rawText)) return true;
+    } else {
+      const commaZipState = new RegExp(`,\\s*${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+      if (commaZipState.test(rawText)) return true;
+    }
+    const upperZip = new RegExp(`\\b${upper}\\s+\\d{5}(?:-\\d{4})?\\b`);
+    if (upperZip.test(rawText)) return true;
+    return false;
+  }
+  return localTerms.some((local) => {
+    const place = flexiblePlacePattern(local);
+    const adjacentPostal = new RegExp(`\\b${place}(\\s*,\\s*|\\s+)(${state})\\b`, "gi");
+    for (const match of rawText.matchAll(adjacentPostal)) {
+      const uppercaseState = match[2] === abbreviation.toUpperCase();
+      const commaSeparated = match[1].includes(",");
+      if (uppercaseState && (!AMBIGUOUS_STATE_ABBREVIATIONS.has(abbreviation) || commaSeparated)) return true;
+    }
+    const zipPostal = new RegExp(`\\b${place}(?:\\s*,\\s*|\\s+)${state}\\s+\\d{5}(?:-\\d{4})?\\b`, "i");
+    return zipPostal.test(rawText);
+  });
+}
+
+function termPositions(term, normalizedText) {
+  const escaped = escapeRegExp(term);
+  const regex = new RegExp(`(^|[^a-z0-9])${escaped}(?=[^a-z0-9]|$)`, "gi");
+  const positions = [];
+  for (const match of normalizedText.matchAll(regex)) {
+    const start = match.index + match[1].length;
+    positions.push({ start, end: start + term.length });
+  }
+  return positions;
+}
+
+function termsWithin(first, second, normalizedText, maxDistance = 80) {
+  const firstPositions = termPositions(first, normalizedText);
+  const secondPositions = termPositions(second, normalizedText);
+  return firstPositions.some((a) => secondPositions.some((b) => Math.max(a.start - b.end, b.start - a.end, 0) <= maxDistance));
 }
 
 function assessGeographyRelevance({ geography, result, evaluation, html }) {
   const terms = geographyTerms(geography);
   if (!terms.length) return { applicable: false, verified: true, matched: [], terms };
   const homepageText = html ? stripHtml(html).slice(0, 12000) : "";
-  const normalized = normalizeGeoText([
+  const evidenceText = [
     result && result.title,
     result && result.snippet,
-    result && result.url,
     evaluation && evaluation.title,
     evaluation && evaluation.description,
     homepageText,
-  ].filter(Boolean).join(" "));
-  const matched = terms.filter((term) => termInNormalizedText(term, normalized));
-  return { applicable: true, verified: matched.length > 0, matched, terms };
+  ].filter(Boolean).join(" ");
+  const normalized = normalizeGeoText(evidenceText);
+  const matched = matchableGeoTerms(terms).filter((term) => !STATE_ABBR_TO_NAME[term] && termInNormalizedText(term, normalized));
+  const localTargets = terms.filter((term) => !isStateTerm(term));
+  for (const term of terms) {
+    if (!STATE_ABBR_TO_NAME[term] || matched.includes(term)) continue;
+    if (stateAbbreviationEvidenceMatch(term, localTargets, evidenceText)) matched.push(term);
+  }
+  const matchedState = matched.filter(isStateTerm);
+  const matchedLocal = matched.filter((term) => !isStateTerm(term));
+  const hasStateTarget = terms.some(isStateTerm);
+  const hasLocalTarget = terms.some((term) => !isStateTerm(term));
+  const verified = hasStateTarget && hasLocalTarget
+    ? matchedLocal.some((local) => matchedState.some((state) => termsWithin(local, state, normalized)))
+    : matched.length > 0;
+  return { applicable: true, verified, matched, matchedState, matchedLocal, terms };
 }
 
 function extractTag(html, tag) {
@@ -209,9 +318,12 @@ function metaContent(html, key, value) {
 
 function stripHtml(html) {
   return cleanText(html
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<script[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
+    .replace(/<style[^>]*>[\s\S]*?<\/style\s*>/gi, " ")
+    .replace(/<noscript[^>]*>[\s\S]*?<\/noscript\s*>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<!--[\s\S]*$/g, " ")
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*$/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
@@ -361,7 +473,10 @@ async function evaluateWebsite(url) {
   try {
     const page = await fetchPublicPage(url, { "User-Agent": UA, Accept: "text/html,*/*;q=0.8" }, controller.signal);
     const res = page.res;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.body && typeof res.body.getReader === "function") res.body.getReader().cancel().catch(() => {});
+      throw new Error(`HTTP ${res.status}`);
+    }
     const html = await readLimitedText(res, 800000);
     return { evaluation: analyzeHomepage({ html, finalUrl: page.finalUrl, status: res.status }), html };
   } finally {

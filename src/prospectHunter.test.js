@@ -92,7 +92,8 @@ describe("prospect hunter analysis", () => {
 
 
   test("derives location evidence terms and rejects mismatched geography", () => {
-    expect(geographyTerms("Lehigh Valley, PA")).toEqual(expect.arrayContaining(["lehigh valley", "lehigh", "pa", "pennsylvania"]));
+    expect(geographyTerms("Lehigh Valley, PA")).toEqual(expect.arrayContaining(["lehigh valley", "pa", "pennsylvania"]));
+    expect(geographyTerms("Lehigh Valley, PA")).not.toContain("lehigh");
     expect(geographyTerms("United States")).toEqual([]);
     const relevant = assessGeographyRelevance({
       geography: "Bethlehem, PA",
@@ -108,6 +109,49 @@ describe("prospect hunter analysis", () => {
       html: "<html><body>Serving Pearland TX</body></html>",
     });
     expect(irrelevant.verified).toBe(false);
+  });
+
+  test("requires city and state evidence together for city-state hunts", () => {
+    const stateOnlyMatch = assessGeographyRelevance({
+      geography: "Austin, TX",
+      result: { title: "Dallas Dental Care", snippet: "Dallas TX dentist", url: "https://example.com" },
+      evaluation: { title: "Dallas Dental Care", description: "Serving Dallas TX" },
+      html: "<html><body>Serving Dallas TX</body></html>",
+    });
+    expect(stateOnlyMatch.verified).toBe(false);
+
+    const ordinaryOrDoesNotProveOregon = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Portland Dental", snippet: "quality care or service", url: "https://example.com" },
+      evaluation: { title: "Portland Dental", description: "quality care or service" },
+      html: "<html><body>quality care or service in Portland</body></html>",
+    });
+    expect(ordinaryOrDoesNotProveOregon.verified).toBe(false);
+
+    const postalAddress = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Portland Dental", snippet: "123 Main St, Portland, OR 97205", url: "https://example.com" },
+      evaluation: { title: "Portland Dental", description: "123 Main St, Portland, OR 97205" },
+      html: "<html><body>123 Main St, Portland, OR 97205</body></html>",
+    });
+    expect(postalAddress.verified).toBe(true);
+    expect(postalAddress.matchedState).toContain("or");
+
+    const lowercaseConjunction = assessGeographyRelevance({
+      geography: "Portland, OR",
+      result: { title: "Maine Dental", snippet: "Serving Portland, or anywhere in southern Maine", url: "https://example.com" },
+      evaluation: { title: "Maine Dental", description: "Serving Portland, or anywhere in southern Maine" },
+      html: "<html><body>Serving Portland, or anywhere in southern Maine</body></html>",
+    });
+    expect(lowercaseConjunction.verified).toBe(false);
+
+    const partialCity = assessGeographyRelevance({
+      geography: "Columbus Grove, OH",
+      result: { title: "Columbus Dental", snippet: "456 Broad St, Columbus, OH 43215", url: "https://example.com" },
+      evaluation: { title: "Columbus Dental", description: "456 Broad St, Columbus, OH 43215" },
+      html: "<html><body>456 Broad St, Columbus, OH 43215</body></html>",
+    });
+    expect(partialCity.verified).toBe(false);
   });
 
   test("filters directories and duplicate hosts from discovery results", () => {

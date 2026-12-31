@@ -4,6 +4,9 @@ const fs = require("fs");
 const path = require("path");
 const dns = require("dns").promises;
 const net = require("net");
+const http = require("http");
+const https = require("https");
+const zlib = require("zlib");
 const express = require("express");
 const { meshChat } = require("./campaigns.js");
 
@@ -86,7 +89,7 @@ function auditUrlError() {
   return new Error("Brand audits only allow public http(s) websites");
 }
 
-async function assertPublicAuditUrl(input) {
+async function resolvePublicAuditUrl(input) {
   let url;
   try {
     url = new URL(input);
@@ -100,7 +103,7 @@ async function assertPublicAuditUrl(input) {
   }
   if (net.isIP(host)) {
     if (!isPublicIp(host)) throw auditUrlError();
-    return url;
+    return { url, addresses: [{ address: host, family: net.isIP(host) }] };
   }
   let addresses;
   try {
@@ -109,25 +112,151 @@ async function assertPublicAuditUrl(input) {
     throw auditUrlError();
   }
   if (!addresses.length || addresses.some((entry) => !isPublicIp(entry.address))) throw auditUrlError();
-  return url;
+  return { url, addresses: addresses.map((entry) => ({ address: entry.address, family: entry.family })) };
+}
+
+async function assertPublicAuditUrl(input) {
+  return (await resolvePublicAuditUrl(input)).url;
+}
+
+function pinnedLookup(addresses) {
+  const pinned = addresses.map((entry) => ({ address: entry.address, family: entry.family }));
+  return (hostname, options, callback) => {
+    const family = options && options.family ? options.family : 0;
+    const candidates = pinned.filter((entry) => !family || entry.family === family);
+    if (!candidates.length) {
+      callback(new Error("No pinned public address is available for this address family"));
+      return;
+    }
+    if (options && options.all) callback(null, candidates);
+    else callback(null, candidates[0].address, candidates[0].family);
+  };
+}
+
+function decodedBodyStream(message) {
+  const encoding = String(message.headers && message.headers["content-encoding"] || "").toLowerCase().trim();
+  let decoder = null;
+  if (encoding === "gzip" || encoding === "x-gzip") decoder = zlib.createGunzip();
+  else if (encoding === "deflate") decoder = zlib.createInflate();
+  else if (encoding === "br") decoder = zlib.createBrotliDecompress();
+  if (!decoder) return message;
+  message.on("error", (err) => decoder.destroy(err));
+  message.on("aborted", () => decoder.destroy(new Error("response aborted")));
+  message.on("close", () => {
+    if (!message.readableEnded && !decoder.destroyed) decoder.destroy(new Error("response closed before completion"));
+  });
+  decoder.on("error", () => message.destroy());
+  return message.pipe(decoder);
+}
+
+class PublicHttpResponse {
+  constructor(message) {
+    this.status = message.statusCode || 0;
+    this.statusText = message.statusMessage || "";
+    this.ok = this.status >= 200 && this.status < 300;
+    this._message = message;
+    this._stream = decodedBodyStream(message);
+    this.headers = {
+      get: (name) => {
+        const value = message.headers[String(name || "").toLowerCase()];
+        if (Array.isArray(value)) return value[0] || null;
+        return value == null ? null : String(value);
+      },
+    };
+  }
+
+  _cancelBody() {
+    this._stream.destroy();
+    if (this._stream !== this._message) this._message.destroy();
+  }
+
+  async text(maxBytes = 1000000) {
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of this._stream) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const remaining = Math.max(maxBytes - total, 0);
+      if (buffer.byteLength > remaining) {
+        chunks.push(buffer.subarray(0, remaining));
+        total = maxBytes;
+        this._cancelBody();
+        break;
+      }
+      chunks.push(buffer);
+      total += buffer.byteLength;
+      if (total >= maxBytes) {
+        this._cancelBody();
+        break;
+      }
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+
+  get body() {
+    const stream = this._stream;
+    return {
+      getReader: () => {
+        const iterator = stream[Symbol.asyncIterator]();
+        return {
+          read: () => iterator.next(),
+          cancel: async () => {
+            this._cancelBody();
+          },
+        };
+      },
+    };
+  }
+}
+
+function requestPublicUrl(resolution, headers, signal) {
+  const transport = resolution.url.protocol === "https:" ? https : http;
+  return new Promise((resolve, reject) => {
+    let req;
+    try {
+      req = transport.request(resolution.url, {
+        method: "GET",
+        headers,
+        lookup: pinnedLookup(resolution.addresses),
+        signal,
+      }, (message) => resolve(new PublicHttpResponse(message)));
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 async function fetchPublicPage(startUrl, headers, signal) {
   let current = startUrl;
   for (let redirects = 0; redirects <= 5; redirects += 1) {
-    const validated = await assertPublicAuditUrl(current);
-    const res = await fetch(validated, {
-      signal,
-      headers,
-      redirect: "manual",
-    });
+    const validated = await resolvePublicAuditUrl(current);
+    const res = await requestPublicUrl(validated, headers, signal);
     if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get("location")) {
-      current = new URL(res.headers.get("location"), validated).toString();
+      current = new URL(res.headers.get("location"), validated.url).toString();
+      res.body.getReader().cancel().catch(() => {});
       continue;
     }
-    return { res, finalUrl: validated.toString() };
+    return { res, finalUrl: validated.url.toString() };
   }
   throw new Error("too many redirects");
+}
+
+function htmlToVisibleText(html) {
+  return html
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*$/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 async function fetchPageText(url, maxChars = 12000) {
@@ -136,20 +265,12 @@ async function fetchPageText(url, maxChars = 12000) {
   try {
     const page = await fetchPublicPage(url, { "User-Agent": UA, Accept: "text/html,*/*;q=0.8" }, controller.signal);
     const res = page.res;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.body && typeof res.body.getReader === "function") res.body.getReader().cancel().catch(() => {});
+      throw new Error(`HTTP ${res.status}`);
+    }
     const html = await res.text();
-    const text = html
-      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
-      .replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, " ")
-      .replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/g, " ")
-      .replace(/&amp;/g, "&")
-      .replace(/&#39;|&apos;/g, "'")
-      .replace(/&quot;/g, '"')
-      .replace(/\s+/g, " ")
-      .trim();
+    const text = htmlToVisibleText(html);
     const colors = [...new Set((html.match(/#[0-9a-fA-F]{6}\b/g) || []))].slice(0, 12);
     return { text: text.slice(0, maxChars), colors, finalUrl: page.finalUrl };
   } finally {
@@ -252,4 +373,4 @@ function mountBrandAudit(app) {
   });
 }
 
-module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp };
+module.exports = { mountBrandAudit, assertPublicAuditUrl, fetchPublicPage, isPublicIp, pinnedLookup, PublicHttpResponse, htmlToVisibleText };

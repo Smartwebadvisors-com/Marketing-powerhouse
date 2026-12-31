@@ -1,7 +1,9 @@
 /**
  * @jest-environment node
  */
-const { assertPublicAuditUrl, isPublicIp } = require("../server/brandAudit");
+const zlib = require("zlib");
+const { Readable, PassThrough } = require("stream");
+const { assertPublicAuditUrl, isPublicIp, pinnedLookup, PublicHttpResponse } = require("../server/brandAudit");
 
 describe("brand audit public URL guard", () => {
   test("classifies private, loopback, and non-routable addresses as blocked", () => {
@@ -38,5 +40,55 @@ describe("brand audit public URL guard", () => {
       await expect(assertPublicAuditUrl(url)).rejects.toThrow(/public http\(s\) websites/);
     }
     await expect(assertPublicAuditUrl("http://8.8.8.8/")).resolves.toBeTruthy();
+  });
+
+  test("pinned lookup reuses the validated public address instead of resolving again", (done) => {
+    const lookup = pinnedLookup([{ address: "192.0.78.9", family: 4 }]);
+    lookup("example.com", {}, (err, address, family) => {
+      expect(err).toBeNull();
+      expect(address).toBe("192.0.78.9");
+      expect(family).toBe(4);
+      done();
+    });
+  });
+
+  test("decodes compressed response bodies", async () => {
+    const html = "<html><body>Compressed brand evidence</body></html>";
+    const message = Readable.from([zlib.gzipSync(Buffer.from(html, "utf8"))]);
+    message.statusCode = 200;
+    message.statusMessage = "OK";
+    message.headers = { "content-encoding": "gzip" };
+    await expect(new PublicHttpResponse(message).text()).resolves.toBe(html);
+  });
+
+  test("preserves utf8 characters split across response chunks", async () => {
+    const bytes = Buffer.from("Café — reliable roofing", "utf8");
+    const splitAt = bytes.indexOf(Buffer.from("é", "utf8")[0]) + 1;
+    const message = Readable.from([bytes.subarray(0, splitAt), bytes.subarray(splitAt)]);
+    message.statusCode = 200;
+    message.statusMessage = "OK";
+    message.headers = {};
+    await expect(new PublicHttpResponse(message).text()).resolves.toBe("Café — reliable roofing");
+  });
+
+  test("bounds decompressed response text in memory", async () => {
+    const compressed = zlib.gzipSync(Buffer.alloc(200000, 65));
+    const message = Readable.from([compressed]);
+    message.statusCode = 200;
+    message.statusMessage = "OK";
+    message.headers = { "content-encoding": "gzip" };
+    const text = await new PublicHttpResponse(message).text(10000);
+    expect(text).toHaveLength(10000);
+  });
+
+  test("propagates compressed response source errors", async () => {
+    const message = new PassThrough();
+    message.statusCode = 200;
+    message.statusMessage = "OK";
+    message.headers = { "content-encoding": "gzip" };
+    const response = new PublicHttpResponse(message);
+    const reading = response.text();
+    setImmediate(() => message.destroy(new Error("upstream disconnected")));
+    await expect(reading).rejects.toThrow("upstream disconnected");
   });
 });

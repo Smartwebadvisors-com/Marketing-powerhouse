@@ -162,6 +162,16 @@ describe("studio login and saved records", () => {
     expect(body.apiKey).toBeUndefined();
     expect(fs.readFileSync(dataFile, "utf8")).not.toMatch(/sk-ant-secret/);
 
+    const currentStudio = JSON.parse(fs.readFileSync(dataFile, "utf8"));
+    currentStudio.clients = [{ id: "c2", businessName: "Server Created Client" }, ...(currentStudio.clients || [])];
+    fs.writeFileSync(dataFile, JSON.stringify(currentStudio));
+    const staleClientSave = await request(port, "PUT", "/api/studio", {
+      ...currentStudio,
+      clients: [{ id: "c1", businessName: "Northwind Studio" }],
+    }, headers);
+    expect(staleClientSave.status).toBe(200);
+    expect(JSON.parse(staleClientSave.body).clients.map((client) => client.id)).toEqual(expect.arrayContaining(["c1", "c2"]));
+
     const again = await request(port, "GET", "/api/studio", null, headers);
     expect(JSON.parse(again.body).library[0].text).toBe("Launch day");
 

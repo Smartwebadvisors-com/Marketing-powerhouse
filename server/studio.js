@@ -301,6 +301,11 @@ function mountStudio(app) {
     const incomingEntries = Array.isArray(incoming.calendar) ? incoming.calendar : [];
     incoming.calendar = [...incomingEntries.filter((entry) => !(entry && entry._campaignId)), ...generatedEntries];
     incoming.deletedCampaignCalendarEntryKeys = deletedIds;
+    if (Array.isArray(incoming.clients)) {
+      const incomingClientIds = new Set(incoming.clients.map((client) => client && client.id).filter(Boolean).map(String));
+      const serverOnlyClients = asArray(current.clients).filter((client) => client && client.id && !incomingClientIds.has(String(client.id)));
+      incoming.clients = [...serverOnlyClients, ...incoming.clients];
+    }
     res.json(writeStudio(incoming));
   });
 }

@@ -289,7 +289,15 @@ describe("Creative Studio integration", () => {
     expect(JSON.parse(backup.body).backup.jobCount).toBeGreaterThanOrEqual(1);
     const backupList = await request(port, "GET", "/api/creative/backups", null, headers);
     expect(backupList.status).toBe(200);
-    expect(JSON.parse(backupList.body).count).toBeGreaterThanOrEqual(1);
+    const backupBody = JSON.parse(backupList.body);
+    expect(backupBody.count).toBeGreaterThanOrEqual(1);
+    fs.mkdirSync(path.join(process.env.CREATIVE_STUDIO_ROOT, "backups", "pre-rollback-29990101T000000Z"), { recursive: true });
+    const backupListWithSafetyCopy = await request(port, "GET", "/api/creative/backups", null, headers);
+    expect(backupListWithSafetyCopy.status).toBe(200);
+    const backupBodyWithSafetyCopy = JSON.parse(backupListWithSafetyCopy.body);
+    expect(backupBodyWithSafetyCopy.count).toBe(backupBody.count);
+    expect(backupBodyWithSafetyCopy.latest.id).not.toMatch(/^pre-rollback-/);
+    expect(Number.isNaN(Date.parse(backupBodyWithSafetyCopy.latest.createdAt))).toBe(false);
 
     const status = await request(port, "GET", "/api/creative/system-status", null, headers);
     expect(status.status).toBe(200);
