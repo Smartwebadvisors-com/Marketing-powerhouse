@@ -22,6 +22,7 @@ app.set('trust proxy', 1);
 mountHealth(app);
 mountStudio(app);
 mountPilotSafety(app);
+mountDemoFixtures(app);
 mountBizdev(app);
 mountFleetAi(app);
 mountPublicBizdev(app);
@@ -35,7 +36,6 @@ mountCampaigns(app);
 mountUploads(app);
 mountUploadsDelete(app);
 mountBrandAudit(app);
-mountDemoFixtures(app);
 
 app.use(express.static(path.join(__dirname, 'build')));
 

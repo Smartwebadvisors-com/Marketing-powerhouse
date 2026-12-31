@@ -10,12 +10,12 @@ const { mountDemoFixtures } = require("../server/demoFixtures");
 module.exports = function setupProxy(app) {
   app.set("trust proxy", 1);
   mountStudio(app);
-  mountBizdev(app);
+  mountDemoFixtures(app);
+mountBizdev(app);
 mountPublicBizdev(app);
   mountClaude(app);
   mountImageFleet(app);
   mountFleetSearch(app);
   mountGhl(app);
   mountIntegrations(app);
-  mountDemoFixtures(app);
-};
+  };

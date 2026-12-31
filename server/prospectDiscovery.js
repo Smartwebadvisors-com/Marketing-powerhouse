@@ -140,12 +140,28 @@ function normalizeName(value) {
   return compact(value, 180).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+function websiteDedupeKey(value) {
+  const normalized = core.normalizeUrl(value);
+  if (!normalized) return normalizeDomain(value);
+  try {
+    const url = new URL(normalized);
+    if (core.privateHostOrIp(url.hostname)) return `${url.hostname.toLowerCase()}${url.pathname.replace(/\/+$/, "")}` || url.hostname.toLowerCase();
+  } catch { /* fall through */ }
+  return normalizeDomain(normalized);
+}
+
+function anyWebsiteKeyMatch(candidate, org) {
+  const candidateKey = websiteDedupeKey(candidate.website || candidate.domain);
+  const orgKeys = [org.website, org.domain].map(websiteDedupeKey).filter(Boolean);
+  return Boolean(candidateKey && orgKeys.includes(candidateKey));
+}
+
 function findExistingOrganization(workspace, candidate) {
   const domain = normalizeDomain(candidate.domain || candidate.website);
   const email = normalizeEmail(candidate.email);
   const nameKey = normalizeName(candidate.name);
   return (workspace.organizations || []).find((org) => {
-    if (domain && normalizeDomain(org.domain || org.website) === domain) return true;
+    if (domain && anyWebsiteKeyMatch(candidate, org)) return true;
     if (email && (workspace.contacts || []).some((contact) => contact.organizationId === org.id && normalizeEmail(contact.email) === email)) return true;
     return Boolean(nameKey && normalizeName(org.name) === nameKey && String(org.branch || "") === String(candidate.branch || ""));
   }) || null;
@@ -229,10 +245,10 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
   if (conflicts.length) { score -= 15; reasons.push("conflicting evidence reduces confidence"); }
   score = Math.max(0, Math.min(100, score));
   const existing = findExistingOrganization(workspace, clean);
-  const candidateDomain = normalizeDomain(clean.domain || clean.website);
-  const domainMatch = candidateDomain ? (workspace.organizations || []).find((org) => normalizeDomain(org.domain || org.website) === candidateDomain) : null;
+  const candidateDomain = websiteDedupeKey(clean.website || clean.domain);
+  const domainMatch = candidateDomain ? (workspace.organizations || []).find((org) => anyWebsiteKeyMatch(clean, org)) : null;
   const branchAmbiguous = Boolean(domainMatch && String(domainMatch.branch || "") !== String(clean.branch || ""));
-  const batchKey = clean.key || normalizeDomain(clean.domain || clean.website) || normalizeEmail(clean.email) || normalizeName(clean.name);
+  const batchKey = clean.key || websiteDedupeKey(clean.website || clean.domain) || normalizeEmail(clean.email) || normalizeName(clean.name);
   const duplicateInBatch = batchSeen.has(batchKey);
   batchSeen.add(batchKey);
   const suppressed = suppressionMatch(workspace, clean);
