@@ -55,7 +55,7 @@ async function main() {
   check("stale-worker-lease-recovers-without-duplicates", recovered === 1 && job.status === "queued" && !job.workerId && queue.jobs.filter((item) => item.idempotencyKey === job.idempotencyKey).length === 1, `recovered=${recovered}; status=${job.status}`);
 
   const ui = fs.readFileSync(path.join(__dirname, "..", "src", "BusinessDevelopment.js"), "utf8");
-  check("import-selection-counts-inline-feedback-implemented", ui.includes("Select all importable rows") && ui.includes("prospect-import-feedback") && ui.includes("of {prospectPreview.rows.length} preview row(s) selected"), "selection/counts/feedback visible beside preview results");
+  check("import-selection-counts-inline-feedback-implemented", ui.includes("Select all importable rows") && ui.includes("prospect-import-feedback") && ui.includes("of {prospectPreview.rows.length} preview row(s) selected") && ui.includes("Import approved rows ({"), "selection/counts/feedback visible beside preview results");
   const workerSource = fs.readFileSync(path.join(__dirname, "fleet-ai-worker.cjs"), "utf8");
   const queueSource = fs.readFileSync(path.join(__dirname, "..", "server", "fleetAiQueue.js"), "utf8");
   check("worker-heartbeat-registration-and-live-double-switch-implemented", workerSource.includes("/api/fleet-ai/worker/heartbeat") && workerSource.includes("MP_ALLOW_LIVE_PROSPECT_RETRIEVAL") && workerSource.includes("MP_LIVE_DISCOVERY_ENABLED") && queueSource.includes("worker-registered") && queueSource.includes("upsertWorkerHeartbeat"), "explicit heartbeat endpoint, registration audit and dual live switches present");
