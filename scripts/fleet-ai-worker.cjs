@@ -51,6 +51,8 @@ function config(env = process.env) {
     pollMs: Math.max(1000, Math.min(60000, Number(env.FLEET_AI_WORKER_POLL_MS) || 5000)),
     timeoutMs: Math.max(1000, Math.min(180000, Number(env.MP_MODEL_TIMEOUT_MS) || 120000)),
     retryLimit: Math.max(0, Math.min(5, Number(env.FLEET_AI_WORKER_RETRY_LIMIT) || 2)),
+    requestedCapabilities: compact(env.FLEET_AI_WORKER_CAPABILITIES).split(/[\s,]+/).filter(Boolean),
+    pairingScope: compact(env.FLEET_AI_WORKER_SCOPE),
   };
 }
 
@@ -665,12 +667,14 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
 async function executeLocal(job, cfg, fetchImpl = fetch) {
   const payload = job.payload || {};
   const iface = modelInterface(cfg.endpoint);
+  const exactModel = compact(job.requiredModel || payload.requiredModel);
+  if (exactModel && exactModel !== cfg.model) throw new Error(`exact model mismatch: job requires ${exactModel}, worker is configured for ${cfg.model}`);
   if (iface === "openai-compatible-chat") {
     const result = await fetchJson(cfg.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: cfg.model,
+        model: exactModel || cfg.model,
         messages: [{ role: "system", content: payload.system || "" }, ...(payload.messages || [])].filter((message) => message.content),
         max_tokens: payload.maxTokens || 1200,
         temperature: typeof payload.temperature === "number" ? payload.temperature : 0.2,
@@ -682,7 +686,7 @@ async function executeLocal(job, cfg, fetchImpl = fetch) {
     if (!text.trim()) throw new Error("local model returned an empty response");
     return { text, interface: iface, model: cfg.model };
   }
-  const modelCandidates = [...new Set([cfg.model, cfg.fallbackModel].filter(Boolean))];
+  const modelCandidates = exactModel ? [exactModel] : [...new Set([cfg.model, cfg.fallbackModel].filter(Boolean))];
   let lastError = null;
   for (const model of modelCandidates) {
     try {
@@ -699,7 +703,7 @@ async function executeLocal(job, cfg, fetchImpl = fetch) {
       if (!result.ok) throw new Error(`local Ollama endpoint HTTP ${result.status}`);
       const text = result.data?.response || "";
       if (!text.trim()) throw new Error("local model returned an empty response");
-      return { text, interface: iface, model, requestedModel: cfg.model, fallbackUsed: model !== cfg.model };
+      return { text, interface: iface, model, requestedModel: exactModel || cfg.model, fallbackUsed: model !== (exactModel || cfg.model) };
     } catch (error) {
       lastError = error;
     }
@@ -725,9 +729,10 @@ async function pollOnce(env = process.env, fetchImpl = fetch) {
     detected = { ok: false, interface: "model-unavailable", models: [], capabilities: ["prospect-evidence-retrieval"], modelError: modelUnavailable };
   }
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${cfg.token}` };
+  const allowedCapabilities = cfg.requestedCapabilities.length ? detected.capabilities.filter((capability) => cfg.requestedCapabilities.includes(capability)) : detected.capabilities;
   const registration = {
     workerId: cfg.workerId,
-    capabilities: detected.capabilities,
+    capabilities: allowedCapabilities,
     models: detected.models,
     maxConcurrent: cfg.maxConcurrent,
     privateNetwork: true,
@@ -737,6 +742,7 @@ async function pollOnce(env = process.env, fetchImpl = fetch) {
     timeoutMs: cfg.timeoutMs,
     retryLimit: cfg.retryLimit,
     modelError: detected.modelError || "",
+    pairingScope: cfg.pairingScope,
   };
   let lease;
   try {
@@ -749,7 +755,7 @@ async function pollOnce(env = process.env, fetchImpl = fetch) {
     lease = await fetchJson(`${cfg.serverUrl}/api/fleet-ai/worker/poll`, {
       method: "POST",
       headers,
-      body: JSON.stringify(registration),
+      body: JSON.stringify({ ...registration, leaseMs: Math.max(120000, Math.min(600000, Number(env.FLEET_AI_WORKER_LEASE_MS) || 300000)) }),
     }, 10000, fetchImpl);
   } catch (error) {
     return { ok: false, error: `${modelUnavailable ? `${modelUnavailable}; ` : ""}worker control poll failed: ${error.message}` };

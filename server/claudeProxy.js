@@ -1,7 +1,7 @@
 const express = require("express");
 const { createHash } = require("node:crypto");
 const { zeroPaidAiEnabled, privatePilotEnabled, trustedEndpoint, cloudBackedModelName, routePolicyProof, zeroAiPublicStatus, paidAiBlockedError } = require("./zeroAiPolicy");
-const { createQueueAccess } = require("./fleetAiQueue");
+const { createQueueAccess, findRecentModelWorker, waitForQueueJob } = require("./fleetAiQueue");
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const DEFAULT_MESH_URL = "http://127.0.0.1:11441";
@@ -160,8 +160,77 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 15000, fetchImpl 
   }
 }
 
+function exactFleetModel() {
+  return (process.env.MP_FLEET_REQUIRED_MODEL || "").trim();
+}
+
+function exactFleetWaitMs() {
+  return Math.max(30000, Math.min(300000, Number(process.env.MP_FLEET_INFERENCE_WAIT_MS) || 180000));
+}
+
+function exactFleetWorker(requiredModel) {
+  if (!requiredModel) return null;
+  return findRecentModelWorker(createQueueAccess().read(), requiredModel, ["text-generation"], 90000);
+}
+
+function workerResultToAnthropic(job) {
+  const result = job?.result && typeof job.result === "object" ? job.result : {};
+  const content = Array.isArray(result.content) ? result.content : [];
+  const text = content.map((block) => block && typeof block.text === "string" ? block.text : "").filter(Boolean).join("\n");
+  return {
+    id: `fleet-worker-${job.id}`,
+    type: "message",
+    role: "assistant",
+    model: result.model || job.model || "",
+    content: content.length ? content : [{ type: "text", text }],
+    stop_reason: "end_turn",
+    usage: { input_tokens: 0, output_tokens: 0 },
+    fleet: {
+      provider: "fleet-worker-self-hosted",
+      queueJobId: job.id,
+      workerId: job.workerId,
+      model: result.model || job.model || "",
+      requestedModel: result.requestedModel || job.requiredModel || result.model || job.model || "",
+      fallbackUsed: result.fallbackUsed === true,
+      externalInference: false,
+      paid: false,
+      zeroPaidAi: true,
+      routePolicy: job.route?.provider || "fleet-worker-self-hosted",
+    },
+  };
+}
+
 async function getTextLaneStatus() {
   if (zeroPaidAiEnabled()) {
+    const requiredModel = exactFleetModel();
+    if (requiredModel) {
+      const worker = exactFleetWorker(requiredModel);
+      if (worker) {
+        return zeroAiPublicStatus({
+          configured: true,
+          connected: true,
+          status: "connected",
+          provider: "fleet-worker-self-hosted",
+          lane: worker.workerId,
+          model: requiredModel,
+          gpuLanes: [],
+          routePolicy: worker.pairingScope === "model-only" ? "paired-model-only-outbound-worker" : "operator-worker-outbound",
+          paid: false,
+          details: `Verified outbound Fleet worker ${worker.workerId} advertises exact local model ${requiredModel}; no public Ollama or external inference is used.`,
+        });
+      }
+      return zeroAiPublicStatus({
+        configured: true,
+        connected: false,
+        status: "offline",
+        provider: "none-verified-self-hosted",
+        lane: "",
+        gpuLanes: [],
+        routePolicy: "exact-model-worker-required",
+        paid: false,
+        details: `Exact local model ${requiredModel} is required, but no recent outbound Fleet worker heartbeat advertises it. Pair the approved Windows operator PC; external inference and silent model substitution remain blocked.`,
+      });
+    }
     const verified = await verifyTrustedMesh();
     if (verified.ok) {
       return zeroAiPublicStatus({
@@ -329,7 +398,7 @@ function mountClaude(app) {
       const access = createQueueAccess();
       let queued;
       try {
-        queued = access.enqueue({ type: "chat", capability: "text-generation", payload, fictional: privatePilotEnabled() }).result;
+        queued = access.enqueue({ type: "chat", capability: "text-generation", payload: { ...payload, requiredModel: exactFleetModel() }, requiredModel: exactFleetModel(), fictional: privatePilotEnabled() }).result;
       } catch (error) {
         res.status(error.code === "daily-cap" ? 429 : 500).json({ ...paidAiBlockedError("Fleet AI queue rejected the request."), queueError: error.message });
         return;
@@ -347,6 +416,51 @@ function mountClaude(app) {
           return;
         }
         res.status(200).json({ ...job.result, fleet: { ...(job.result.fleet || {}), queueJobId: job.id, idempotentReplay: true, zeroPaidAi: true, paid: false } });
+        return;
+      }
+      const requiredModel = exactFleetModel();
+      if (requiredModel) {
+        const worker = exactFleetWorker(requiredModel);
+        if (!worker) {
+          res.status(503).json({
+            ...paidAiBlockedError(`Exact local model ${requiredModel} requires a recent paired outbound Fleet worker. The request remains queued safely; no silent substitution or external inference was used.`),
+            status: "exact-model-worker-unavailable",
+            queuedJobId: job.id,
+            queueStatus: job.status,
+            requiredModel,
+            route: "queued-for-paired-windows-worker",
+          });
+          return;
+        }
+        const waited = await waitForQueueJob(job.id, exactFleetWaitMs(), 2000);
+        const finished = waited.job || job;
+        if (finished.status === "succeeded" && finished.model === requiredModel && finished.result?.fallbackUsed !== true) {
+          const converted = workerResultToAnthropic(finished);
+          const qualityReview = finished.result?.qualityReview;
+          if (qualityReview && qualityReview.status !== "passed") {
+            res.status(422).json({
+              error: `Fleet AI output requires operator review: ${qualityReview.findings.join("; ")}`,
+              queuedJobId: finished.id,
+              qualityReview,
+              fleet: converted.fleet,
+            });
+            return;
+          }
+          res.status(200).json(converted);
+          return;
+        }
+        res.status(waited.timedOut ? 504 : 503).json({
+          ...paidAiBlockedError(finished.status === "failed"
+            ? `Exact local model worker failed safely: ${finished.error || "unknown error"}`
+            : waited.timedOut
+              ? `Exact local model ${requiredModel} did not finish within ${exactFleetWaitMs()} ms; cold model loading can be slow, so the request remains queued safely.`
+              : `Exact local model ${requiredModel} is still unavailable; no substitution was used.`),
+          status: waited.timedOut ? "exact-model-timeout" : "exact-model-unavailable",
+          queuedJobId: finished.id,
+          queueStatus: finished.status,
+          requiredModel,
+          route: "paired-windows-worker",
+        });
         return;
       }
       const verified = await verifyTrustedMesh();

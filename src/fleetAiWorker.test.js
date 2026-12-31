@@ -46,6 +46,12 @@ describe("private fleet AI worker", () => {
     expect(sent.prompt).toContain("example.test");
   });
 
+  test("exact model jobs reject mismatched workers before any substitution", async () => {
+    const fetchImpl = jest.fn(() => json({ response: "wrong model" }));
+    await expect(executeLocal({ requiredModel: "qwen2.5:14b-instruct", payload: { messages: [{ role: "user", content: "fictional exact model test" }] } }, { endpoint: "http://127.0.0.1:11434/api/generate", model: "qwen2.5:0.5b", timeoutMs: 1000 }, fetchImpl)).rejects.toThrow(/exact model mismatch/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   test("falls back to a verified local model when the preferred self-hosted model times out or returns empty", async () => {
     let calls = 0;
     const fetchImpl = jest.fn((url, options = {}) => {

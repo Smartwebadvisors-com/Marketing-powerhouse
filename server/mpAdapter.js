@@ -3,6 +3,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { buildConsultingDecisionRule } = require("./consultingRules");
 const { unsupportedClaims } = require("../src/fleetQualityGate");
+const { createQueueAccess, findRecentModelWorker, waitForQueueJob } = require("./fleetAiQueue");
 const { spawnSync } = require("child_process");
 const http = require("http");
 const https = require("https");
@@ -168,7 +169,120 @@ function cloudBackedModelName(model) {
   return /(?:^|[:+/@._ -])cloud(?:$|[:+/@._ -])/i.test(String(model || "").trim());
 }
 
+function fleetInferenceConfig() {
+  const requiredModel = String(process.env.MP_FLEET_REQUIRED_MODEL || "").trim();
+  return {
+    enabled: process.env.MP_FLEET_INFERENCE_ENABLED === "1" || Boolean(requiredModel),
+    requiredModel,
+    waitMs: Math.max(30000, Math.min(300000, Number(process.env.MP_FLEET_INFERENCE_WAIT_MS) || 180000)),
+  };
+}
+
+function fleetModelWorker(requiredModel, capability = "structured-output") {
+  if (!requiredModel) return null;
+  return findRecentModelWorker(createQueueAccess().read(), requiredModel, [capability], 90000);
+}
+
+function fleetModelInterfaceStatus() {
+  const fleet = fleetInferenceConfig();
+  if (!fleet.enabled) return null;
+  if (!fleet.requiredModel) {
+    return {
+      inferenceAttempted: false,
+      inferenceAvailable: false,
+      status: "unverified-missing-exact-fleet-model",
+      missingDependency: "MP_FLEET_REQUIRED_MODEL must name the exact already-installed local model, for example qwen2.5:14b-instruct. No silent substitution is allowed.",
+    };
+  }
+  if (cloudBackedModelName(fleet.requiredModel)) {
+    return {
+      inferenceAttempted: false,
+      inferenceAvailable: false,
+      status: "rejected-cloud-backed-model",
+      missingDependency: "The configured Fleet model name is marked as cloud-backed. Select an installed local model instead.",
+    };
+  }
+  const worker = fleetModelWorker(fleet.requiredModel, "structured-output");
+  if (!worker) {
+    return {
+      inferenceAttempted: false,
+      inferenceAvailable: false,
+      status: "exact-fleet-model-worker-offline",
+      interface: "fleet-worker-outbound-model-only",
+      requiredModel: fleet.requiredModel,
+      timeoutMs: fleet.waitMs,
+      missingDependency: `No recent outbound Fleet worker heartbeat advertises exact local model ${fleet.requiredModel} with structured-output capability. Pair the approved Windows operator PC with the model-only worker script; retrieval remains separate and no public Ollama, firewall, router or external inference change is needed.`,
+    };
+  }
+  return {
+    inferenceAttempted: false,
+    inferenceAvailable: true,
+    status: "configured-fleet-model-worker",
+    interface: "fleet-worker-outbound-model-only",
+    endpoint: "fleet-worker-queue",
+    requiredModel: fleet.requiredModel,
+    workerId: worker.workerId,
+    pairingScope: worker.pairingScope || "operator-worker",
+    modelIdentifierSha256: crypto.createHash("sha256").update(fleet.requiredModel).digest("hex").slice(0, 12),
+    timeoutMs: fleet.waitMs,
+    missingDependency: "",
+  };
+}
+
+async function executeFleetModelPrompt(prompt, input, timeoutMs) {
+  const fleet = fleetInferenceConfig();
+  const requiredModel = fleet.requiredModel;
+  if (!requiredModel) throw new Error("exact Fleet model is not configured");
+  const worker = fleetModelWorker(requiredModel, "structured-output");
+  if (!worker) throw new Error(`exact Fleet model worker offline for ${requiredModel}; pairing required`);
+  const payload = {
+    system: "Return only valid JSON matching the requested schema. Never invent facts.",
+    messages: [{ role: "user", content: prompt }],
+    maxTokens: input.assessmentType === "paid" ? 1400 : (input.contributionKind === "decisionInsight" ? 320 : 700),
+    temperature: 0.1,
+    requiredModel,
+  };
+  const key = `mp-assessment:${crypto.createHash("sha256").update(JSON.stringify({ prompt, requiredModel, kind: input.contributionKind || narrowContributionKind(input), type: input.assessmentType || "" })).digest("hex").slice(0, 24)}`;
+  const access = createQueueAccess();
+  const enqueued = access.enqueue({
+    type: "mp-assessment-inference",
+    capability: "structured-output",
+    payload,
+    requiredModel,
+    priority: 15,
+    maxAttempts: 2,
+    fictional: input.fictional !== false,
+    idempotencyKey: key,
+  }).result.job;
+  const waited = await waitForQueueJob(enqueued.id, Math.min(timeoutMs, fleet.waitMs), 2000);
+  const job = waited.job || enqueued;
+  if (job.status !== "succeeded") {
+    const error = new Error(waited.timedOut ? `exact Fleet model ${requiredModel} timed out after ${Math.min(timeoutMs, fleet.waitMs)} ms; job remains queued safely` : `exact Fleet model job ${job.status}: ${job.error || "not completed"}`);
+    error.jobId = job.id;
+    error.timedOut = waited.timedOut;
+    throw error;
+  }
+  if (job.model !== requiredModel || job.result?.fallbackUsed === true) {
+    const error = new Error(`exact Fleet model ${requiredModel} was not used; silent substitution is rejected`);
+    error.jobId = job.id;
+    throw error;
+  }
+  const text = (Array.isArray(job.result?.content) ? job.result.content : []).map((block) => block?.text || "").join("\n").trim();
+  if (!text) {
+    const error = new Error("exact Fleet model returned no text content");
+    error.jobId = job.id;
+    throw error;
+  }
+  const latencyMs = Number.isFinite(Date.parse(job.completedAt || "")) && Number.isFinite(Date.parse(job.createdAt || "")) ? Math.max(0, Date.parse(job.completedAt) - Date.parse(job.createdAt)) : null;
+  return {
+    envelope: { ok: true, text, model: job.model, interface: "fleet-worker-outbound-model-only" },
+    telemetry: { queueJobId: job.id, workerId: job.workerId, queueLatencyMs: latencyMs, requestedModel: job.result?.requestedModel || requiredModel, fallbackUsed: false },
+  };
+}
+
 function modelInterfaceStatus() {
+  const fleetStatus = fleetModelInterfaceStatus();
+  if (fleetStatus) return fleetStatus;
   const config = configuredModel();
   if (!rawEndpointConfigured()) {
     return {
@@ -249,10 +363,18 @@ function adapterStatus() {
   const missingSkills = REQUIRED_SKILLS.filter((name) => !skills.some((skill) => skill.id === name));
   const runtimeExists = runtime && fs.existsSync(runtime);
   const localModel = modelInterfaceStatus();
+  const fleetExecutionConfigured = localModel.interface === "fleet-worker-outbound-model-only";
+  const modelExecutionConfigured = fleetExecutionConfigured || localModel.inferenceAvailable;
   return {
     adapter: "marketing-powerhouse",
-    mode: runtimeExists ? "local-runtime+skills" : localModel.inferenceAvailable ? "local-model+skills" : "instruction-guided-local",
-    status: runtimeExists ? "configured" : localModel.inferenceAvailable ? "skills-loaded-model-configured-unverified" : versions.exactVersionAvailable ? "skills-loaded-runtime-missing" : "skills-loaded-version-mismatch",
+    mode: runtimeExists ? "local-runtime+skills" : modelExecutionConfigured ? "local-model+skills" : "instruction-guided-local",
+    status: runtimeExists
+      ? "configured"
+      : localModel.inferenceAvailable
+        ? "skills-loaded-model-configured-unverified"
+        : versions.exactVersionAvailable
+          ? (fleetExecutionConfigured ? "skills-loaded-exact-model-worker-offline" : "skills-loaded-runtime-missing")
+          : "skills-loaded-version-mismatch",
     ...versions,
     pluginPath: plugin.root,
     runtimePath: runtimeExists ? runtime : "",
@@ -266,13 +388,17 @@ function adapterStatus() {
       ? `Plugin files loaded from ${plugin.root}; runtime configured at ${runtime}.`
       : plugin.kind === "bundle"
         ? "Authorized committed plugin instructions loaded from src/plugin-bundle.json; no executable Marketing Powerhouse runtime is configured, so workflow text is guidance rather than executed plugin inference."
-        : `Plugin instructions loaded from ${plugin.root}; no executable Marketing Powerhouse runtime is configured, so workflow text is guidance rather than executed plugin inference.`,
+        : fleetExecutionConfigured
+        ? `Plugin instructions loaded from ${plugin.root}; the package has no standalone executable runtime, so assessment execution is routed only through the exact outbound Fleet worker. Instructions alone are never treated as inference.`
+        : `Plugin instructions loaded from ${plugin.root}; no executable Marketing Powerhouse runtime or exact model execution path is configured, so workflow text is guidance rather than executed plugin inference.`,
     plainEnglish: versions.exactVersionAvailable
       ? runtimeExists
         ? "Marketing Powerhouse 0.9.22 files are present and a runtime is configured; a capabilities call still must succeed before live integration is claimed."
         : localModel.inferenceAvailable
-          ? "Marketing Powerhouse 0.9.22 skill files are loaded exactly and a loopback local model is configured, but inference remains unverified until a real validated local call succeeds."
-          : `Marketing Powerhouse 0.9.22 skill files are loaded exactly, but no verified loopback local model is configured; loaded instructions are guidance, not inference. ${localModel.missingDependency || ""}`
+          ? `Marketing Powerhouse 0.9.22 skill files are loaded exactly and the ${fleetExecutionConfigured ? "exact outbound Fleet model worker" : "loopback local model"} is configured, but inference remains unverified until a real validated call succeeds.`
+          : fleetExecutionConfigured
+            ? `Marketing Powerhouse 0.9.22 skill files are loaded exactly and the exact outbound Fleet execution path is configured, but the required worker is offline; loaded instructions are guidance, not inference. ${localModel.missingDependency || ""}`
+            : `Marketing Powerhouse 0.9.22 skill files are loaded exactly, but no verified loopback local model is configured; loaded instructions are guidance, not inference. ${localModel.missingDependency || ""}`
       : `Marketing Powerhouse files are present, but the package is ${versions.packageVersion}, not required ${EXPECTED_VERSION}. The app uses labeled local workflow guidance and does not claim exact integration.`,
   };
 }
@@ -312,7 +438,11 @@ function capabilities() {
         expectedVersion: status.expectedVersion,
         loadedSkills: status.loadedSkills,
         missingSkills: status.missingSkills,
-        inferenceExecution: "not executed — no executable assessment runtime or verified authorized free/local model interface configured",
+        inferenceExecution: status.modelInterface?.interface === "fleet-worker-outbound-model-only"
+          ? (status.modelInterface.inferenceAvailable
+            ? "not yet executed in this status check — exact outbound Fleet worker is connected; a real validated inference call is still required before output is claimed"
+            : "not executed — exact outbound Fleet execution path is configured but the required worker is offline")
+          : "not executed — no executable assessment runtime or verified authorized free/local model interface configured",
         modelInterface: status.modelInterface || modelInterfaceStatus(),
         supportedUtilities: status.supportedUtilities || [],
         localDeterministicSynthesis: true,
@@ -2340,7 +2470,8 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
     return { ok: false, status: "missing-required-skills", error: `Required skill instructions missing for local inference: ${missingSkills.join(", ")}`, modelInterface: modelStatus };
   }
   const started = new Date().toISOString();
-  const isChat = /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname);
+  const fleetMode = fleetInferenceConfig().enabled;
+  const isChat = !fleetMode && config.endpoint && /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname);
   const makeReview = (overrides = {}) => ({
     modelAttempted: true,
     modelExecuted: false,
@@ -2363,40 +2494,49 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const attemptStarted = Date.now();
     let envelope;
+    let parsedEnvelope = {};
     try {
       const prompt = contributionPrompt(input, skillTexts, retryFeedback);
-      const requestBody = JSON.stringify(isChat ? {
-        model: config.model,
-        messages: [
-          { role: "system", content: "Return only valid JSON matching the requested schema. Never invent facts." },
-          { role: "user", content: prompt },
-        ],
-        temperature: 0.1,
-        response_format: {
-          type: "json_schema",
-          json_schema: {
-            name: "marketing_powerhouse_assessment_editor",
-            strict: true,
-            schema: localContributionSchema(input),
+      let requestBody = "";
+      if (fleetMode) {
+        requestBody = prompt;
+        const fleetResult = await executeFleetModelPrompt(prompt, input, Math.min(timeoutMs, config.timeoutMs || timeoutMs));
+        envelope = fleetResult.envelope;
+        parsedEnvelope = { fleetQueue: fleetResult.telemetry };
+      } else {
+        requestBody = JSON.stringify(isChat ? {
+          model: config.model,
+          messages: [
+            { role: "system", content: "Return only valid JSON matching the requested schema. Never invent facts." },
+            { role: "user", content: prompt },
+          ],
+          temperature: 0.1,
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "marketing_powerhouse_assessment_editor",
+              strict: true,
+              schema: localContributionSchema(input),
+            },
           },
-        },
-      } : {
-        model: config.model,
-        prompt,
-        stream: false,
-        format: localContributionSchema(input),
-        options: { temperature: 0.1, num_ctx: 8192, num_predict: input.assessmentType === "paid" ? 1400 : (input.contributionKind === "decisionInsight" ? 260 : 700), seed: 42 },
-      });
-      const response = await postJson(config.endpoint, requestBody, Math.min(timeoutMs, config.timeoutMs));
-      const text = response.text;
-      if (response.status < 200 || response.status >= 300) throw new Error(`local model endpoint returned HTTP ${response.status}: ${text.slice(0, 240)}`);
-      const parsedEnvelope = JSON.parse(text);
-      envelope = {
-        ok: true,
-        text: isChat ? parsedEnvelope.choices?.[0]?.message?.content : parsedEnvelope.response,
-        model: parsedEnvelope.model || config.model,
-        interface: isChat ? "local-openai-compatible-chat" : "local-ollama-generate",
-      };
+        } : {
+          model: config.model,
+          prompt,
+          stream: false,
+          format: localContributionSchema(input),
+          options: { temperature: 0.1, num_ctx: 8192, num_predict: input.assessmentType === "paid" ? 1400 : (input.contributionKind === "decisionInsight" ? 260 : 700), seed: 42 },
+        });
+        const response = await postJson(config.endpoint, requestBody, Math.min(timeoutMs, config.timeoutMs));
+        const text = response.text;
+        if (response.status < 200 || response.status >= 300) throw new Error(`local model endpoint returned HTTP ${response.status}: ${text.slice(0, 240)}`);
+        parsedEnvelope = JSON.parse(text);
+        envelope = {
+          ok: true,
+          text: isChat ? parsedEnvelope.choices?.[0]?.message?.content : parsedEnvelope.response,
+          model: parsedEnvelope.model || config.model,
+          interface: isChat ? "local-openai-compatible-chat" : "local-ollama-generate",
+        };
+      }
       attemptTelemetry.push({
         attempt,
         latencyMs: Date.now() - attemptStarted,
@@ -2404,6 +2544,10 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         tokensOut: parsedEnvelope.eval_count ?? null,
         stopReason: parsedEnvelope.done_reason || parsedEnvelope.choices?.[0]?.finish_reason || "",
         loadMs: parsedEnvelope.load_duration ? Math.round(parsedEnvelope.load_duration / 1000000) : null,
+        queueJobId: parsedEnvelope.fleetQueue?.queueJobId || "",
+        workerId: parsedEnvelope.fleetQueue?.workerId || "",
+        requestedModel: parsedEnvelope.fleetQueue?.requestedModel || "",
+        fallbackUsed: parsedEnvelope.fleetQueue?.fallbackUsed === true,
         requestSha256: crypto.createHash("sha256").update(requestBody).digest("hex").slice(0, 16),
         responseSha256: crypto.createHash("sha256").update(String(envelope.text || "")).digest("hex").slice(0, 16),
       });
@@ -2490,7 +2634,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
       after: actualUse ? beforeAfter.after : null,
       contribution: {
         kind,
-        source: extraction.modelChoice ? "loopback local model constrained choice rendered server-side" : "loopback local model narrow contribution",
+        source: extraction.modelChoice ? `${fleetMode ? "exact fleet worker" : "loopback local model"} constrained choice rendered server-side` : `${fleetMode ? "exact fleet worker" : "loopback local model"} narrow contribution`,
         attempted: true,
         executed: true,
         validated: errors.length === 0,
@@ -2531,24 +2675,27 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         workflowCoverage: "protected deterministic MP baseline",
         evidenceFindings: "protected evidence excerpts",
         recommendations: input.consultingBaseline?.intakeOnly ? "synthesized from validated narrow intake contribution" : "protected evidence-backed baseline",
-        [kind]: errors.length === 0 ? (noImprovementOutcome ? "explicit no-improvement outcome; baseline retained" : "validated loopback model contribution") : "fallback not used",
+        [kind]: errors.length === 0 ? (noImprovementOutcome ? "explicit no-improvement outcome; baseline retained" : `validated ${fleetMode ? "exact fleet worker" : "loopback model"} contribution`) : "fallback not used",
       },
     });
     if (firstAttemptErrors.length) qualityReview.firstAttemptErrors = firstAttemptErrors;
     if (!errors.length) {
       return {
         ok: true,
-        status: "local-model-inference-executed",
+        status: fleetMode ? "fleet-model-inference-executed" : "local-model-inference-executed",
         output: normalizedInferenceOutput(contributionValidation.merged, input, envelope, status, qualityReview),
         validation: { valid: true, errors: [] },
-        modelInterface: { ...modelStatus, inferenceAttempted: true, status: "executed-local-loopback-model" },
+        modelInterface: { ...modelStatus, inferenceAttempted: true, status: fleetMode ? "executed-exact-fleet-model" : "executed-local-loopback-model" },
         qualityReview,
         provenance: {
-          mode: "local-model-loopback",
+          mode: fleetMode ? "exact-fleet-worker-model" : "local-model-loopback",
           started,
           completedAt: new Date().toISOString(),
-          endpoint: "loopback endpoint (redacted)",
+          endpoint: fleetMode ? "outbound fleet worker queue" : "loopback endpoint (redacted)",
+          model: String(envelope.model || config.model),
           modelIdentifierSha256: crypto.createHash("sha256").update(String(envelope.model || config.model)).digest("hex").slice(0, 12),
+          queueJobId: parsedEnvelope.fleetQueue?.queueJobId || "",
+          queueLatencyMs: parsedEnvelope.fleetQueue?.queueLatencyMs || null,
           skillsUsed: REQUIRED_SKILLS,
           evidenceIds: (input.evidence || []).map((item) => item.id).filter(Boolean).slice(0, 80),
         },
@@ -2755,9 +2902,32 @@ async function checkModelConnection(timeoutMs = 60000) {
     return { ok: false, status: modelStatus.status, error: modelStatus.missingDependency, modelInterface: modelStatus };
   }
   const config = configuredModel();
-  const isChat = /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname);
+  const fleetMode = fleetInferenceConfig().enabled;
+  const isChat = !fleetMode && config.endpoint && /\/chat\/completions\/?$/.test(new URL(config.endpoint).pathname);
   const started = new Date().toISOString();
   try {
+    if (fleetMode) {
+      const probe = await executeFleetModelPrompt("Connection check only. Return only the JSON object {\"ok\":true}.", { assessmentType: "complimentary", contributionKind: "decisionInsight", evidence: [], fictional: true }, Math.min(timeoutMs, fleetInferenceConfig().waitMs));
+      if (!probe.envelope.text.trim()) throw new Error("exact Fleet model connection check returned no text content");
+      return {
+        ok: true,
+        status: "fleet-model-connection-ok",
+        detail: `Exact outbound Fleet worker answered a benign check with ${fleetInferenceConfig().requiredModel}; no client evidence was sent and assessment output still must pass validation.`,
+        modelInterface: { ...modelStatus, inferenceAttempted: true, status: "connection-check-ok" },
+        provenance: {
+          mode: "fleet-worker-connection-check",
+          started,
+          completedAt: new Date().toISOString(),
+          endpoint: "outbound fleet worker queue",
+          model: probe.envelope.model,
+          queueJobId: probe.telemetry.queueJobId,
+          latencyMs: probe.telemetry.queueLatencyMs,
+          privateDataTransmitted: false,
+          externalInference: false,
+          paidApi: false,
+        },
+      };
+    }
     const requestBody = JSON.stringify(isChat ? {
       model: config.model,
       messages: [{ role: "user", content: "Connection check only. Reply with the JSON object {\"ok\":true}." }],
