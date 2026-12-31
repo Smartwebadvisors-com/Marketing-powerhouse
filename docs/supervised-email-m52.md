@@ -21,7 +21,7 @@ $env:MP_OUTREACH_SENDER_NAME="Larry"
 $env:MP_OUTREACH_EVENT_TOKEN="<long-random-test-token>"
 ```
 
-Optional authentication uses `MP_OUTREACH_SMTP_USERNAME` and `MP_OUTREACH_SMTP_PASSWORD`; the password remains server-only and is never written to workspace data. For a private pilot, a non-loopback/public SMTP host fails closed. `MP_OUTREACH_LIVE_TRANSPORT_ENABLED=1` exists only as a separate future gate and does not authorize live use by itself. Live public discovery likewise requires the server-side `MP_LIVE_DISCOVERY_ENABLED=1` switch in addition to the exact activation attestation, territory approval, operator approval and source permissions; it is off in this milestone.
+Optional authentication uses `MP_OUTREACH_SMTP_USERNAME` and `MP_OUTREACH_SMTP_PASSWORD`; AUTH PLAIN or AUTH LOGIN is selected from server capabilities. The password remains server-only and is never written to workspace data. `MP_OUTREACH_KILL_SWITCH=1` is an emergency server-side stop that blocks even fully configured delivery. For a private pilot, a non-loopback/public SMTP host fails closed. `MP_OUTREACH_LIVE_TRANSPORT_ENABLED=1` exists only as a separate future gate and does not authorize live use by itself. Live public discovery likewise requires the server-side `MP_LIVE_DISCOVERY_ENABLED=1` switch and worker-side `MP_ALLOW_LIVE_PROSPECT_RETRIEVAL=1` in addition to the exact activation attestation, territory approval, operator approval and source permissions; both are off in this milestone.
 
 ## Verification and dispatch controls
 
@@ -55,7 +55,7 @@ These are hypotheses only. The button does not approve sources, confirm permissi
 2. Copy fictional demo data or use a new disposable `BIZDEV_DATA_PATH`; never use real prospect data.
 3. Run an isolated local SMTP sink on `127.0.0.1` (the automated tests use a test-only sink; do not use a real mailbox provider).
 4. Set the server variables above plus `MP_PRIVATE_PILOT=1`, `STUDIO_PASSWORD`, `BIZDEV_DATA_PATH` and `FLEET_AI_QUEUE_PATH`.
-5. Run `npm ci`, `npm test -- --watchAll=false --runInBand`, `npm run smoke:bizdev`, `npm run verify:m52`, `npm run build`, then `node server.js`.
+5. Run `npm ci`, `npm test -- --watchAll=false --runInBand`, `npm run smoke:bizdev`, `npm run verify:m52`, `npm run verify:m53`, `npm run build`, then `node server.js`.
 6. In the browser confirm visible environment/version/build identity, discovery default-off state, pilot setup, evidence review path, generic versus explicit reply behavior, SMTP verification, exact-copy delivery to the isolated sink, duplicate blocking, opt-out suppression and zero external delivery.
 
 ## Still unverified live dependencies
