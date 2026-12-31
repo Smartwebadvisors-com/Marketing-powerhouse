@@ -564,7 +564,8 @@ export default function BusinessDevelopment() {
           serverRevision = Math.max(1, Number(next.revision) || 1);
           status = "Connected";
           synced = true;
-          if (cached && Array.isArray(cached.organizations)) next = mergeWorkspaceStates(next, cached);
+          const cacheMayMerge = cached && Array.isArray(cached.organizations) && (next.storageMode !== "live" || cached.mode !== "demo");
+          if (cacheMayMerge) next = mergeWorkspaceStates(next, cached);
         }
       } catch {
         next = null;
@@ -573,7 +574,7 @@ export default function BusinessDevelopment() {
         next = cached || seedDemoState();
         status = next.mode === "demo" ? "Demo" : "Manual";
       }
-      if (!next.organizations.length) next = seedDemoState();
+      if (!next.organizations.length && (!synced || next.storageMode === "demo" || next.storageMode === undefined)) next = seedDemoState();
       if (!cancelled) {
         setServerSynced(synced);
         syncRef.current = synced;

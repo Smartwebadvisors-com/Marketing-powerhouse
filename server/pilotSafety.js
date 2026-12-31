@@ -16,6 +16,7 @@ function mountPilotSafety(app) {
     const requestPath = String(req.path || "").replace(/\/+$/, "").toLowerCase();
     if (requestPath === "/api/public/review-request") return blocked(res, "Public intake");
     if (requestPath === "/api/bizdev/research") return blocked(res, "External website research");
+    if (requestPath === "/api/prospects/hunt") return blocked(res, "Live prospect collection");
     if (requestPath === "/api/search") return blocked(res, "Live fleet search");
     if (requestPath === "/api/search/status") return blocked(res, "Live fleet search status probing");
     if (requestPath === "/api/ghl/status") return blocked(res, "Live GoHighLevel status probing");

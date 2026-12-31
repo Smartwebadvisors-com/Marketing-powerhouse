@@ -19,6 +19,7 @@ const { mountProspectHunter } = require('./server/prospectHunter');
 const { mountDemoFixtures } = require('./server/demoFixtures');
 const app = express();
 const PORT = process.env.PORT || 3001;
+const HOST = process.env.HOST || "0.0.0.0";
 
 app.set('trust proxy', 1);
 mountHealth(app);
@@ -47,6 +48,6 @@ app.use((req, res) => {
   res.sendFile(path.join(__dirname, 'build', 'index.html'));
 });
 
-app.listen(PORT, () => {
-  console.log(`Marketing Powerhouse running on port ${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`Marketing Powerhouse running on port ${PORT} (${HOST})`);
 });

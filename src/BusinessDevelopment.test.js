@@ -94,6 +94,23 @@ test('shows the evidence source URL and pause disables prospect actions', async 
   }
 });
 
+
+test('live server storage starts empty without seeding or merging demo records', async () => {
+  const liveState = { ...seedDemoState(), mode: 'manual', organizations: [], contacts: [], evidence: [], storageMode: 'live' };
+  global.fetch = jest.fn((url, options = {}) => {
+    if (String(url).includes('/api/bizdev') && (!options.method || options.method === 'GET')) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => liveState });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => liveState });
+  });
+  localStorage.setItem('mp.bizdev.demo', JSON.stringify(seedDemoState()));
+  render(<BusinessDevelopment />);
+  expect(await screen.findByRole('heading', { name: /review queue/i })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText('Solid Rock Contracting')).not.toBeInTheDocument());
+  expect(screen.queryByText(/Demo mode: every business uses fictional/i)).not.toBeInTheDocument();
+  expect(global.fetch.mock.calls.some(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT')).toBe(false);
+});
+
 test('server-connected records sync to the API without exposure in the offline demo cache', async () => {
   const serverState = { ...seedDemoState(), mode: 'manual' };
   global.fetch = jest.fn((url, options = {}) => {

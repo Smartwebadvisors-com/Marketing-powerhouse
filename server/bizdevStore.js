@@ -37,7 +37,7 @@ function emptyState() {
   return {
     version: VERSION,
     revision: 1,
-    mode: "demo",
+    mode: storageMode() === "demo" ? "demo" : "manual",
     paused: false,
     pausedAt: "",
     setupComplete: false,
@@ -659,7 +659,7 @@ function mountBizdev(app) {
   app.use("/api/bizdev", requireBizdevAuth);
 
   app.get("/api/bizdev", (req, res) => {
-    res.json(readStore().workspaces.operator);
+    res.json({ ...readStore().workspaces.operator, storageMode: storageMode() });
   });
 
   app.put("/api/bizdev", express.json({ limit: "25mb" }), (req, res) => {

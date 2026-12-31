@@ -41,6 +41,7 @@ describe("private pilot external-access safeguards", () => {
     mountPilotSafety(app);
     app.post("/api/public/review-request", express.json(), (req, res) => res.json({ live: true }));
     app.post("/api/bizdev/research", express.json(), (req, res) => res.json({ live: true }));
+    app.post("/api/prospects/hunt", express.json(), (req, res) => res.json({ live: true }));
     app.get("/api/search", (req, res) => res.json({ live: true }));
     app.post("/api/clients/client1/audit", express.json(), (req, res) => res.json({ live: true }));
     app.post("/api/ghl/publish", express.json(), (req, res) => res.json({ dryRunAccepted: true }));
@@ -49,6 +50,7 @@ describe("private pilot external-access safeguards", () => {
     for (const [method, route] of [
       ["POST", "/api/public/review-request"],
       ["POST", "/api/bizdev/research"],
+      ["POST", "/api/prospects/hunt"],
       ["GET", "/api/search?q=example.test"],
       ["POST", "/api/clients/client1/audit"],
     ]) {

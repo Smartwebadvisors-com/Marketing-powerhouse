@@ -54,6 +54,7 @@ async function runWorker(root, serverPort, modelPort, workerToken) {
     FLEET_AI_WORKER_ID: "m54-fixture-worker",
     FLEET_AI_QUEUE_PATH: path.join(root, "fleet-ai-queue.json"),
     MP_PRIVATE_PILOT: "1",
+    MP_BIZDEV_FIXTURES_ENABLED: "1",
     FLEET_AI_WORKER_VERBOSE: "1",
   };
   return new Promise((resolve) => {
@@ -107,6 +108,7 @@ async function main() {
     STUDIO_AUTH_REQUIRED: "1",
     FLEET_AI_WORKER_TOKEN: workerToken,
     MP_PRIVATE_PILOT: "1",
+    MP_BIZDEV_FIXTURES_ENABLED: "1",
   };
   delete env.MP_ALLOW_LIVE_PROSPECT_RETRIEVAL;
   delete env.MP_LIVE_DISCOVERY_ENABLED;

@@ -26,16 +26,20 @@ function directoryCsv(base) {
   return ["name,industry,servicearea,website,email,fact,implication,ownerquestion,observedat", ...rows.map((row) => row.map(escape).join(","))].join("\n");
 }
 
+function fixturesEnabled() {
+  return privatePilotEnabled() && process.env.MP_BIZDEV_FIXTURES_ENABLED === "1";
+}
+
 function mountDemoFixtures(app) {
   app.use("/api/bizdev-fixtures", (req, res, next) => {
-    if (!privatePilotEnabled()) {
-      res.status(404).json({ error: "Fictional fixtures are disabled outside the private pilot." });
+    if (!fixturesEnabled()) {
+      res.status(404).json({ error: "Fictional fixtures are disabled. Set MP_BIZDEV_FIXTURES_ENABLED=1 only for isolated private verification." });
       return;
     }
     next();
   });
   app.get("/robots.txt", (req, res, next) => {
-    if (!privatePilotEnabled()) return next();
+    if (!fixturesEnabled()) return next();
     res.type("text/plain").send("User-agent: *\nDisallow:\n");
   });
   app.get("/api/bizdev-fixtures/allentown/directory.csv", (req, res) => {
