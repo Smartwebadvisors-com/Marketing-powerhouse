@@ -44,6 +44,7 @@ const meta = {
   environment,
   builtAt: new Date().toISOString(),
   expectedReleaseUrl: EXPECTED_RELEASE_URL,
+  releaseTargetMode: target.configured ? "configured-larry-target" : "review-build-only",
   releaseTargetCheck: target,
   publishingPerformed: false,
 };
