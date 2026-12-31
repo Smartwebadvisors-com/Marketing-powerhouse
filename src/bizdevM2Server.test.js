@@ -55,7 +55,7 @@ describe("milestone 2 server boundaries", () => {
   const originalPassword = process.env.STUDIO_PASSWORD;
   const originalData = process.env.BIZDEV_DATA_PATH;
   const originalRequired = process.env.STUDIO_AUTH_REQUIRED;
-  const envKeys = ["BGA_RUNTIME_PATH", "BGA_PLUGIN_PATH", "BGA_DISABLE_DISCOVERY", "MP_PLUGIN_PATH", "MP_RUNTIME_PATH", "MP_DISABLE_DISCOVERY", "MP_MODEL_ENDPOINT", "MP_MODEL_NAME", "MP_MODEL_TIMEOUT_MS"];
+  const envKeys = ["BGA_RUNTIME_PATH", "BGA_PLUGIN_PATH", "BGA_DISABLE_DISCOVERY", "MP_PLUGIN_PATH", "MP_RUNTIME_PATH", "MP_DISABLE_DISCOVERY", "MP_MODEL_ENDPOINT", "MP_MODEL_NAME", "MP_MODEL_TIMEOUT_MS", "MP_FLEET_INFERENCE_ENABLED", "MP_FLEET_REQUIRED_MODEL", "MP_FLEET_INFERENCE_WAIT_MS", "FLEET_AI_QUEUE_PATH"];
   const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   let server;
   let dataFile;

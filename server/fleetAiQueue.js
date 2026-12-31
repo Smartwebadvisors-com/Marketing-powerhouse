@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { reviewAiOutput } = require("./aiOutputQuality");
+const fleetDevices = require("./fleetDevices");
 const express = require("express");
 
 const QUEUE_VERSION = 1;
@@ -77,6 +78,7 @@ function sanitizeJob(input) {
     result: src.result && typeof src.result === "object" ? src.result : null,
     route: src.route && typeof src.route === "object" ? src.route : null,
     model: compact(src.model),
+    requiredModel: compact(src.requiredModel),
     scheduleId: compact(src.scheduleId),
     fictional: src.fictional !== false,
     externalProvider: false,
@@ -122,6 +124,8 @@ function sanitizeQueue(input) {
       timeoutMs: intInRange(worker.timeoutMs, 120000, 1000, 180000),
       retryLimit: intInRange(worker.retryLimit, 2, 0, 5),
       modelError: compact(worker.modelError),
+      pairingScope: compact(worker.pairingScope),
+      deviceId: compact(worker.deviceId),
       privateNetwork: worker.privateNetwork !== false,
       publicInferencePortExposed: Boolean(worker.publicInferencePortExposed),
     })).filter((worker) => worker.workerId).slice(0, 100),
@@ -218,6 +222,7 @@ function enqueueJob(store, input = {}, now = new Date().toISOString()) {
     updatedAt: now,
     scheduleId: input.scheduleId,
     fictional: input.fictional !== false,
+    requiredModel: compact(input.requiredModel || payload.requiredModel),
   });
   store.jobs.unshift(job);
   audit(store, "job-enqueued", { jobId: job.id, idempotencyKey: effectiveKey, capability }, now);
@@ -245,6 +250,8 @@ function workerRegistration(workerInput = {}, now = new Date().toISOString(), ex
     timeoutMs: intInRange(workerInput.timeoutMs, 120000, 1000, 180000),
     retryLimit: intInRange(workerInput.retryLimit, 2, 0, 5),
     modelError: compact(workerInput.modelError),
+    pairingScope: compact(workerInput.pairingScope),
+    deviceId: compact(workerInput.deviceId),
     privateNetwork: workerInput.privateNetwork !== false,
     publicInferencePortExposed: Boolean(workerInput.publicInferencePortExposed),
   };
@@ -282,7 +289,7 @@ function leaseJob(store, workerInput = {}, now = new Date().toISOString(), lease
   const nowMs = Date.parse(now);
   const requestedJobId = compact(workerInput.jobId);
   const job = store.jobs
-    .filter((item) => item.status === "queued" && (!requestedJobId || item.id === requestedJobId) && capabilities.has(item.capability) && (!item.retryAt || Date.parse(item.retryAt) <= nowMs))
+    .filter((item) => item.status === "queued" && (!requestedJobId || item.id === requestedJobId) && capabilities.has(item.capability) && (!item.requiredModel || (Array.isArray(worker.models) && worker.models.includes(item.requiredModel))) && (!item.retryAt || Date.parse(item.retryAt) <= nowMs))
     .sort((a, b) => b.priority - a.priority || Date.parse(a.createdAt) - Date.parse(b.createdAt))[0];
   if (!job) return null;
   job.status = "leased";
@@ -315,6 +322,14 @@ function completeJob(store, completion = {}, now = new Date().toISOString()) {
   if (!job.leaseToken || job.leaseToken !== compact(completion.leaseToken) || job.workerId !== compact(completion.workerId)) {
     audit(store, "job-completion-rejected", { jobId: job.id, workerId: compact(completion.workerId) }, now);
     return { ok: false, status: 409, error: "Fleet AI job lease is no longer valid." };
+  }
+  if (job.requiredModel && compact(completion.model) !== job.requiredModel) {
+    audit(store, "job-completion-rejected", { jobId: job.id, workerId: compact(completion.workerId) }, now);
+    return { ok: false, status: 422, error: `exact model required: ${job.requiredModel}` };
+  }
+  if (job.requiredModel && completion.result && completion.result.fallbackUsed === true) {
+    audit(store, "job-completion-rejected", { jobId: job.id, workerId: compact(completion.workerId) }, now);
+    return { ok: false, status: 422, error: `fallback substitution is not allowed for exact model ${job.requiredModel}` };
   }
   job.leaseToken = "";
   job.leaseExpiresAt = "";
@@ -454,13 +469,26 @@ function workerToken() {
   return compact(process.env.FLEET_AI_WORKER_TOKEN);
 }
 
-function workerAuthorized(req) {
+function workerAuthorization(req, workerId = "") {
   const expected = workerToken();
-  if (!expected) return false;
   const header = String(req.headers.authorization || "");
-  const wanted = `Bearer ${expected}`;
-  if (header.length !== wanted.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(header), Buffer.from(wanted));
+  if (expected) {
+    const wanted = `Bearer ${expected}`;
+    if (header.length === wanted.length && crypto.timingSafeEqual(Buffer.from(header), Buffer.from(wanted))) {
+      return { type: "operator-worker-token", scope: "operator", capabilities: [] };
+    }
+  }
+  return fleetDevices.authorizeBearer(req, workerId);
+}
+
+function scopedWorkerRegistration(body, authorization) {
+  const registration = { ...(body || {}) };
+  if (authorization?.scope === "model-only") {
+    registration.capabilities = (Array.isArray(registration.capabilities) ? registration.capabilities : []).filter((capability) => fleetDevices.MODEL_ONLY_CAPABILITIES.includes(capability));
+    registration.pairingScope = "model-only";
+    registration.deviceId = authorization.deviceId;
+  }
+  return registration;
 }
 
 function createQueueAccess(file = queuePath()) {
@@ -537,12 +565,42 @@ function mountFleetAi(app, { policyStatus = () => ({}) } = {}) {
     const { payload, leaseToken, ...safeJob } = job;
     res.json({ job: safeJob });
   });
+  app.post("/api/fleet-ai/pairing-codes", express.json({ limit: "20kb" }), (req, res) => {
+    const result = fleetDevices.createPairingCode(req.body || {});
+    res.status(201).json({
+      code: result.code,
+      pairing: result.pairing,
+      scope: "model-only",
+      instructions: "Use once on the approved Windows operator PC within the expiry window. The exchanged device token is never stored by the server in plaintext and can be revoked by device ID.",
+    });
+  });
+
+  app.get("/api/fleet-ai/devices", (req, res) => {
+    res.json({ devices: fleetDevices.publicDevices(), modelOnlyCapabilities: fleetDevices.MODEL_ONLY_CAPABILITIES });
+  });
+
+  app.post("/api/fleet-ai/devices/revoke", express.json({ limit: "20kb" }), (req, res) => {
+    const revoked = fleetDevices.revokeDevice(req.body?.deviceId || req.body?.workerId || "");
+    res.status(revoked ? 200 : 404).json({ revoked });
+  });
+
+  app.post("/api/fleet-ai/worker/pair", express.json({ limit: "20kb" }), (req, res) => {
+    const result = fleetDevices.exchangePairingCode(req.body || {});
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ ok: true, token: result.token, device: result.device, capabilities: result.capabilities, scope: "model-only" });
+  });
+
   app.post("/api/fleet-ai/worker/heartbeat", express.json({ limit: "100kb" }), (req, res) => {
-    if (!workerAuthorized(req)) {
+    const authorization = workerAuthorization(req, req.body?.workerId || "");
+    if (!authorization) {
       res.status(401).json({ error: "Fleet AI worker authentication failed." });
       return;
     }
-    const { result } = access().mutate((store) => upsertWorkerHeartbeat(store, req.body || {}, nowIso()));
+    const registration = scopedWorkerRegistration(req.body || {}, authorization);
+    const { result } = access().mutate((store) => upsertWorkerHeartbeat(store, registration, nowIso()));
     if (!result) {
       res.status(400).json({ error: "workerId is required." });
       return;
@@ -551,21 +609,29 @@ function mountFleetAi(app, { policyStatus = () => ({}) } = {}) {
   });
 
   app.post("/api/fleet-ai/worker/poll", express.json({ limit: "100kb" }), (req, res) => {
-    if (!workerAuthorized(req)) {
+    const authorization = workerAuthorization(req, req.body?.workerId || "");
+    if (!authorization) {
       res.status(401).json({ error: "Fleet AI worker authentication failed." });
       return;
     }
+    const registration = scopedWorkerRegistration(req.body || {}, authorization);
     const leaseMs = intInRange((req.body || {}).leaseMs, 120000, 10000, 600000);
-    const { result } = access().lease(req.body || {}, nowIso(), leaseMs);
+    const { result } = access().lease(registration, nowIso(), leaseMs);
     res.json({ job: result || null });
   });
   app.post("/api/fleet-ai/worker/complete", express.json({ limit: "2mb" }), (req, res) => {
     if (process.env.FLEET_AI_DEBUG === "1") console.error(`fleet-complete received job=${req.body?.jobId} bytes=${JSON.stringify(req.body || {}).length}`);
-    if (!workerAuthorized(req)) {
+    const authorization = workerAuthorization(req, req.body?.workerId || "");
+    if (!authorization) {
       res.status(401).json({ error: "Fleet AI worker authentication failed." });
       return;
     }
-    const { result } = access().complete(req.body || {});
+    const completionInput = { ...(req.body || {}) };
+    if (authorization.scope === "model-only" && completionInput.model === "deterministic-no-model") {
+      res.status(403).json({ error: "model-only paired workers cannot complete deterministic retrieval jobs." });
+      return;
+    }
+    const { result } = access().complete(completionInput);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
@@ -573,6 +639,31 @@ function mountFleetAi(app, { policyStatus = () => ({}) } = {}) {
     if (process.env.FLEET_AI_DEBUG === "1") console.error(`fleet-complete response job=${result.job.id} status=${result.job.status}`);
     res.json({ ok: true, job: { id: result.job.id, status: result.job.status } });
   });
+}
+
+function findRecentModelWorker(store, model, capabilities = [], maxAgeMs = 90000, nowMs = Date.now()) {
+  const wantedModel = compact(model);
+  if (!wantedModel) return null;
+  const required = new Set((Array.isArray(capabilities) ? capabilities : []).map(compact).filter(Boolean));
+  return (store.workers || []).find((worker) => {
+    if (!(Array.isArray(worker.models) && worker.models.includes(wantedModel))) return false;
+    if (required.size && ![...required].every((capability) => (worker.capabilities || []).includes(capability))) return false;
+    if (worker.publicInferencePortExposed) return false;
+    const seen = Date.parse(worker.lastSeenAt || "");
+    return Number.isFinite(seen) && nowMs - seen <= maxAgeMs;
+  }) || null;
+}
+
+async function waitForQueueJob(jobId, timeoutMs = 180000, intervalMs = 2000, file = queuePath()) {
+  const started = Date.now();
+  const id = compact(jobId);
+  for (;;) {
+    const job = readQueue(file).jobs.find((item) => item.id === id);
+    if (!job) return { status: "missing", job: null, timedOut: false };
+    if (!ACTIVE_STATUSES.has(job.status)) return { status: job.status, job, timedOut: false };
+    if (Date.now() - started >= timeoutMs) return { status: job.status, job, timedOut: true };
+    await new Promise((resolve) => setTimeout(resolve, Math.max(250, Math.min(10000, intervalMs))));
+  }
 }
 
 module.exports = {
@@ -588,6 +679,8 @@ module.exports = {
   configureSchedule,
   upsertWorkerHeartbeat,
   publicQueueStatus,
+  findRecentModelWorker,
+  waitForQueueJob,
   createQueueAccess,
   mountFleetAi,
   idempotencyKeyFor,

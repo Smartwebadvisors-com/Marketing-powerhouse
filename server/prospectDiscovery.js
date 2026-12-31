@@ -3,7 +3,7 @@ const core = require("../src/prospectSourcesCore.mjs");
 const qualification = require("../src/prospectQualification.mjs");
 const shortlistCore = require("../src/prospectShortlistCore.mjs");
 const { outputText } = require("./aiOutputQuality");
-const { createQueueAccess } = require("./fleetAiQueue");
+const { createQueueAccess, findRecentModelWorker, waitForQueueJob } = require("./fleetAiQueue");
 const { privatePilotEnabled } = require("./zeroAiPolicy");
 
 const LIVE_ACTIVATION_PHRASE = "I authorize live permitted source retrieval";
@@ -613,9 +613,18 @@ function manualUrlCandidate(source, config, now) {
   };
 }
 
+function requiredFleetModel() {
+  return String(process.env.MP_FLEET_REQUIRED_MODEL || "").trim();
+}
+
+function fleetInferenceWaitMs() {
+  return Math.max(30000, Math.min(300000, Number(process.env.MP_FLEET_INFERENCE_WAIT_MS) || 180000));
+}
+
 function prospectEnrichmentInputHash(rows, now) {
   return crypto.createHash("sha256").update(JSON.stringify({
     date: String(now).slice(0, 10),
+    requiredModel: requiredFleetModel(),
     rows: rows.map((row) => ({ key: row.key, action: row.nextActionKey, observation: row.verifiedObservation, sourceDate: row.sourceDate })),
   })).digest("hex").slice(0, 24);
 }
@@ -630,6 +639,7 @@ function prospectEnrichmentPayload(rows) {
     }],
     maxTokens: 180,
     temperature: 0.1,
+    requiredModel: requiredFleetModel(),
   };
 }
 
@@ -658,6 +668,7 @@ function resolveProspectShortlist(rows, now = new Date().toISOString(), options 
         type: "prospect-shortlist-enrichment",
         capability: "structured-output",
         payload: prospectEnrichmentPayload(deterministic.rows),
+        requiredModel: requiredFleetModel(),
         priority: 20,
         maxAttempts: 2,
         fictional: privatePilotEnabled(),
@@ -825,7 +836,15 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
   const allDedupedRows = dedupeEvaluatedPreviewRows(rows);
   const dedupedRows = allDedupedRows.slice(0, scopedPilotLiveAuthorized(config) ? 3 : rows.length || undefined);
   const repeatedRows = allDedupedRows.filter((row) => row.seenInPreviousPreview).map((row) => ({ key: row.key, name: row.name, researchPriorityScore: row.researchPriorityScore, previousPreview: row.previousPreview, includedInTopRows: dedupedRows.some((item) => item.key === row.key) }));
-  const resolvedShortlist = resolveProspectShortlist(dedupedRows, now);
+  let resolvedShortlist = resolveProspectShortlist(dedupedRows, now);
+  const requiredModel = requiredFleetModel();
+  if (requiredModel && resolvedShortlist.enrichmentJob && ["queued", "leased"].includes(resolvedShortlist.enrichmentJob.status)) {
+    const exactWorker = findRecentModelWorker(createQueueAccess().read(), requiredModel, ["structured-output"], 90000);
+    if (exactWorker) {
+      await waitForQueueJob(resolvedShortlist.enrichmentJob.id, fleetInferenceWaitMs(), 2000);
+      resolvedShortlist = resolveProspectShortlist(dedupedRows, now);
+    }
+  }
   return {
     ok: true,
     errors: [],

@@ -129,6 +129,41 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
     }
   };
 
+  const [pairing, setPairing] = useState(null);
+  const [pairingError, setPairingError] = useState("");
+  const [pairedDevices, setPairedDevices] = useState([]);
+  const loadPairedDevices = async () => {
+    if (typeof fetch !== "function") return;
+    try {
+      const res = await fetch("/api/fleet-ai/devices");
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) setPairedDevices(Array.isArray(data.devices) ? data.devices : []);
+    } catch {}
+  };
+  useEffect(() => { loadPairedDevices(); }, []);
+  const createPairingCode = async () => {
+    setPairingError("");
+    try {
+      const res = await fetch("/api/fleet-ai/pairing-codes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "Larry Windows qwen2.5:14b loopback Ollama", ttlMs: 15 * 60 * 1000 }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `pairing failed with HTTP ${res.status}`);
+      setPairing(data);
+    } catch (error) {
+      setPairingError(error.message || "pairing failed");
+    }
+  };
+  const revokePairedDevice = async (deviceId) => {
+    try {
+      await fetch("/api/fleet-ai/devices/revoke", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deviceId }) });
+    } finally {
+      loadPairedDevices();
+    }
+  };
+
   const items = [
     {
       key: "text",
@@ -231,6 +266,22 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
         ) : null}
         <button
           type="button"
+          data-testid="fleet-pairing-create"
+          onClick={createPairingCode}
+          style={{
+            background: "transparent",
+            color: COLORS.teal,
+            border: `1px solid ${COLORS.teal}`,
+            borderRadius: 8,
+            padding: "6px 12px",
+            fontSize: 12,
+            cursor: "pointer",
+          }}
+        >
+          Pair Windows 14B
+        </button>
+        <button
+          type="button"
           onClick={() => onRefresh && onRefresh(true)}
           disabled={loading}
           style={{
@@ -246,6 +297,31 @@ export function IntegrationsStatusBar({ integrations, loading, onRefresh, onNavi
           {loading ? "Checking…" : "Refresh Status"}
         </button>
       </div>
+      {pairing || pairingError || pairedDevices.length ? (
+        <div data-testid="fleet-pairing-panel" style={{ border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 10, marginBottom: 12, background: "rgba(0,212,176,0.04)", fontSize: 12, color: COLORS.muted }}>
+          {pairingError ? <div style={{ color: COLORS.danger, marginBottom: 6 }}>Pairing error: {pairingError}</div> : null}
+          {pairing ? (
+            <div>
+              <div style={{ color: COLORS.white, fontWeight: 700, marginBottom: 4 }}>One-time model-only pairing code — expires {pairing.pairing?.expiresAt || "soon"}</div>
+              <textarea readOnly rows={2} value={pairing.code} onFocus={(event) => event.target.select()} style={{ width: "100%", boxSizing: "border-box", background: COLORS.cardAlt, color: COLORS.white, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 8, fontFamily: "monospace" }} />
+              <div style={{ marginTop: 6 }}>
+                Windows path after the reviewed commit: <code>scripts\windows-qwen14b-worker.ps1</code>. Run it in PowerShell on Larry's approved PC, paste this code once when prompted, and keep Ollama on <code>127.0.0.1:11434</code>. Do not send the code or device token in chat. The script never downloads models and registers only text/assessment model capabilities, never retrieval.
+              </div>
+            </div>
+          ) : null}
+          {pairedDevices.length ? (
+            <div style={{ marginTop: pairing ? 8 : 0 }}>
+              {pairedDevices.filter((device) => !device.revokedAt).map((device) => (
+                <div key={device.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}>
+                  <span style={{ color: COLORS.white }}>{device.workerId}</span>
+                  <span>scope {device.scope} · expires {device.expiresAt || "unknown"} · last used {device.lastUsedAt || "never"}</span>
+                  <button type="button" onClick={() => revokePairedDevice(device.id)} style={{ background: "transparent", color: COLORS.danger, border: `1px solid ${COLORS.danger}`, borderRadius: 6, padding: "2px 8px", fontSize: 11, cursor: "pointer" }}>Revoke</button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <div className="mp-integrations-grid">
         {items.map((item) => {
           const tone = statusTone(item.status);

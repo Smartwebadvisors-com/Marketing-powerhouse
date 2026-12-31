@@ -21,6 +21,13 @@ pgrep -u lanebot -f '^node /home/lanebot/larry_fleet/src/Marketing-powerhouse/se
    MP_OUTREACH_LIVE_TRANSPORT_ENABLED=0 \
    MP_OUTREACH_KILL_SWITCH=1 \
    MP_BIZDEV_FIXTURES_ENABLED=0 \
+   MP_PLUGIN_PATH=$B/private/Marketing-Powerhouse-0.9.22 \
+   BGA_PLUGIN_PATH=$B/private/Business-Growth-Advisor-0.9.0 \
+   BGA_RUNTIME_PATH=$B/private/Business-Growth-Advisor-0.9.0/skills/client-workspace/scripts/bga_runtime/workflow.py \
+   MP_FLEET_INFERENCE_ENABLED=1 \
+   MP_FLEET_REQUIRED_MODEL=qwen2.5:14b-instruct \
+   MP_FLEET_INFERENCE_WAIT_MS=180000 \
+   FLEET_AI_DEVICE_TOKENS_PATH=$B/data/fleet-ai-devices.json \
    FLEET_AI_WORKER_TOKEN=$([ -f $B/run/fleet_ai_worker_token ] && cat $B/run/fleet_ai_worker_token || true) \
    STUDIO_PASSWORD=$(cat $B/run/fleet_password) STUDIO_DATA_PATH=$B/data/powerhouse_studio.json \
    nohup node /home/lanebot/larry_fleet/src/Marketing-powerhouse/server.js >> $L/powerhouse.out 2>&1 &)
