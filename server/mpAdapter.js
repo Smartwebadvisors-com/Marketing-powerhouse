@@ -703,7 +703,7 @@ Protected baseline data: ${JSON.stringify(protectedBaseline)}
 Business context: ${JSON.stringify(input.organization || {})}
 Grounded built-in advice already in the report: ${JSON.stringify(baselineContribution)}
 
-${paid ? `Narrow paid consulting contribution: return only the decisionSupport object. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes or history. Keep each field concise and concrete.` : `Narrow complimentary decision-insight constrained choice: return only the decisionInsight object. Do not author report prose, hypotheses, tests, actions, facts, business names or rationale. Smart Web Advisors will validate your IDs and render concise prose only from supplied evidence-derived options.
+${paid ? `Narrow paid consulting contribution: return only the decisionSupport object with exactly these four camelCase fields: mainBottleneck, decisionTradeoff, missingEvidenceDecision, walkthroughFocus. Do not use bottleneck, tradeOff, missingEvidence or any substitute field names. Identify the main evidence-backed bottleneck or decision gap, one practical trade-off, the missing evidence that prevents a decision, and the walkthrough focus. Use only evidence-backed facts. Do not invent money, percentages, owner/staff time, forms, demand, outcomes, conversion rates, causal effects or history. A buried action may be a visibility bottleneck, but never claim it already caused fewer inquiries unless the evidence says that. Keep each field concise and concrete. Valid shape: {"decisionSupport":{"mainBottleneck":"...","decisionTradeoff":"...","missingEvidenceDecision":"...","walkthroughFocus":"..."}}` : `Narrow complimentary decision-insight constrained choice: return only the decisionInsight object. Do not author report prose, hypotheses, tests, actions, facts, business names or rationale. Smart Web Advisors will validate your IDs and render concise prose only from supplied evidence-derived options.
 
 Decision option cards already checked against the supplied evidence and protected report:
 ${decisionOptionLines.length ? decisionOptionLines.join("\n") : "No decision option currently adds validated decision value beyond the report."}
@@ -2491,6 +2491,25 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
   let firstContribution = null;
   const attemptTelemetry = [];
   const attemptReviews = [];
+  const inferenceProvenance = (completed = false) => {
+    const telemetry = attemptTelemetry[attemptTelemetry.length - 1] || {};
+    const model = fleetMode ? fleetInferenceConfig().requiredModel : config.model;
+    return {
+      mode: fleetMode ? "exact-fleet-worker-model" : "local-model-loopback",
+      started,
+      completedAt: completed ? new Date().toISOString() : "",
+      endpoint: fleetMode ? "outbound fleet worker queue" : "loopback endpoint (redacted)",
+      model: String(model || ""),
+      modelIdentifierSha256: crypto.createHash("sha256").update(String(model || "")).digest("hex").slice(0, 12),
+      queueJobId: telemetry.queueJobId || "",
+      workerId: telemetry.workerId || "",
+      requiredModel: fleetMode ? fleetInferenceConfig().requiredModel : "",
+      queueLatencyMs: telemetry.queueLatencyMs ?? null,
+      fallbackUsed: telemetry.fallbackUsed === true,
+      skillsUsed: REQUIRED_SKILLS,
+      evidenceIds: (input.evidence || []).map((item) => item.id).filter(Boolean).slice(0, 80),
+    };
+  };
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const attemptStarted = Date.now();
     let envelope;
@@ -2546,6 +2565,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         loadMs: parsedEnvelope.load_duration ? Math.round(parsedEnvelope.load_duration / 1000000) : null,
         queueJobId: parsedEnvelope.fleetQueue?.queueJobId || "",
         workerId: parsedEnvelope.fleetQueue?.workerId || "",
+        queueLatencyMs: parsedEnvelope.fleetQueue?.queueLatencyMs ?? null,
         requestedModel: parsedEnvelope.fleetQueue?.requestedModel || "",
         fallbackUsed: parsedEnvelope.fleetQueue?.fallbackUsed === true,
         requestSha256: crypto.createHash("sha256").update(requestBody).digest("hex").slice(0, 16),
@@ -2554,13 +2574,13 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
       if (typeof envelope.text !== "string" || !envelope.text.trim()) throw new Error("local model returned no text content");
     } catch (error) {
       const timedOut = error && (error.name === "AbortError" || /aborted|timed out|timeout/i.test(String(error.message || error)));
-      attemptTelemetry.push({ attempt, latencyMs: Date.now() - attemptStarted, tokensIn: null, tokensOut: null, stopReason: timedOut ? "timeout" : "error", loadMs: null, requestSha256: "", responseSha256: "" });
+      attemptTelemetry.push({ attempt, latencyMs: Date.now() - attemptStarted, tokensIn: null, tokensOut: null, stopReason: timedOut ? "timeout" : "error", loadMs: null, queueJobId: error?.jobId || "", workerId: "", queueLatencyMs: null, requestSha256: "", responseSha256: "" });
       return {
         ok: false,
         status: timedOut ? "local-model-timeout" : "local-model-error",
         error: timedOut ? "local model request timed out" : String(error.message || error),
         modelInterface: { ...modelStatus, inferenceAttempted: true },
-        provenance: { mode: "local-model", started },
+        provenance: inferenceProvenance(false),
         qualityReview: makeReview({ modelExecuted: false, attempts: attempt, reason: timedOut ? "model timed out; baseline preserved" : "model endpoint failed before usable output; baseline preserved" }),
       };
     }
@@ -2572,7 +2592,7 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
         status: "malformed-model-output",
         error: error.message,
         modelInterface: { ...modelStatus, inferenceAttempted: true },
-        provenance: { mode: "local-model", started },
+        provenance: inferenceProvenance(false),
         qualityReview: makeReview({ modelExecuted: true, attempts: attempt, reason: "model response was malformed; baseline preserved" }),
       };
     }
@@ -2695,7 +2715,10 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
           model: String(envelope.model || config.model),
           modelIdentifierSha256: crypto.createHash("sha256").update(String(envelope.model || config.model)).digest("hex").slice(0, 12),
           queueJobId: parsedEnvelope.fleetQueue?.queueJobId || "",
+          workerId: parsedEnvelope.fleetQueue?.workerId || "",
+          requiredModel: fleetMode ? fleetInferenceConfig().requiredModel : "",
           queueLatencyMs: parsedEnvelope.fleetQueue?.queueLatencyMs || null,
+          fallbackUsed: parsedEnvelope.fleetQueue?.fallbackUsed === true,
           skillsUsed: REQUIRED_SKILLS,
           evidenceIds: (input.evidence || []).map((item) => item.id).filter(Boolean).slice(0, 80),
         },
@@ -2714,10 +2737,10 @@ async function runLocalModelInference(input, status, timeoutMs = 180000) {
       validation: { valid: false, errors },
       modelInterface: { ...modelStatus, inferenceAttempted: true },
       qualityReview,
-      provenance: { mode: "local-model", started },
+      provenance: inferenceProvenance(false),
     };
   }
-  return { ok: false, status: "invalid-model-output", error: "model output validation failed", modelInterface: { ...modelStatus, inferenceAttempted: true }, qualityReview: makeReview() };
+  return { ok: false, status: "invalid-model-output", error: "model output validation failed", modelInterface: { ...modelStatus, inferenceAttempted: true }, qualityReview: makeReview(), provenance: inferenceProvenance(false) };
 }
 
 function getJson(endpoint, timeoutMs = 1200) {
@@ -3069,7 +3092,8 @@ async function assess(input = {}) {
     modelReview: review,
     validation: { input: evidenceValidation, output: outputValidation },
     provenance: {
-      mode: status.mode,
+      ...(localInference?.provenance || {}),
+      mode: localInference?.provenance?.mode || status.mode,
       contractVersion: WORKFLOW_CONTRACT_VERSION,
       packageVersion: status.packageVersion,
       expectedVersion: status.expectedVersion,

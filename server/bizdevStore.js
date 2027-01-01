@@ -880,7 +880,7 @@ function mountBizdev(app) {
         measure: shortText(assessment.action.measure, 450),
         hypotheses: (Array.isArray(assessment.action.hypotheses) ? assessment.action.hypotheses : []).map((item) => shortText(item, 260)).slice(0, 4),
       } : null,
-      questions: [...suppliedQuestions, ...bgaNextQuestions.map((item) => shortText(item, 260))].filter(Boolean).slice(0, 5),
+      questions: [...suppliedQuestions, ...bgaNextQuestions.map((item) => shortText(typeof item === "string" ? item : item?.question || item?.field || "", 260))].filter(Boolean).slice(0, 5),
       priorities: (Array.isArray(assessment.priorities) ? assessment.priorities : []).map((item) => ({
         title: shortText(item?.title, 160),
         rationale: shortText(item?.rationale, 420),
