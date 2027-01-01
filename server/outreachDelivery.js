@@ -117,7 +117,8 @@ function deliveryReadiness(workspace, env = process.env) {
     { id: "delivery-control-enabled", status: enabled ? "pass" : "blocked", detail: enabled ? "Separate server delivery control is explicitly enabled." : "Delivery control is default-off; MP_OUTREACH_DELIVERY_ENABLED is not exactly 1." },
     { id: "activation-phrase", status: activation ? "pass" : "blocked", detail: activation ? "Exact written activation phrase is present in server configuration." : "Exact written activation phrase is absent; approval alone never activates delivery." },
     { id: "sender-configuration", status: senderValid && senderName ? "pass" : "blocked", detail: senderValid && senderName ? "Sender identity is configured without exposing credentials." : "Sender name and valid sender email are not configured." },
-    { id: "fictional-private-pilot-sender", status: !fictionalPilot || senderFictional ? "pass" : "blocked", detail: fictionalPilot ? (senderFictional ? "Private pilot requires a fictional .example sender." : "Private pilot blocks any non-.example sender.") : "Non-pilot sender policy requires separate live verification." },
+    { id: "fictional-private-pilot-sender", status: !fictionalPilot || senderValid ? "pass" : "blocked", detail: fictionalPilot ? (senderFictional ? "Fictional .example sender is valid for isolated mock delivery tests." : "Real intended sender is valid for draft/review readiness only; private-pilot delivery still requires fictional .example sender and remains blocked.") : "Non-pilot sender policy requires separate live verification." },
+    { id: "private-pilot-delivery-sender", status: !fictionalPilot || senderFictional ? "pass" : "blocked", detail: fictionalPilot ? (senderFictional ? "Delivery sender remains fictional .example in the isolated private pilot." : "The real intended sender is review-only in private pilot; delivery remains blocked unless a future separately authorized live mode is configured.") : "Delivery sender policy requires separate live verification." },
     { id: "delivery-adapter", status: adapterReady ? "pass" : "blocked", detail: adapterDetail },
     { id: "unsubscribe-handling", status: "pass", detail: "Approved copy must retain reply-no-or-unsubscribe instructions; reply/opt-out/bounce/booking events stop future steps before dispatch." },
     { id: "automatic-send", status: "pass", detail: "No startup job, schedule or activation hook sends; only a separate deliberate POST can attempt delivery." },
@@ -137,6 +138,15 @@ function deliveryReadiness(workspace, env = process.env) {
     externalDeliveryPermittedInCurrentMode: !fictionalPilot && env.MP_OUTREACH_LIVE_TRANSPORT_ENABLED === "1",
     adapterCapability: smtpSelected ? "production-capable-smtp-disabled-unless-verified-and-authorized" : mockPath ? "isolated-mock-file" : "none",
     killSwitchActive: killSwitch,
+    sender: {
+      email: senderEmail,
+      name: senderName,
+      configured: senderValid && Boolean(senderName),
+      reviewReady: senderValid && Boolean(senderName),
+      fictionalExampleSender: senderFictional,
+      readiness: senderValid && senderName ? (smtpSelected ? "identity-configured-transport-selected-verification-required" : "identity-configured-no-transport-configured") : "sender-identity-incomplete",
+      credentialExposed: false,
+    },
     smtpTransportImplemented: true,
     smtpConfigured: smtpSelected && smtp.configured,
     smtpVerified: smtpSelected && verification.fresh,
@@ -146,10 +156,8 @@ function deliveryReadiness(workspace, env = process.env) {
 }
 
 async function verifyTransport(workspace, env = process.env, now = new Date().toISOString()) {
-  const enabled = env.MP_OUTREACH_DELIVERY_ENABLED === "1";
-  const activation = env.MP_OUTREACH_DELIVERY_ACTIVATION === ACTIVATION_PHRASE;
-  if (!enabled || !activation) return { ok: false, status: 403, reason: "delivery-controls-blocked-before-verification" };
-  if (env.MP_OUTREACH_KILL_SWITCH === "1") return { ok: false, status: 403, reason: "delivery-kill-switch-active" };
+  // Sender verification is explicitly non-sending: EHLO/STARTTLS/AUTH plus MAIL FROM/RSET only,
+  // never RCPT/DATA. Delivery controls and the kill switch therefore remain independent.
   const config = smtpConfig(env);
   if (!config.enabled || !config.configured) return { ok: false, status: 422, reason: "smtp-configuration-incomplete" };
   if (privatePilotEnabled() && !config.loopbackOrPrivate) return { ok: false, status: 422, reason: "private-pilot-smtp-requires-loopback-or-private-sink" };
@@ -165,6 +173,7 @@ async function verifyTransport(workspace, env = process.env, now = new Date().to
       verifiedAt: now,
       externalDeliveryApproved: false,
       credentialStored: false,
+      verificationMode: "non-sending-sender-envelope",
     };
     return { ok: true, status: 200, verification: workspace.emailTransportVerification, serverResponse: result.response };
   } catch (error) {

@@ -67,15 +67,17 @@ function validateNewDraftGate(workspace, organizationId, now = new Date().toISOS
 }
 
 
-function validateNewOutreachGate(workspace, message, now = new Date().toISOString()) {
+function validateNewOutreachGate(workspace, message, now = new Date().toISOString(), env = process.env) {
   const organizationId = compact(message?.organizationId, 120);
   const org = (workspace.organizations || []).find((item) => item.id === organizationId);
   if (!org) return { ok: false, error: "Choose a business before creating outreach tasks.", status: 400 };
   const recipient = normalizeEmail(message?.recipient);
   const sender = normalizeEmail(message?.sender || "larry@smartwebadvisors.example");
   const domain = normalizeDomain(org.domain || org.website);
-  if (!/\.example$/i.test(recipient) || !/\.example$/i.test(sender) || (domain && !/\.example$/i.test(domain))) {
-    return { ok: false, error: "Outreach persistence is fictional-only: recipient, sender and business domain must use .example.", status: 422 };
+  const configuredSender = normalizeEmail(env.MP_OUTREACH_SENDER_EMAIL || "");
+  const senderAllowed = /\.example$/i.test(sender) || (configuredSender && sender === configuredSender);
+  if (!/\.example$/i.test(recipient) || !senderAllowed || (domain && !/\.example$/i.test(domain))) {
+    return { ok: false, error: "Outreach persistence is fictional-only: recipient and business domain must use .example; sender must be fictional .example or the exact server-configured intended sender.", status: 422 };
   }
   const decision = qualification.decideProspectNext(evidenceGateInput(workspace, org, now));
   if (!["warm-introduction", "prepare-assessment", "review-warm-draft", "review-draft"].includes(decision.nextActionKey)) {

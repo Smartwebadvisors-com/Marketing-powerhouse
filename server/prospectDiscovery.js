@@ -7,6 +7,16 @@ const { createQueueAccess, findRecentModelWorker, waitForQueueJob } = require(".
 const { privatePilotEnabled } = require("./zeroAiPolicy");
 
 const LIVE_ACTIVATION_PHRASE = "I authorize live permitted source retrieval";
+const SCOPED_SOURCE_REQUIREMENTS = [
+  { type: "weblink-atlas-directory", url: "https://web.lehighvalleychamber.org/Handyman-Repair-Services", tenant: "LehighValleyPACOC", label: "Lehigh Valley Chamber" },
+  { type: "originalyp-directory", url: "https://www.originalyp.com/results/records?classification=HANDYMAN+SERVICES&location=Allentown%2C+PA", tenant: "", label: "OriginalYP" },
+  { type: "servicejan-directory", url: "https://www.servicejan.com/services/handyman/pa/allentown", tenant: "", label: "ServiceJan" },
+];
+const SCOPED_VISIBLE_PROSPECT_LIMIT = 3;
+const SCOPED_MAX_ROWS_PER_SOURCE = 10;
+const SCOPED_MAX_PAGES_PER_SITE = 5;
+const SCOPED_MAX_RETRIEVAL_SECONDS = 30;
+const SCOPED_MIN_REQUEST_INTERVAL_MS = 10000;
 
 function compact(value, limit = 500) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, limit);
@@ -58,6 +68,7 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
   const base = defaultProspectDiscoveryConfig();
   const scheduleInput = input.schedule && typeof input.schedule === "object" ? input.schedule : {};
   const requestInterval = Number(input.minRequestIntervalMs ?? base.minRequestIntervalMs);
+  const liveActivationEnabled = input.liveActivation?.enabled === true;
   return {
     enabled: input.enabled === true,
     operatorApproved: input.operatorApproved === true,
@@ -71,7 +82,7 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
     minRequestIntervalMs: Number.isFinite(requestInterval) ? Math.max(0, Math.min(15000, requestInterval)) : base.minRequestIntervalMs,
     retrieveWebsites: input.retrieveWebsites !== false,
     schedule: {
-      enabled: scheduleInput.enabled === true,
+      enabled: scheduleInput.enabled === true && !liveActivationEnabled,
       intervalMinutes: Math.max(60, Math.min(10080, Number(scheduleInput.intervalMinutes) || 1440)),
       paused: scheduleInput.paused === true,
       lastRunAt: compact(scheduleInput.lastRunAt, 80),
@@ -102,6 +113,17 @@ function liveRetrievalAuthorized(config) {
 }
 
 
+function normalizeScopedSourceUrl(url) {
+  return String(url || "").trim().replace(/\/+$/, "").toLowerCase();
+}
+
+function scopedSourceTypesValid(urlSources) {
+  if (urlSources.length !== SCOPED_SOURCE_REQUIREMENTS.length) return false;
+  return SCOPED_SOURCE_REQUIREMENTS.every((required) => urlSources.some((source) => source.type === required.type
+    && normalizeScopedSourceUrl(source.url) === normalizeScopedSourceUrl(required.url)
+    && String(source.tenant || "") === required.tenant));
+}
+
 function scopedPilotLiveScopeValid(config) {
   const area = compact(config.serviceArea, 160).toLowerCase();
   const industries = (Array.isArray(config.targetIndustries) ? config.targetIndustries : []).map((item) => compact(item, 120).toLowerCase());
@@ -110,13 +132,13 @@ function scopedPilotLiveScopeValid(config) {
     && (/(?:^|\b)pa(?:\b|$)/.test(area) || /pennsylvania/.test(area))
     && industries.length === 1
     && ["handyman", "handyman services", "handyman & repair services", "handyman repair services"].includes(industries[0])
-    && Number(config.maxRowsPerSource) <= 3
-    && Number(config.maxPagesPerSite) <= 2
-    && Number(config.minRequestIntervalMs) >= 1000
+    && Number(config.maxRowsPerSource) <= SCOPED_MAX_ROWS_PER_SOURCE
+    && Number(config.maxPagesPerSite) <= SCOPED_MAX_PAGES_PER_SITE
+    && Number(config.maxRetrievalSeconds) <= SCOPED_MAX_RETRIEVAL_SECONDS
+    && Number(config.minRequestIntervalMs) >= SCOPED_MIN_REQUEST_INTERVAL_MS
     && config.schedule?.enabled !== true
-    && urlSources.length >= 1
-    && urlSources.length <= 4
-    && urlSources.every((source) => Number(source.maxRows) <= 3 && source.permissionConfirmed === true && source.operatorApproved === true && ["weblink-atlas-directory", "originalyp-directory", "servicejan-directory"].includes(source.type));
+    && scopedSourceTypesValid(urlSources)
+    && urlSources.every((source) => Number(source.maxRows) <= SCOPED_MAX_ROWS_PER_SOURCE && source.permissionConfirmed === true && source.operatorApproved === true);
 }
 
 function scopedPilotLiveAuthorized(config, env = process.env) {
@@ -138,11 +160,12 @@ function scopedPilotLiveScopeErrors(config) {
   const urlSources = (Array.isArray(config.approvedSources) ? config.approvedSources : []).filter((source) => source && source.enabled !== false && source.url);
   if (!(/(?:^|\b)allentown(?:\b|,)/.test(area) && (/(?:^|\b)pa(?:\b|$)/.test(area) || /pennsylvania/.test(area)))) errors.push("scoped pilot live retrieval is limited to Allentown, PA");
   if (!(industries.length === 1 && ["handyman", "handyman services", "handyman & repair services", "handyman repair services"].includes(industries[0]))) errors.push("scoped pilot live retrieval is limited to one handyman target industry");
-  if (Number(config.maxRowsPerSource) > 3 || urlSources.some((source) => Number(source.maxRows) > 3)) errors.push("scoped pilot live retrieval allows at most three rows");
-  if (Number(config.maxPagesPerSite) > 2) errors.push("scoped pilot live retrieval allows at most two pages per company site");
-  if (Number(config.minRequestIntervalMs) < 1000) errors.push("scoped pilot live retrieval requires at least 1000ms between requests");
-  if (config.schedule?.enabled === true) errors.push("scoped pilot live retrieval is operator-triggered only; schedules must stay disabled");
-  if (urlSources.length < 1 || urlSources.length > 4) errors.push("scoped pilot live retrieval allows one to four approved bounded public URL sources per run");
+  if (Number(config.maxRowsPerSource) > SCOPED_MAX_ROWS_PER_SOURCE || urlSources.some((source) => Number(source.maxRows) > SCOPED_MAX_ROWS_PER_SOURCE)) errors.push("scoped live retrieval allows at most ten rows per approved source");
+  if (Number(config.maxPagesPerSite) > SCOPED_MAX_PAGES_PER_SITE) errors.push("scoped live retrieval allows at most five pages per company site");
+  if (Number(config.maxRetrievalSeconds) > SCOPED_MAX_RETRIEVAL_SECONDS) errors.push("scoped live retrieval allows at most thirty seconds per company site");
+  if (Number(config.minRequestIntervalMs) < SCOPED_MIN_REQUEST_INTERVAL_MS) errors.push("scoped live retrieval requires at least 10000ms between requests");
+  if (config.schedule?.enabled === true) errors.push("scoped live retrieval is operator-triggered only; schedules must stay disabled");
+  if (!scopedSourceTypesValid(urlSources)) errors.push("scoped live retrieval requires exactly the approved Lehigh Valley Chamber, OriginalYP and ServiceJan source types");
   return errors;
 }
 
@@ -834,7 +857,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
     });
   }
   const allDedupedRows = dedupeEvaluatedPreviewRows(rows);
-  const dedupedRows = allDedupedRows.slice(0, scopedPilotLiveAuthorized(config) ? 3 : rows.length || undefined);
+  const dedupedRows = allDedupedRows.slice(0, scopedPilotLiveAuthorized(config) ? SCOPED_VISIBLE_PROSPECT_LIMIT : rows.length || undefined);
   const repeatedRows = allDedupedRows.filter((row) => row.seenInPreviousPreview).map((row) => ({ key: row.key, name: row.name, researchPriorityScore: row.researchPriorityScore, previousPreview: row.previousPreview, includedInTopRows: dedupedRows.some((item) => item.key === row.key) }));
   let resolvedShortlist = resolveProspectShortlist(dedupedRows, now);
   const requiredModel = requiredFleetModel();
@@ -1008,7 +1031,7 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
   add("operator-setup", setupErrors.length ? "fail" : "pass", "Operator setup and approval", setupErrors.length ? setupErrors.join("; ") : `${config.targetIndustries.length} industries, territory '${config.serviceArea}', ${config.approvedSources.length} approved source(s), exclusions and explicit operator approval are configured.`, setupErrors.length ? "Complete the plain-English discovery setup before previewing." : "Preview before import; setup approval is not evidence review.");
   add("source-permissions", config.approvedSources.every((source) => !source.enabled || (!source.url && !source.inlineContent) || (source.permissionConfirmed && source.operatorApproved)) ? "pass" : "fail", "Approved-source permissions", `${config.approvedSources.filter((source) => source.enabled).length} enabled source(s); every URL/manual source must be individually permission-confirmed and operator-approved.`, "Review source permission before any future live activation.");
   add("retrieval-limits", config.maxRowsPerSource >= 1 && config.maxRowsPerSource <= 25 && config.maxPagesPerSite >= 1 && config.maxPagesPerSite <= 5 && config.maxRetrievalSeconds >= 5 && config.maxRetrievalSeconds <= 60 && config.minRequestIntervalMs >= 0 && config.minRequestIntervalMs <= 15000 ? "pass" : "fail", "Retrieval limits", `${config.maxRowsPerSource} rows/source, ${config.maxPagesPerSite} pages/site, ${config.maxRetrievalSeconds}s/site, ${config.minRequestIntervalMs}ms between requests.`, "Keep limits conservative; lower them before live use if source terms require it.");
-  add("activation-boundary", !liveRequired ? "pass" : "fail", "Live activation remains separate", scopedPilotLiveAuthorized(config) ? "Scoped live retrieval is authorized only for the exact Allentown PA handyman pilot; unrelated pilot safeguards remain active." : privatePilotEnabled() ? "Private pilot is isolated; public/live collection is blocked except the separately approved scoped pilot configuration." : liveRequired ? "Live retrieval prerequisites are incomplete." : "Live activation prerequisites are complete in configuration, but this does not verify live behavior.", "Do not activate live retrieval without the separate written checklist.");
+  add("activation-boundary", !liveRequired ? "pass" : "fail", "Live activation remains separate", scopedPilotLiveAuthorized(config) ? "Scoped live retrieval is authorized only for the exact Allentown PA handyman source scope; it is operator-triggered, preview-only and limited to three visible prospects while unrelated pilot safeguards remain active." : privatePilotEnabled() ? "Private pilot data isolation is on; public/live collection is blocked except the separately approved exact scoped configuration." : liveRequired ? "Live retrieval prerequisites are incomplete." : "Live activation prerequisites are complete in configuration, but this does not verify live behavior.", "Do not activate live retrieval without the separate written checklist.");
   add("durable-queue", Array.isArray(queue.jobs) && Array.isArray(queue.events) ? "pass" : "fail", "Durable local queue", `${prospectJobs.length} prospect job(s), ${activeProspectJobs.length} active, queue ${queue.paused ? "paused" : "not paused"}.`, "Use pause/resume explicitly; no hidden background scheduler is implied.");
   add("worker-health", retrievalWorkers.length ? "pass" : "warn", "Fleet worker health", retrievalWorkers.length ? `${retrievalWorkers.length} recent worker(s) can lease deterministic prospect retrieval.` : recentWorkers.length ? "Recent worker(s) exist but none advertised prospect-evidence-retrieval." : "No recent Fleet worker heartbeat; retrieval will remain honestly queued offline.", retrievalWorkers.length ? "Worker polling is healthy enough for retrieval." : "Start or recover the local worker; deterministic fallback remains safe while queued.");
   add("model-identity", structuredWorkers.length && modelNames.length ? "pass" : "warn", "Local model identity", structuredWorkers.length && modelNames.length ? `Structured-output worker advertised local model(s): ${modelNames.join(", ")}.` : "No structured-output worker/model identity is currently verified; deterministic evidence fallback is expected.", "Optional Qwen enrichment is not required for retrieval or rankings.");
@@ -1025,6 +1048,9 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
     fictionalMode: privatePilotEnabled(),
     liveCollectionEnabled: liveUrlRetrievalAllowed(config),
     scopedPilotLive: scopedPilotLiveAuthorized(config),
+    operatorInitiatedOnly: config.schedule?.enabled !== true,
+    visibleProspectLimit: scopedPilotLiveAuthorized(config) ? SCOPED_VISIBLE_PROSPECT_LIMIT : null,
+    exactApprovedScope: scopedPilotLiveScopeValid(config),
     deterministicFallbackAvailable: true,
     checks,
     diagnostics: {

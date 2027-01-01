@@ -152,11 +152,20 @@ describe("Milestone 5.2 supervised SMTP transport", () => {
     expect(initial.smtpVerified).toBe(false);
     expect(initial.deliverable).toBe(false);
 
+    process.env.MP_OUTREACH_DELIVERY_ENABLED = "0";
+    process.env.MP_OUTREACH_DELIVERY_ACTIVATION = "";
+    process.env.MP_OUTREACH_KILL_SWITCH = "1";
     const verify = await request(port, "POST", "/api/bizdev/outreach-transport-verify", {}, { Cookie: cookie });
+    process.env.MP_OUTREACH_DELIVERY_ENABLED = "1";
+    process.env.MP_OUTREACH_DELIVERY_ACTIVATION = delivery.ACTIVATION_PHRASE;
+    delete process.env.MP_OUTREACH_KILL_SWITCH;
     expect(verify.status).toBe(200);
     const verified = JSON.parse(verify.body);
     expect(verified.verification.hostClass).toBe("loopback-or-private-test-sink");
-    expect(verified.readiness.deliverable).toBe(true);
+    expect(verified.verification.verificationMode).toBe("non-sending-sender-envelope");
+    expect(verified.readiness.deliverable).toBe(false);
+    const enabledStatus = JSON.parse((await request(port, "GET", "/api/bizdev/outreach-delivery-status", null, { Cookie: cookie })).body);
+    expect(enabledStatus.deliverable).toBe(true);
 
     const sent = await request(port, "POST", "/api/bizdev/outreach-deliver", {
       messageId: approvedMessage.id,
