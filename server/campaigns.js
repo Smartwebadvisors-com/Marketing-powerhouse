@@ -5,14 +5,13 @@ const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
 const { isDeletedCampaignCalendarEntry } = require("./studio");
-const { verifyTrustedMesh } = require("./claudeProxy");
+const { verifyTrustedMesh, fleetMeshConfig, fleetMeshHeaders } = require("./claudeProxy");
 const { zeroPaidAiEnabled } = require("./zeroAiPolicy");
 const { reviewAiOutput } = require("./aiOutputQuality");
 
 function meshConfig() {
-  const key = (process.env.FLEET_MESH_KEY || "").trim();
-  const baseUrl = (process.env.FLEET_MESH_URL || "http://127.0.0.1:11441").trim().replace(/\/+$/, "");
-  return { key, chatUrl: `${baseUrl}/v1/chat/completions` };
+  const mesh = fleetMeshConfig();
+  return { key: mesh.key, chatUrl: mesh.chatUrl, mesh };
 }
 
 async function meshChat(prompt, { maxTokens, timeoutMs = 120000, validateOutput = true } = {}) {
@@ -30,7 +29,7 @@ async function meshChat(prompt, { maxTokens, timeoutMs = 120000, validateOutput 
   try {
     const res = await fetch(mesh.chatUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${mesh.key}` },
+      headers: fleetMeshHeaders(mesh.mesh, { "Content-Type": "application/json" }),
       redirect: "manual",
       body: JSON.stringify({
         model: "auto",

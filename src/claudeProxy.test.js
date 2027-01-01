@@ -3,7 +3,7 @@
  */
 const http = require("http");
 const express = require("express");
-const { mountClaude } = require("../server/claudeProxy");
+const { mountClaude, fleetMeshConfig, fleetMeshHeaders } = require("../server/claudeProxy");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -44,6 +44,8 @@ describe("claude proxy", () => {
   const originalModel = process.env.ANTHROPIC_MODEL;
   const originalMeshKey = process.env.FLEET_MESH_KEY;
   const originalMeshUrl = process.env.FLEET_MESH_URL;
+  const originalBrainUrl = process.env.FLEET_BRAIN_URL;
+  const originalMeshHandshake = process.env.FLEET_MESH_HANDSHAKE;
   const originalZero = process.env.MP_ZERO_PAID_AI;
   const originalQueue = process.env.FLEET_AI_QUEUE_PATH;
   const originalPilot = process.env.MP_PRIVATE_PILOT;
@@ -53,6 +55,8 @@ describe("claude proxy", () => {
     delete process.env.ANTHROPIC_MODEL;
     delete process.env.FLEET_MESH_KEY;
     delete process.env.FLEET_MESH_URL;
+    delete process.env.FLEET_BRAIN_URL;
+    delete process.env.FLEET_MESH_HANDSHAKE;
     process.env.MP_ZERO_PAID_AI = "0";
     process.env.MP_PRIVATE_PILOT = "0";
     process.env.FLEET_AI_QUEUE_PATH = require("node:path").join(require("node:os").tmpdir(), `fleet-ai-test-${Date.now()}-${Math.random()}.json`);
@@ -67,6 +71,10 @@ describe("claude proxy", () => {
     else process.env.FLEET_MESH_KEY = originalMeshKey;
     if (originalMeshUrl === undefined) delete process.env.FLEET_MESH_URL;
     else process.env.FLEET_MESH_URL = originalMeshUrl;
+    if (originalBrainUrl === undefined) delete process.env.FLEET_BRAIN_URL;
+    else process.env.FLEET_BRAIN_URL = originalBrainUrl;
+    if (originalMeshHandshake === undefined) delete process.env.FLEET_MESH_HANDSHAKE;
+    else process.env.FLEET_MESH_HANDSHAKE = originalMeshHandshake;
     if (originalZero === undefined) delete process.env.MP_ZERO_PAID_AI;
     else process.env.MP_ZERO_PAID_AI = originalZero;
     if (originalQueue === undefined) delete process.env.FLEET_AI_QUEUE_PATH;
@@ -79,6 +87,21 @@ describe("claude proxy", () => {
     }
     delete global.fetch;
     jest.restoreAllMocks();
+  });
+
+  test("builds separate mesh/brain routes and attaches the weekly handshake without exposing it", () => {
+    process.env.FLEET_MESH_KEY = "mesh-key";
+    process.env.FLEET_MESH_HANDSHAKE = "weekly-handshake";
+    process.env.FLEET_MESH_URL = "http://127.0.0.1:11441";
+    process.env.FLEET_BRAIN_URL = "http://127.0.0.1:11442";
+    const mesh = fleetMeshConfig();
+    expect(mesh.statusUrl).toBe("http://127.0.0.1:11441/v1/mesh/status");
+    expect(mesh.chatUrl).toBe("http://127.0.0.1:11442/v1/chat/completions");
+    expect(fleetMeshHeaders(mesh, { "Content-Type": "application/json" })).toEqual({
+      "Content-Type": "application/json",
+      Authorization: "Bearer mesh-key",
+      "X-Fleet-Handshake": "weekly-handshake",
+    });
   });
 
   test("reports when the server key is missing", async () => {

@@ -13,6 +13,7 @@ const {
   parseImageMeta,
 } = require("./imageFleet");
 const { readVideoHistory, findStoredVideoFile } = require("./videoFleet");
+const { fleetMeshConfig, fleetMeshHeaders } = require("./claudeProxy");
 
 const PLUGIN_ROOT = path.join(__dirname, "..", "vendor", "swa-creative-studio", "plugin-source");
 const SCRIPT_DIR = path.join(PLUGIN_ROOT, "skills", "creative-director", "scripts");
@@ -820,9 +821,12 @@ function validateClientAndCampaign(clientId, campaignId) {
 }
 
 function meshVisionConfig() {
+  const mesh = fleetMeshConfig();
   return {
-    key: (process.env.FLEET_MESH_KEY || "").trim(),
-    url: (process.env.FLEET_MESH_URL || "http://127.0.0.1:11441").trim().replace(/\/+$/, ""),
+    key: mesh.key,
+    url: mesh.baseUrl,
+    chatUrl: mesh.chatUrl,
+    mesh,
     model: (process.env.FLEET_VISION_MODEL || "gemma3:27b").trim(),
   };
 }
@@ -1566,9 +1570,9 @@ function mountCreativeStudio(app) {
         max_tokens: 1200,
         stream: false,
       };
-      const { res: meshRes, data, text } = await fetchJsonWithTimeout(`${mesh.url}/v1/chat/completions`, {
+      const { res: meshRes, data, text } = await fetchJsonWithTimeout(mesh.chatUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${mesh.key}` },
+        headers: fleetMeshHeaders(mesh.mesh, { "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
       }, 180000);
       if (!meshRes.ok) throw Object.assign(new Error(`Fleet vision mesh HTTP ${meshRes.status}`), { status: 502 });
