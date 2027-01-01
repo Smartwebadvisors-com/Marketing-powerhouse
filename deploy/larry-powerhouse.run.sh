@@ -21,6 +21,8 @@ pgrep -u lanebot -f '^node /home/lanebot/larry_fleet/src/Marketing-powerhouse/se
    MP_DISCOVERY_IMPORTS_DISABLED=1 \
    MP_OUTREACH_LIVE_TRANSPORT_ENABLED=0 \
    MP_OUTREACH_KILL_SWITCH=1 \
+   MP_OUTREACH_SENDER_NAME=Larry \
+   MP_OUTREACH_SENDER_EMAIL=larry@smartwebadvisors.com \
    MP_BIZDEV_FIXTURES_ENABLED=0 \
    MP_PLUGIN_PATH=$B/private/Marketing-Powerhouse-0.9.22 \
    BGA_PLUGIN_PATH=$B/private/Business-Growth-Advisor-0.9.0 \

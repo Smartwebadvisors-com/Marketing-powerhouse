@@ -11,6 +11,8 @@ research.resolvePublicAddresses = async () => ['93.184.216.34'];
 const {
   LIVE_ACTIVATION_PHRASE,
   validateProspectDiscoverySetup,
+  sanitizeProspectDiscoveryConfig,
+  prospectDiscoveryPreflight,
   scopedPilotLiveAuthorized,
   enqueueSourceJob,
   importApprovedProspects,
@@ -21,32 +23,34 @@ const { executeProspectRetrieval, weblinkRowsFromListingResponse, originalypRows
 const core = require('../src/prospectSourcesCore.mjs');
 
 function scopedConfig(overrides = {}) {
+  const baseSource = {
+    label: 'Approved source',
+    format: 'directory-html',
+    enabled: true,
+    permissionConfirmed: true,
+    operatorApproved: true,
+    maxRows: 10,
+    retrieveWebsites: true,
+    tenant: '',
+  };
   return {
     enabled: true,
     operatorApproved: true,
     targetIndustries: ['handyman'],
     serviceArea: 'Allentown, PA',
     exclusions: '',
-    maxRowsPerSource: 3,
-    maxPagesPerSite: 1,
-    maxRetrievalSeconds: 20,
+    maxRowsPerSource: 10,
+    maxPagesPerSite: 5,
+    maxRetrievalSeconds: 30,
     minRequestIntervalMs: 10000,
     retrieveWebsites: true,
     schedule: { enabled: false, intervalMinutes: 1440, paused: false, lastRunAt: '' },
     liveActivation: { enabled: true, attestation: LIVE_ACTIVATION_PHRASE, territoryApproved: true },
-    approvedSources: [{
-      id: 'chamber',
-      label: 'Greater Lehigh Valley Chamber handyman directory',
-      type: 'weblink-atlas-directory',
-      tenant: 'LehighValleyPACOC',
-      url: 'https://web.lehighvalleychamber.org/Handyman-Repair-Services',
-      format: 'json',
-      enabled: true,
-      permissionConfirmed: true,
-      operatorApproved: true,
-      maxRows: 3,
-      retrieveWebsites: true,
-    }],
+    approvedSources: [
+      { ...baseSource, id: 'chamber', label: 'Lehigh Valley Chamber handyman directory', type: 'weblink-atlas-directory', tenant: 'LehighValleyPACOC', url: 'https://web.lehighvalleychamber.org/Handyman-Repair-Services' },
+      { ...baseSource, id: 'originalyp', label: 'OriginalYP handyman directory', type: 'originalyp-directory', url: 'https://www.originalyp.com/results/records?classification=HANDYMAN+SERVICES&location=Allentown%2C+PA' },
+      { ...baseSource, id: 'servicejan', label: 'ServiceJan handyman directory', type: 'servicejan-directory', url: 'https://www.servicejan.com/services/handyman/pa/allentown' },
+    ],
     ...overrides,
   };
 }
@@ -69,15 +73,6 @@ describe('scoped live discovery controls', () => {
     const config = scopedConfig();
     expect(validateProspectDiscoverySetup(config, { privatePilot: true })).toEqual([]);
     expect(scopedPilotLiveAuthorized(config)).toBe(true);
-    const multi = scopedConfig({
-      approvedSources: [
-        ...config.approvedSources,
-        { ...config.approvedSources[0], id: 'originalyp', type: 'originalyp-directory', url: 'https://www.originalyp.com/results/records?classification=HANDYMAN+SERVICES&location=Allentown%2C+PA', tenant: '' },
-        { ...config.approvedSources[0], id: 'servicejan', type: 'servicejan-directory', url: 'https://www.servicejan.com/services/handyman/pa/allentown', tenant: '' },
-      ],
-    });
-    expect(validateProspectDiscoverySetup(multi, { privatePilot: true })).toEqual([]);
-    expect(scopedPilotLiveAuthorized(multi)).toBe(true);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scoped-queue-'));
     process.env.FLEET_AI_QUEUE_PATH = path.join(tmp, 'queue.json');
     const enqueued = enqueueSourceJob(config.approvedSources[0], config, '2026-12-31T12:00:00.000Z');
@@ -87,11 +82,42 @@ describe('scoped live discovery controls', () => {
     expect(enqueued.result.job.payload.targetIndustries).toEqual(['handyman']);
   });
 
+
+  test('scoped activation forces schedules off while preserving approved operator limits', () => {
+    liveEnv();
+    const config = sanitizeProspectDiscoveryConfig(scopedConfig({ schedule: { enabled: true, intervalMinutes: 1440, paused: true, lastRunAt: '' } }));
+    expect(config.schedule.enabled).toBe(false);
+    expect(config.maxRowsPerSource).toBe(10);
+    expect(config.maxPagesPerSite).toBe(5);
+    expect(config.maxRetrievalSeconds).toBe(30);
+    expect(config.minRequestIntervalMs).toBe(10000);
+    expect(validateProspectDiscoverySetup(config, { privatePilot: true })).toEqual([]);
+    expect(scopedPilotLiveAuthorized(config)).toBe(true);
+  });
+
+
+  test('preflight agrees that exact scoped live is ready while private data isolation remains on', () => {
+    liveEnv();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scoped-preflight-'));
+    process.env.FLEET_AI_QUEUE_PATH = path.join(tmp, 'queue.json');
+    const preflight = prospectDiscoveryPreflight({ prospectDiscoveryConfig: scopedConfig(), paused: false }, '2026-12-31T12:00:00.000Z');
+    expect(preflight.fictionalMode).toBe(true);
+    expect(preflight.liveCollectionEnabled).toBe(true);
+    expect(preflight.scopedPilotLive).toBe(true);
+    expect(preflight.operatorInitiatedOnly).toBe(true);
+    expect(preflight.visibleProspectLimit).toBe(3);
+    expect(preflight.exactApprovedScope).toBe(true);
+    expect(preflight.checks.find((check) => check.id === 'activation-boundary')).toMatchObject({ status: 'pass' });
+    expect(preflight.checks.find((check) => check.id === 'operator-setup')).toMatchObject({ status: 'pass' });
+  });
+
   test('rejects widened geography, industry, row caps, schedules and missing server switches', () => {
     liveEnv();
     expect(validateProspectDiscoverySetup(scopedConfig({ serviceArea: 'Bethlehem, PA' }), { privatePilot: true }).join(' ')).toContain('Allentown, PA');
     expect(validateProspectDiscoverySetup(scopedConfig({ targetIndustries: ['handyman', 'remodeling'] }), { privatePilot: true }).join(' ')).toContain('one handyman target industry');
-    expect(validateProspectDiscoverySetup(scopedConfig({ maxRowsPerSource: 4 }), { privatePilot: true }).join(' ')).toContain('at most three rows');
+    expect(validateProspectDiscoverySetup(scopedConfig({ maxRowsPerSource: 11 }), { privatePilot: true }).join(' ')).toContain('at most ten rows');
+    expect(validateProspectDiscoverySetup(scopedConfig({ approvedSources: scopedConfig().approvedSources.slice(0, 1) }), { privatePilot: true }).join(' ')).toContain('exactly the approved Lehigh Valley Chamber, OriginalYP and ServiceJan');
+    expect(validateProspectDiscoverySetup(scopedConfig({ maxRetrievalSeconds: 31 }), { privatePilot: true }).join(' ')).toContain('at most thirty seconds');
     expect(validateProspectDiscoverySetup(scopedConfig({ schedule: { enabled: true, intervalMinutes: 1440 } }), { privatePilot: true }).join(' ')).toContain('schedules must stay disabled');
     delete process.env.MP_SCOPED_LIVE_DISCOVERY_ENABLED;
     expect(validateProspectDiscoverySetup(scopedConfig(), { privatePilot: true }).join(' ')).toContain('MP_SCOPED_LIVE_DISCOVERY_ENABLED=1');

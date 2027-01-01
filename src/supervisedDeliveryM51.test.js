@@ -10,6 +10,7 @@ const { mountHealth } = require("../server/health");
 const { mountStudio } = require("../server/studio");
 const { mountBizdev, emptyState } = require("../server/bizdevStore");
 const delivery = require("../server/outreachDelivery");
+const { validateNewOutreachGate } = require("../server/prospectGate");
 
 function listen(app) {
   return new Promise((resolve) => {
@@ -213,6 +214,35 @@ test("target validation fails closed for edits, missing consent, suppression, st
   stale.workspace.outreachMessages[0].idempotencyKey = delivery.outreachIdempotencyKey(stale.workspace.outreachMessages[0]);
   stale.workspace.approvals[0] = { ...stale.workspace.approvals[0], ...stale.workspace.outreachMessages[0].approvedSnapshot, approvalHash: stale.workspace.outreachMessages[0].approvalHash };
   expect(delivery.validateDeliveryTarget(stale.workspace, stale.workspace.outreachMessages[0]).reason).toBe("stale-approved-step-requires-review");
+});
+
+
+test("intended sender identity is review-ready while delivery remains off and transport unconfigured", () => {
+  const { workspace } = workspaceWithApprovedMessage();
+  const readiness = delivery.deliveryReadiness(workspace, {
+    MP_PRIVATE_PILOT: "1",
+    MP_OUTREACH_SENDER_EMAIL: "larry@smartwebadvisors.com",
+    MP_OUTREACH_SENDER_NAME: "Larry",
+    MP_OUTREACH_KILL_SWITCH: "1",
+    MP_OUTREACH_LIVE_TRANSPORT_ENABLED: "0",
+  });
+  expect(readiness.sender).toMatchObject({ email: "larry@smartwebadvisors.com", name: "Larry", configured: true, reviewReady: true, credentialExposed: false });
+  expect(readiness.checks.find((check) => check.id === "fictional-private-pilot-sender").status).toBe("pass");
+  expect(readiness.checks.find((check) => check.id === "private-pilot-delivery-sender").status).toBe("blocked");
+  expect(readiness.smtpConfigured).toBe(false);
+  expect(readiness.killSwitchActive).toBe(true);
+  expect(readiness.deliverable).toBe(false);
+  expect(readiness.externalDeliveryPermittedInCurrentMode).toBe(false);
+});
+
+test("server persistence accepts only the exact configured intended sender or fictional sender", () => {
+  const { workspace, message } = workspaceWithApprovedMessage();
+  const real = { ...message, sender: "larry@smartwebadvisors.com", status: "draft" };
+  const env = { MP_OUTREACH_SENDER_EMAIL: "larry@smartwebadvisors.com" };
+  expect(validateNewOutreachGate(workspace, real, new Date().toISOString(), env).ok).toBe(true);
+  const wrongReal = { ...real, sender: "other@smartwebadvisors.com" };
+  expect(validateNewOutreachGate(workspace, wrongReal, new Date().toISOString(), env).ok).toBe(false);
+  expect(validateNewOutreachGate(workspace, message, new Date().toISOString(), env).ok).toBe(true);
 });
 
 test("target validation enforces step order and configured sender identity", async () => {

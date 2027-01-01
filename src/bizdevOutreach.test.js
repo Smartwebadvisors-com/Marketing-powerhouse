@@ -51,6 +51,19 @@ test("creates editable day 1/5/12 in-app tasks with fictional recipients and no 
   expect(message(state, 12).body).toMatch(/contact step is below several long sections/);
 });
 
+
+test("configured intended sender can be reviewed while recipients remain fictional", () => {
+  const configuredSender = "larry@smartwebadvisors.com";
+  let state = createOutreachSequence(seedDemoState(), "solidrockcontracting", NOW, { configuredSender });
+  expect(message(state, 1).sender).toBe(configuredSender);
+  expect(message(state, 1).recipient).toBe("owner@solidrockcontracting.example");
+  expect(() => approveOutreachMessage(state, message(state, 1).id, NOW)).toThrow(/fictional example addresses/);
+  state = approveOutreachMessage(state, message(state, 1).id, NOW, { configuredSender });
+  expect(message(state, 1).status).toBe("approved");
+  expect(state.outbox).toHaveLength(0);
+  expect(JSON.stringify(state)).not.toMatch(/sentAt|deliveredAt/);
+});
+
 test("repeated edits in one session update one audit entry instead of flooding the log", () => {
   let state = createSequence();
   state = editOutreachMessage(state, message(state, 1).id, { subject: "A" }, NOW);

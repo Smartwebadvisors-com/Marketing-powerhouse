@@ -128,13 +128,15 @@ function priorMessage(state, message) {
   return (state.outreachMessages || []).find((item) => item.organizationId === message.organizationId && item.step === priorStep) || null;
 }
 
-export function outreachEligibility(state, message, now = isoNow(), adapters = null) {
+export function outreachEligibility(state, message, now = isoNow(), adapters = null, options = {}) {
   if (!message || !message.organizationId) return { ok: false, final: true, reason: "missing-message" };
   const org = (state.organizations || []).find((item) => item.id === message.organizationId);
   const contact = contactFor(state, message.organizationId);
   if (!org) return { ok: false, final: true, reason: "missing-organization" };
   if (!contactMarketingConsent(contact).granted) return { ok: false, final: true, reason: "missing-marketing-consent" };
-  if (!/\.example$/i.test(normalizeEmail(message.recipient)) || !/\.example$/i.test(normalizeDomain(org.domain || "")) || !/\.example$/i.test(normalizeEmail(message.sender || ""))) {
+  const configuredSender = normalizeEmail(options.configuredSender || "");
+  const senderAllowed = /\.example$/i.test(normalizeEmail(message.sender || "")) || (configuredSender && normalizeEmail(message.sender || "") === configuredSender);
+  if (!/\.example$/i.test(normalizeEmail(message.recipient)) || !/\.example$/i.test(normalizeDomain(org.domain || "")) || !senderAllowed) {
     return { ok: false, final: true, reason: "simulation-requires-fictional-example-addresses" };
   }
   if (state.paused) return { ok: false, final: false, reason: "workspace-paused" };
@@ -199,7 +201,7 @@ Smart Web Advisors`),
   };
 }
 
-export function createOutreachSequence(state, organizationId, now = isoNow()) {
+export function createOutreachSequence(state, organizationId, now = isoNow(), options = {}) {
   const next = clone(state);
   next.outreachMessages = Array.isArray(next.outreachMessages) ? next.outreachMessages : [];
   next.outbox = Array.isArray(next.outbox) ? next.outbox : [];
@@ -216,11 +218,12 @@ export function createOutreachSequence(state, organizationId, now = isoNow()) {
   if (!["warm-introduction", "prepare-assessment", "review-warm-draft", "review-draft"].includes(nextAction.nextActionKey)) {
     throw new Error(`Cannot create outreach: ${nextAction.step}. A contact address or score alone never qualifies a buyer.`);
   }
-  const sender = "larry@smartwebadvisors.example";
+  const configuredSender = normalizeEmail(options.configuredSender || "");
+  const sender = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredSender) ? configuredSender : "larry@smartwebadvisors.example";
   const consent = contactMarketingConsent(contact);
   if (!consent.granted) throw new Error("Cannot create outreach: explicit marketing consent is missing. A contact address, referral context or research score is not consent.");
   const probe = { organizationId, recipient: contact.email, sender, scheduledFor: now, step: 1, status: "draft", attempts: 0 };
-  const eligibility = outreachEligibility(next, probe, now);
+  const eligibility = outreachEligibility(next, probe, now, null, options);
   if (!eligibility.ok && eligibility.reason !== "not-due") throw new Error(`Cannot create outreach: ${eligibility.reason}`);
   const evidence = (next.evidence || []).find((item) => item.organizationId === organizationId);
   const created = OUTREACH_STEPS.map((step) => {
@@ -293,12 +296,12 @@ export function editOutreachMessage(state, messageId, patch, now = isoNow()) {
   return next;
 }
 
-export function approveOutreachMessage(state, messageId, now = isoNow()) {
+export function approveOutreachMessage(state, messageId, now = isoNow(), options = {}) {
   const next = clone(state);
   const message = (next.outreachMessages || []).find((item) => item.id === messageId);
   if (!message) throw new Error("Outreach message not found.");
   if (message.status !== "draft") throw new Error("Only current draft copy can be approved.");
-  const eligibility = outreachEligibility(next, message, now);
+  const eligibility = outreachEligibility(next, message, now, null, options);
   if (!eligibility.ok && !["not-due", "workspace-paused", "prior-confirmed-simulated-send-missing"].includes(eligibility.reason)) throw new Error(`Cannot approve outreach: ${plainReason(eligibility.reason)}`);
   const snapshot = outreachSnapshot(message);
   const approvalHash = outreachApprovalHash(message);
@@ -330,7 +333,7 @@ function findOutbox(state, message) {
   return (state.outbox || []).find((entry) => entry.idempotencyKey === message.idempotencyKey && !["failed", "suppressed"].includes(entry.status));
 }
 
-export function queueOutreachMessage(state, messageId, now = isoNow()) {
+export function queueOutreachMessage(state, messageId, now = isoNow(), options = {}) {
   const next = clone(state);
   next.outbox = Array.isArray(next.outbox) ? next.outbox : [];
   const message = (next.outreachMessages || []).find((item) => item.id === messageId);
@@ -342,7 +345,7 @@ export function queueOutreachMessage(state, messageId, now = isoNow()) {
   if (message.status !== "approved" || !message.approvalValid || outreachApprovalHash(message) !== message.approvalHash || !exactApprovedSnapshot(message)) {
     throw new Error("Only unedited exact approved content can be queued.");
   }
-  const eligibility = outreachEligibility(next, message, now);
+  const eligibility = outreachEligibility(next, message, now, null, options);
   if (!eligibility.ok && eligibility.reason !== "not-due" && eligibility.reason !== "workspace-paused") throw new Error(`Cannot queue outreach: ${plainReason(eligibility.reason)}`);
   const existing = findOutbox(next, message);
   if (existing) {
