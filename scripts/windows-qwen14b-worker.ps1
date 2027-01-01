@@ -3,6 +3,7 @@
 param(
   [string]$ServerUrl = "https://larry-powerhouse.p2psites.com",
   [string]$WorkerId = "larry-windows-qwen14b",
+  [string]$PairingCodeFile = "",
   [switch]$Repair,
   [switch]$Once
 )
@@ -38,18 +39,30 @@ if (-not $modelPresent) {
 if ($Repair -and (Test-Path $tokenFile)) { Remove-Item $tokenFile -Force }
 
 if (-not (Test-Path $tokenFile)) {
-  Write-Host "A one-time model-only pairing code is required. Generate it in the authenticated operator app under Fleet API & Integrations."
-  $secureCode = Read-Host "Paste pairing code (hidden)" -AsSecureString
-  $pairingCode = ConvertFrom-SecureText $secureCode
-  $pairBody = @{ code = $pairingCode; workerId = $WorkerId; label = "Larry Windows qwen2.5:14b loopback Ollama" } | ConvertTo-Json -Compress
-  $pair = Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/fleet-ai/worker/pair" -ContentType "application/json" -Body $pairBody
-  if (-not $pair.token) { throw "Pairing did not return a device token." }
-  New-Item -ItemType Directory -Force -Path $tokenDir | Out-Null
-  $secureToken = ConvertTo-SecureString $pair.token -AsPlainText -Force
-  $secureToken | ConvertFrom-SecureString | Set-Content -Path $tokenFile -Encoding UTF8
-  $pairingCode = $null
-  $pair.token = $null
-  Write-Host "Model-only device paired. Token is stored only as a per-user DPAPI-encrypted file at $tokenFile."
+  $codeFile = if ($PairingCodeFile) { $PairingCodeFile } else { $env:FLEET_PAIRING_CODE_FILE }
+  $pairingCode = ""
+  if ($codeFile) {
+    if (-not (Test-Path $codeFile)) { throw "Pairing code file not found: $codeFile" }
+    $pairingCode = (Get-Content $codeFile -Raw).Trim()
+  } else {
+    Write-Host "A one-time model-only pairing code is required. Generate it in the authenticated operator app under Fleet API & Integrations."
+    $secureCode = Read-Host "Paste pairing code (hidden)" -AsSecureString
+    $pairingCode = ConvertFrom-SecureText $secureCode
+  }
+  if (-not $pairingCode.StartsWith("fpc_")) { throw "A valid one-time model-only pairing code is required." }
+  try {
+    $pairBody = @{ code = $pairingCode; workerId = $WorkerId; label = "Larry Windows qwen2.5:14b loopback Ollama" } | ConvertTo-Json -Compress
+    $pair = Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/fleet-ai/worker/pair" -ContentType "application/json" -Body $pairBody
+    if (-not $pair.token) { throw "Pairing did not return a device token." }
+    New-Item -ItemType Directory -Force -Path $tokenDir | Out-Null
+    $secureToken = ConvertTo-SecureString $pair.token -AsPlainText -Force
+    $secureToken | ConvertFrom-SecureString | Set-Content -Path $tokenFile -Encoding UTF8
+    $pair.token = $null
+    Write-Host "Model-only device paired. Token is stored only as a per-user DPAPI-encrypted file at $tokenFile."
+  } finally {
+    $pairingCode = $null
+    if ($codeFile -and (Test-Path $codeFile)) { Remove-Item $codeFile -Force -ErrorAction SilentlyContinue }
+  }
 }
 
 $storedSecure = (Get-Content $tokenFile -Raw).Trim() | ConvertTo-SecureString

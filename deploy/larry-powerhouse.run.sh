@@ -11,6 +11,7 @@ pgrep -u lanebot -f '^node /home/lanebot/larry_fleet/src/Marketing-powerhouse/se
    STUDIO_AUTH_REQUIRED=1 \
    MP_PRIVATE_PILOT=1 \
    MP_ZERO_PAID_AI=1 \
+   MP_AI_TRUSTED_HOSTS=mesh.p2pdojo.com,brain.p2pdojo.com \
    BIZDEV_DEMO=0 \
    BIZDEV_DATA_PATH=$B/data/business-development.json \
    FLEET_AI_QUEUE_PATH=$B/data/fleet-ai-queue.json \

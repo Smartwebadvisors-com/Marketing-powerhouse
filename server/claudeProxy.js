@@ -10,17 +10,34 @@ function serverApiKey() {
   return (process.env.ANTHROPIC_API_KEY || "").trim();
 }
 
+function openAiV1Base(baseUrl) {
+  return /\/v1$/i.test(baseUrl) ? baseUrl : `${baseUrl}/v1`;
+}
+
 function fleetMeshConfig() {
   const key = (process.env.FLEET_MESH_KEY || "").trim();
+  const handshake = (process.env.FLEET_MESH_HANDSHAKE || "").trim();
   const baseUrl = (process.env.FLEET_MESH_URL || DEFAULT_MESH_URL).trim().replace(/\/+$/, "");
+  const brainBaseUrl = (process.env.FLEET_BRAIN_URL || baseUrl).trim().replace(/\/+$/, "");
+  const brainV1Base = openAiV1Base(brainBaseUrl);
   return {
     configured: Boolean(key),
     key,
+    handshake,
     baseUrl,
-    chatUrl: `${baseUrl}/v1/chat/completions`,
+    brainBaseUrl,
+    brainV1Base,
+    chatUrl: `${brainV1Base}/chat/completions`,
     statusUrl: `${baseUrl}/v1/mesh/status`,
     healthUrl: `${baseUrl}/health`,
   };
+}
+
+function fleetMeshHeaders(mesh = fleetMeshConfig(), extra = {}) {
+  const headers = { ...extra };
+  if (mesh.key) headers.Authorization = `Bearer ${mesh.key}`;
+  if (mesh.handshake) headers["X-Fleet-Handshake"] = mesh.handshake;
+  return headers;
 }
 
 function browserApiKey(req) {
@@ -119,8 +136,12 @@ async function verifyTrustedMesh(fetchImpl = fetch, timeoutMs = 4000) {
   if (!endpoint.ok) {
     return { ok: false, connected: false, reason: `Fleet Mesh route is not trusted: ${endpoint.reason}.`, mesh };
   }
+  const brainEndpoint = trustedEndpoint(mesh.brainBaseUrl);
+  if (!brainEndpoint.ok) {
+    return { ok: false, connected: false, reason: `Fleet Brain route is not trusted: ${brainEndpoint.reason}.`, mesh };
+  }
   try {
-    const res = await fetchWithTimeout(mesh.statusUrl, { headers: { Authorization: `Bearer ${mesh.key}` }, redirect: "manual" }, timeoutMs, fetchImpl);
+    const res = await fetchWithTimeout(mesh.statusUrl, { headers: fleetMeshHeaders(mesh), redirect: "manual" }, timeoutMs, fetchImpl);
     if (Number(res.status) >= 300 && Number(res.status) < 400) {
       return { ok: false, connected: false, reason: "Fleet Mesh status attempted a redirect; redirects are not trusted for local AI routes.", mesh };
     }
@@ -266,7 +287,7 @@ async function getTextLaneStatus() {
     try {
       const res = await fetchWithTimeout(
         mesh.statusUrl,
-        { headers: { Authorization: `Bearer ${mesh.key}` } },
+        { headers: fleetMeshHeaders(mesh) },
         4000
       );
       const raw = await res.text();
@@ -490,10 +511,7 @@ function mountClaude(app) {
           mesh.chatUrl,
           {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${mesh.key}`,
-            },
+            headers: fleetMeshHeaders(mesh, { "Content-Type": "application/json" }),
             redirect: "manual",
             body: JSON.stringify({
               model: "auto",
@@ -579,10 +597,7 @@ function mountClaude(app) {
           mesh.chatUrl,
           {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${mesh.key}`,
-            },
+            headers: fleetMeshHeaders(mesh, { "Content-Type": "application/json" }),
             body: JSON.stringify(payload),
           },
           92000
@@ -645,6 +660,7 @@ module.exports = {
   mountClaude,
   serverApiKey,
   fleetMeshConfig,
+  fleetMeshHeaders,
   anthropicToOpenAIMessages,
   openAIToAnthropicResponse,
   getTextLaneStatus,
