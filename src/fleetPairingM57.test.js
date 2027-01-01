@@ -133,6 +133,78 @@ describe("M5.7 exact Fleet model pairing", () => {
     }
   });
 
+  test("rejected exact-model output keeps queue attribution in fallback provenance", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mp-plugin-fixture-"));
+    ["source-intelligence", "brand-profile", "strategy", "local-services", "quality-review"].forEach((skill) => {
+      fs.mkdirSync(path.join(root, "skills", skill), { recursive: true });
+      fs.writeFileSync(path.join(root, "skills", skill, "SKILL.md"), `---\nname: ${skill}\n---\nUse only supplied evidence.`);
+    });
+    fs.writeFileSync(path.join(root, "plugin.json"), JSON.stringify({ name: "marketing-powerhouse", version: "0.9.22" }));
+    process.env.MP_PLUGIN_PATH = root;
+    process.env.MP_FLEET_INFERENCE_ENABLED = "1";
+    process.env.MP_FLEET_REQUIRED_MODEL = "qwen2.5:14b-instruct";
+    process.env.FLEET_AI_QUEUE_PATH = tempFile("mp-invalid-provenance-queue");
+    const worker = {
+      workerId: "larry-windows-qwen14b",
+      capabilities: ["structured-output"],
+      models: ["qwen2.5:14b-instruct"],
+      maxConcurrent: 1,
+      lastSeenAt: new Date().toISOString(),
+      pairingScope: "model-only",
+    };
+    const queue = emptyQueue();
+    queue.workers.push(worker);
+    writeQueue(queue, process.env.FLEET_AI_QUEUE_PATH);
+    const access = createQueueAccess();
+    const completeNextInvalid = async () => {
+      for (let index = 0; index < 80; index += 1) {
+        const leased = access.lease(worker).result;
+        if (leased) {
+          access.complete({
+            jobId: leased.id,
+            leaseToken: leased.leaseToken,
+            workerId: worker.workerId,
+            ok: true,
+            model: "qwen2.5:14b-instruct",
+            result: { content: [{ type: "text", text: "{\"decisionSupport\":{\"bottleneck\":\"The estimate action is buried.\",\"tradeOff\":\"Measure before expanding.\",\"missingEvidence\":\"Without a baseline Larry cannot decide.\",\"walkthroughFocus\":\"Review the baseline decision.\"}}" }], requestedModel: "qwen2.5:14b-instruct", fallbackUsed: false },
+          });
+          return leased.id;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error("exact model job was not leased");
+    };
+    const assessmentPromise = mpAdapter.assess({
+      organization: { id: "solid", name: "Solid Rock Contracting" },
+      assessmentType: "paid",
+      fictional: true,
+      evidence: [{ id: "ev-solid", fact: "The page explains remodeling services but the estimate action is buried.", extractionStatus: "observed", sourceUrl: "https://solid.example" }],
+      consultingBaseline: {
+        action: { title: "Make the estimate action prominent", description: "Add a prominent estimate action linked to the existing contact path.", measure: "For 30 days, compare qualified estimate inquiries with the prior 30-day baseline.", hypotheses: [] },
+        questions: ["Which inquiries count as qualified?"],
+        unknowns: ["Qualified inquiry baseline is missing."],
+        priorities: [],
+        plan: [],
+      },
+    });
+    const firstJobId = await completeNextInvalid();
+    const secondJobId = await completeNextInvalid();
+    const result = await assessmentPromise;
+    expect(firstJobId).not.toBe(secondJobId);
+    expect(result.fallbackUsed).toBe(true);
+    expect(result.executedInference).toBe(true);
+    expect(result.outputValidated).toBe(false);
+    expect(result.provenance).toMatchObject({
+      mode: "exact-fleet-worker-model",
+      model: "qwen2.5:14b-instruct",
+      requiredModel: "qwen2.5:14b-instruct",
+      workerId: "larry-windows-qwen14b",
+      fallbackUsed: false,
+    });
+    expect(result.provenance.queueJobId).toBe(secondJobId);
+    expect(result.provenance.queueLatencyMs).toEqual(expect.any(Number));
+  });
+
   test("Marketing Powerhouse status distinguishes offline and exact paired 14B workers", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "mp-plugin-fixture-"));
     ["source-intelligence", "brand-profile", "strategy", "local-services", "quality-review"].forEach((skill) => {
