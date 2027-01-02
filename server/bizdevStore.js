@@ -232,7 +232,7 @@ function sanitizeState(input) {
     fleetCandidates: arr(src.fleetCandidates),
     fleetDiscoveryRuns: arr(src.fleetDiscoveryRuns),
     fleetRoutingSnapshots: arr(src.fleetRoutingSnapshots).slice(0, 20),
-    prospectDiscoveryPreviewRuns: arr(src.prospectDiscoveryPreviewRuns).slice(0, 10),
+    prospectDiscoveryPreviewRuns: arr(src.prospectDiscoveryPreviewRuns),
     prospectDiscoveryConfig: (() => {
       const config = prospectDiscovery.sanitizeProspectDiscoveryConfig(src.prospectDiscoveryConfig || {});
       config.approvedSources = config.approvedSources
@@ -1193,7 +1193,7 @@ function persistPreviewResult(store, result, input = {}) {
     return { run: updatedRun, duplicate: false, updated: true };
   }
   const run = persistentPreviewRun(result, input, now);
-  workspace.prospectDiscoveryPreviewRuns = [run, ...(workspace.prospectDiscoveryPreviewRuns || [])].slice(0, 10);
+  workspace.prospectDiscoveryPreviewRuns = [run, ...(workspace.prospectDiscoveryPreviewRuns || [])];
   workspace.activities.unshift({ id: `act_${Date.parse(run.at).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: run.retrievalState === "pending" ? `Pending preview ${run.id} started; collection will update this same saved run; preview only, 0 imports and 0 outreach` : `${run.rows.length} preview row(s) recorded in ${run.liveMode} mode; preview only, 0 imports and 0 outreach`, at: run.at });
   writeStore(store);
   return { run, duplicate: false, updated: false };

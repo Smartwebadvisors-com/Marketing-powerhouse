@@ -122,7 +122,7 @@ button:disabled { opacity: .38; filter: grayscale(.55); cursor: not-allowed; box
 .bd-discovery-head { display: flex; justify-content: space-between; gap: 14px; align-items: flex-start; border-bottom: 1px solid #223a5d; padding-bottom: 12px; }
 .bd-discovery-head p { margin: 0; color: #9dadca; }
 .bd-discovery-rank { color: #8fe7d1 !important; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
-.bd-discovery-score { min-width: 92px; text-align: center; background: #07111f; border: 1px solid #31527a; border-radius: 12px; padding: 10px; }
+.bd-discovery-score { min-width: 112px; text-align: center; background: #07111f; border: 1px solid #31527a; border-radius: 12px; padding: 10px; white-space: nowrap; }
 .bd-discovery-score strong { display: block; color: #00d4b0; font-size: 24px; }
 .bd-discovery-score span, .bd-score-grid span { display: block; color: #9dadca; font-size: 12px; line-height: 1.35; }
 .bd-score-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
