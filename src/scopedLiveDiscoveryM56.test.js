@@ -111,12 +111,17 @@ describe('scoped live discovery controls', () => {
     expect(preflight.checks.find((check) => check.id === 'operator-setup')).toMatchObject({ status: 'pass' });
   });
 
-  test('rejects widened geography, industry, row caps, schedules and missing server switches', () => {
+  test('accepts recognized widened geography and flexible industries while retaining safety caps', () => {
     liveEnv();
-    expect(validateProspectDiscoverySetup(scopedConfig({ serviceArea: 'Bethlehem, PA' }), { privatePilot: true }).join(' ')).toContain('Allentown, PA');
-    expect(validateProspectDiscoverySetup(scopedConfig({ targetIndustries: ['handyman', 'remodeling'] }), { privatePilot: true }).join(' ')).toContain('one handyman target industry');
+    const baseSource = scopedConfig().approvedSources[1];
+    const widenedSources = [
+      { ...baseSource, id: 'originalyp-bethlehem', label: 'OriginalYP Bethlehem directory', url: 'https://www.originalyp.com/results/records?classification=HANDYMAN+SERVICES&location=Bethlehem%2C+PA' },
+      { ...scopedConfig().approvedSources[2], id: 'servicejan-bethlehem', label: 'ServiceJan Bethlehem directory', url: 'https://www.servicejan.com/services/handyman/pa/bethlehem' },
+    ];
+    expect(validateProspectDiscoverySetup(scopedConfig({ serviceArea: 'Bethlehem, PA', targetIndustries: ['handyman', 'remodeling'], approvedSources: widenedSources }), { privatePilot: true })).toEqual([]);
+    expect(validateProspectDiscoverySetup(scopedConfig({ serviceArea: 'Not a real United States scope', approvedSources: widenedSources }), { privatePilot: true }).join(' ')).toContain('recognized United States scope');
     expect(validateProspectDiscoverySetup(scopedConfig({ maxRowsPerSource: 11 }), { privatePilot: true }).join(' ')).toContain('at most ten rows');
-    expect(validateProspectDiscoverySetup(scopedConfig({ approvedSources: scopedConfig().approvedSources.slice(0, 1) }), { privatePilot: true }).join(' ')).toContain('exactly the approved Lehigh Valley Chamber, OriginalYP and ServiceJan');
+    expect(validateProspectDiscoverySetup(scopedConfig({ approvedSources: scopedConfig().approvedSources.slice(0, 1) }), { privatePilot: true }).join(' ')).toContain('OriginalYP or ServiceJan');
     expect(validateProspectDiscoverySetup(scopedConfig({ maxRetrievalSeconds: 31 }), { privatePilot: true }).join(' ')).toContain('at most thirty seconds');
     expect(validateProspectDiscoverySetup(scopedConfig({ schedule: { enabled: true, intervalMinutes: 1440 } }), { privatePilot: true }).join(' ')).toContain('schedules must stay disabled');
     delete process.env.MP_SCOPED_LIVE_DISCOVERY_ENABLED;

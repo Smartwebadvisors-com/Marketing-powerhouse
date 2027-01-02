@@ -5,6 +5,7 @@ const shortlistCore = require("../src/prospectShortlistCore.mjs");
 const { outputText } = require("./aiOutputQuality");
 const { createQueueAccess, findRecentModelWorker, waitForQueueJob } = require("./fleetAiQueue");
 const { privatePilotEnabled } = require("./zeroAiPolicy");
+const geo = require("./usGeoScope");
 
 const LIVE_ACTIVATION_PHRASE = "I authorize live permitted source retrieval";
 const SCOPED_SOURCE_REQUIREMENTS = [
@@ -122,21 +123,39 @@ function normalizeScopedSourceUrl(url) {
   return String(url || "").trim().replace(/\/+$/, "").toLowerCase();
 }
 
-function scopedSourceTypesValid(urlSources) {
-  if (urlSources.length !== SCOPED_SOURCE_REQUIREMENTS.length) return false;
-  return SCOPED_SOURCE_REQUIREMENTS.every((required) => urlSources.some((source) => source.type === required.type
+const GENERAL_LIVE_SOURCE_TYPES = ["weblink-atlas-directory", "originalyp-directory", "servicejan-directory"];
+
+function sourceTypeHostValid(source) {
+  try {
+    const host = new URL(source.url).hostname.toLowerCase();
+    if (source.type === "originalyp-directory") return host === "originalyp.com" || host.endsWith(".originalyp.com");
+    if (source.type === "servicejan-directory") return host === "servicejan.com" || host.endsWith(".servicejan.com");
+    if (source.type === "weblink-atlas-directory") return Boolean(host) && !core.privateHostOrIp(host);
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function exactPilotSourcesPresent(urlSources) {
+  return urlSources.length === SCOPED_SOURCE_REQUIREMENTS.length && SCOPED_SOURCE_REQUIREMENTS.every((required) => urlSources.some((source) => source.type === required.type
     && normalizeScopedSourceUrl(source.url) === normalizeScopedSourceUrl(required.url)
     && String(source.tenant || "") === required.tenant));
 }
 
+function scopedSourceTypesValid(urlSources) {
+  if (!urlSources.length) return false;
+  if (exactPilotSourcesPresent(urlSources)) return true;
+  return urlSources.every((source) => GENERAL_LIVE_SOURCE_TYPES.includes(source.type) && sourceTypeHostValid(source))
+    && urlSources.some((source) => ["originalyp-directory", "servicejan-directory"].includes(source.type));
+}
+
 function scopedPilotLiveScopeValid(config) {
-  const area = compact(config.serviceArea, 160).toLowerCase();
-  const industries = (Array.isArray(config.targetIndustries) ? config.targetIndustries : []).map((item) => compact(item, 120).toLowerCase());
+  const location = geo.parseUsLocationScope(config.serviceArea);
+  const industry = geo.industryScope(config.targetIndustries);
   const urlSources = (Array.isArray(config.approvedSources) ? config.approvedSources : []).filter((source) => source && source.enabled !== false && source.url);
-  return /(?:^|\b)allentown(?:\b|,)/.test(area)
-    && (/(?:^|\b)pa(?:\b|$)/.test(area) || /pennsylvania/.test(area))
-    && industries.length === 1
-    && ["handyman", "handyman services", "handyman & repair services", "handyman repair services"].includes(industries[0])
+  return location.recognized === true
+    && (industry.allIndustries || industry.terms.length > 0)
     && Number(config.maxRowsPerSource) <= SCOPED_MAX_ROWS_PER_SOURCE
     && Number(config.maxPagesPerSite) <= SCOPED_MAX_PAGES_PER_SITE
     && Number(config.maxRetrievalSeconds) <= SCOPED_MAX_RETRIEVAL_SECONDS
@@ -158,19 +177,72 @@ function liveUrlRetrievalAllowed(config, privatePilot = privatePilotEnabled()) {
   return privatePilot ? scopedPilotLiveAuthorized(config) : true;
 }
 
+function canonicalLocationKey(value) {
+  const scope = geo.parseUsLocationScope(value);
+  if (!scope.recognized) return `custom:${scope.normalized}`;
+  if (scope.kind === "nationwide") return "nationwide";
+  if (scope.kind === "zip") return `zip:${scope.zip}`;
+  if (scope.kind === "statewide") return `state:${scope.stateCode}`;
+  return `${scope.kind}:${(scope.city || scope.county).toLowerCase()}:${scope.stateCode}`;
+}
+
+function servicejanPathParts(urlText) {
+  try {
+    const parts = new URL(urlText || "").pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts[0] !== "services") return { category: "", state: "", city: "" };
+    return { category: parts[1] || "", state: parts[2] || "", city: parts[3] || "" };
+  } catch {
+    return { category: "", state: "", city: "" };
+  }
+}
+
+function categoriesCompatible(targetIndustries, sourceCategory) {
+  const industry = geo.industryScope(targetIndustries);
+  if (industry.allIndustries) return true;
+  const sourceText = compact(sourceCategory, 160).toLowerCase().replace(/[-_+]+/g, " ");
+  if (!sourceText) return true;
+  return industry.terms.some((term) => sourceText.includes(term.phrase) || (term.tokens.length && term.tokens.every((token) => sourceText.includes(token))) || term.tokens.some((token) => token.length > 4 && sourceText.includes(token)));
+}
+
+function sourceScopeMismatchErrors(config, urlSources) {
+  const errors = [];
+  const configuredKey = canonicalLocationKey(config.serviceArea);
+  const configuredScope = geo.parseUsLocationScope(config.serviceArea);
+  urlSources.forEach((source) => {
+    try {
+      const url = new URL(source.url);
+      if (source.type === "originalyp-directory") {
+        const queryLocation = compact(url.searchParams.get("location") || "", 160);
+        if (queryLocation && canonicalLocationKey(queryLocation) !== configuredKey) errors.push(`${source.label}: OriginalYP location '${queryLocation}' does not match configured scope '${config.serviceArea}'`);
+        const classification = compact(url.searchParams.get("classification") || "", 160);
+        if (classification && !categoriesCompatible(config.targetIndustries, classification)) errors.push(`${source.label}: OriginalYP classification '${classification}' does not match the requested category/keyword scope`);
+      }
+      if (source.type === "servicejan-directory") {
+        const parts = servicejanPathParts(source.url);
+        if (parts.state && configuredScope.stateCode && parts.state.toLowerCase() !== configuredScope.stateCode.toLowerCase()) errors.push(`${source.label}: ServiceJan state '${parts.state}' does not match configured scope '${config.serviceArea}'`);
+        if (configuredScope.kind === "city-state" && parts.city && geo.slugifyScopePart(parts.city) !== geo.slugifyScopePart(configuredScope.city)) errors.push(`${source.label}: ServiceJan city '${parts.city}' does not match configured scope '${config.serviceArea}'`);
+        if (["zip", "county-state"].includes(configuredScope.kind)) errors.push(`${source.label}: ServiceJan city/state paths cannot prove ZIP or county relevance; use an approved ZIP/county-capable source such as OriginalYP`);
+        if (parts.category && !categoriesCompatible(config.targetIndustries, parts.category.replace(/-/g, " "))) errors.push(`${source.label}: ServiceJan category '${parts.category}' does not match the requested category/keyword scope`);
+      }
+    } catch { /* URL validation reports the parse problem separately */ }
+  });
+  return errors;
+}
+
 function scopedPilotLiveScopeErrors(config) {
   const errors = [];
-  const area = compact(config.serviceArea, 160).toLowerCase();
-  const industries = (Array.isArray(config.targetIndustries) ? config.targetIndustries : []).map((item) => compact(item, 120).toLowerCase());
+  const location = geo.parseUsLocationScope(config.serviceArea);
+  const industry = geo.industryScope(config.targetIndustries);
   const urlSources = (Array.isArray(config.approvedSources) ? config.approvedSources : []).filter((source) => source && source.enabled !== false && source.url);
-  if (!(/(?:^|\b)allentown(?:\b|,)/.test(area) && (/(?:^|\b)pa(?:\b|$)/.test(area) || /pennsylvania/.test(area)))) errors.push("scoped pilot live retrieval is limited to Allentown, PA");
-  if (!(industries.length === 1 && ["handyman", "handyman services", "handyman & repair services", "handyman repair services"].includes(industries[0]))) errors.push("scoped pilot live retrieval is limited to one handyman target industry");
-  if (Number(config.maxRowsPerSource) > SCOPED_MAX_ROWS_PER_SOURCE || urlSources.some((source) => Number(source.maxRows) > SCOPED_MAX_ROWS_PER_SOURCE)) errors.push("scoped live retrieval allows at most ten rows per approved source");
-  if (Number(config.maxPagesPerSite) > SCOPED_MAX_PAGES_PER_SITE) errors.push("scoped live retrieval allows at most five pages per company site");
-  if (Number(config.maxRetrievalSeconds) > SCOPED_MAX_RETRIEVAL_SECONDS) errors.push("scoped live retrieval allows at most thirty seconds per company site");
-  if (Number(config.minRequestIntervalMs) < SCOPED_MIN_REQUEST_INTERVAL_MS) errors.push("scoped live retrieval requires at least 10000ms between requests");
-  if (config.schedule?.enabled === true) errors.push("scoped live retrieval is operator-triggered only; schedules must stay disabled");
-  if (!scopedSourceTypesValid(urlSources)) errors.push("scoped live retrieval requires exactly the approved Lehigh Valley Chamber, OriginalYP and ServiceJan source types");
+  if (!location.recognized) errors.push("live retrieval requires a recognized United States scope: city/state, county/state, ZIP, statewide state, or nationwide");
+  if (!(industry.allIndustries || industry.terms.length)) errors.push("live retrieval requires at least one target category/keyword or All Industries");
+  if (Number(config.maxRowsPerSource) > SCOPED_MAX_ROWS_PER_SOURCE || urlSources.some((source) => Number(source.maxRows) > SCOPED_MAX_ROWS_PER_SOURCE)) errors.push("live retrieval allows at most ten rows per approved source");
+  if (Number(config.maxPagesPerSite) > SCOPED_MAX_PAGES_PER_SITE) errors.push("live retrieval allows at most five pages per company site");
+  if (Number(config.maxRetrievalSeconds) > SCOPED_MAX_RETRIEVAL_SECONDS) errors.push("live retrieval allows at most thirty seconds per company site");
+  if (Number(config.minRequestIntervalMs) < SCOPED_MIN_REQUEST_INTERVAL_MS) errors.push("live retrieval requires at least 10000ms between requests");
+  if (config.schedule?.enabled === true) errors.push("live retrieval is operator-triggered only; schedules must stay disabled");
+  if (!scopedSourceTypesValid(urlSources)) errors.push("live retrieval requires approved public OriginalYP or ServiceJan sources; Weblink/Atlas chamber sources may supplement a local scope but coverage is not nationwide or exhaustive");
+  else errors.push(...sourceScopeMismatchErrors(config, urlSources));
   return errors;
 }
 
@@ -260,11 +332,27 @@ function exclusionMatch(config, workspace, candidate) {
 }
 
 function filterMatches(config, candidate) {
-  const industries = config.targetIndustries.map((item) => item.toLowerCase());
-  const industry = industries.length ? industries.includes(String(candidate.industry || "").toLowerCase()) : true;
-  const area = String(config.serviceArea || "").toLowerCase().split(/\s+/)[0];
-  const geography = area ? String(candidate.serviceArea || "").toLowerCase().includes(area) : true;
-  return { industry, geography };
+  const industryText = [candidate.industry, candidate.name, candidate.fact, ...(Array.isArray(candidate.evidence) ? candidate.evidence.map((item) => `${item.fact || ""} ${item.kind || ""}`) : [])].filter(Boolean).join(" ");
+  const industryResult = geo.industryMatches(config.targetIndustries, industryText);
+  const scope = geo.parseUsLocationScope(config.serviceArea);
+  const primaryLocationText = compact(candidate.serviceArea, 300);
+  const supportingLocationText = [candidate.serviceArea, candidate.fact, ...(Array.isArray(candidate.evidence) ? candidate.evidence.map((item) => item.fact || "") : [])].filter(Boolean).join(" ");
+  let locationResult = geo.locationMatchesScope(primaryLocationText, scope);
+  if (!locationResult.match && !["zip", "county-state"].includes(scope.kind)) locationResult = geo.locationMatchesScope(supportingLocationText, scope);
+  if (!locationResult.match && ["zip", "county-state"].includes(scope.kind) && candidate.locationPrecision === "source-query" && compact(candidate.sourceQueryLocation, 160).toLowerCase() === compact(config.serviceArea, 160).toLowerCase()) {
+    locationResult = { match: true, precision: "source-query", reason: `the approved source was queried for ${scope.label}, but the row itself does not prove the exact ${scope.kind === "zip" ? "ZIP" : "county"}` };
+  }
+  const industryInfo = geo.industryScope(config.targetIndustries);
+  return {
+    industry: industryResult.match,
+    geography: locationResult.match,
+    industryReason: industryResult.reason,
+    geographyReason: locationResult.reason,
+    industryLabel: industryResult.matched || industryInfo.label || config.targetIndustries[0] || "target category",
+    allIndustries: industryInfo.allIndustries,
+    locationLabel: scope.label || config.serviceArea,
+    locationPrecision: locationResult.precision,
+  };
 }
 
 function evidenceConflicts(evidence) {
@@ -333,11 +421,11 @@ function historyRowsForRun(run) {
     const identity = row.identity?.key ? row.identity : businessIdentity(row);
     const key = identity.key || row.key;
     if (!key) return;
-    const normalized = { ...row, identity, displayed: row.displayed === true || (row.displayed !== false && displayedDefault) };
+    const normalized = { ...row, identity, displayed: row.displayed === true ? true : row.displayed === false ? false : row.displayed === null ? null : displayedDefault === true };
     const existing = merged.get(key);
     if (!existing || (!existing.displayed && normalized.displayed) || (normalized.evidence || []).length > (existing.evidence || []).length) merged.set(key, normalized);
   };
-  (Array.isArray(run?.allRows) ? run.allRows : []).forEach((row) => addRow(row, row?.displayed === true));
+  (Array.isArray(run?.allRows) ? run.allRows : []).forEach((row) => addRow(row, false));
   (Array.isArray(run?.rows) ? run.rows : []).forEach((row) => addRow(row, true));
   return [...merged.values()];
 }
@@ -353,7 +441,7 @@ function previousPreviewMatch(workspace, candidate) {
         runId: run.id,
         at: run.at,
         score: row.researchPriorityScore,
-        visibility: row.displayed === false ? "below-cutoff" : "displayed",
+        visibility: row.displayed === false ? "below-cutoff" : row.displayed === null ? "filtered-out" : "displayed",
         stableKey: row.identity?.key || identity.key,
         archived: run.archivedAt ? true : false,
         trashed: run.trashedAt ? true : false,
@@ -369,9 +457,14 @@ function evidenceHasCustomerAction(evidence) {
 
 function explainableProspectScore(candidate, match, evidence, observedOpportunity, stale, conflicts) {
   const text = `${candidate.name || ""} ${candidate.fact || ""} ${evidence.map((item) => `${item.fact || ""} ${item.kind || ""}`).join(" ")}`.toLowerCase();
-  const broadServiceMix = /20\+ services|broad (?:public )?service mix|across handyman services,|plumbing, electrical|generator, electrical|hvac, and handyman|alongside a broad range/.test(text);
-  const explicitSpecialist = match.industry && !broadServiceMix && (/\bhandyman\b/.test(String(candidate.name || "").toLowerCase()) || /directory category summary:\s*handyman\b/.test(text) || /provides handyman services/.test(text));
-  const servicePoints = !match.industry ? 0 : broadServiceMix ? 15 : explicitSpecialist ? 30 : 20;
+  const industryLabel = compact(match.industryLabel || "target category", 120);
+  const industryPhrase = industryLabel.toLowerCase();
+  const industryTokens = industryPhrase.split(/[^a-z0-9]+/).filter((token) => token.length > 2 && !["services", "service", "business", "businesses", "and", "the"].includes(token));
+  const broadServiceMix = !match.allIndustries && /20\+ services|broad (?:public )?service mix|across handyman services,|plumbing, electrical|generator, electrical|hvac, and handyman|alongside a broad range/.test(text);
+  const targetInName = !match.allIndustries && industryTokens.length && industryTokens.every((token) => String(candidate.name || "").toLowerCase().includes(token));
+  const targetInCategory = !match.allIndustries && (text.includes(`directory category summary: ${industryPhrase}`) || text.includes(`provides ${industryPhrase}`) || new RegExp(`\\b${industryPhrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text));
+  const explicitSpecialist = match.industry && !match.allIndustries && !broadServiceMix && (targetInName || targetInCategory);
+  const servicePoints = !match.industry ? 0 : match.allIndustries ? 20 : broadServiceMix ? 15 : explicitSpecialist ? 30 : 20;
   const geographyPoints = match.geography ? 20 : 0;
   const detailPoints = evidence.length ? 10 : 0;
   const datedPoints = evidence.some((item) => Number.isFinite(Date.parse(item.observedAt || ""))) ? 5 : 0;
@@ -380,9 +473,20 @@ function explainableProspectScore(candidate, match, evidence, observedOpportunit
   const visibilityPoints = evidence.some((item) => /review|social|local-search|visibility/i.test(item.kind || "")) ? 5 : 0;
   const supportedPoints = observedOpportunity ? 15 : 0;
   const measurablePathPoints = !observedOpportunity && evidenceHasCustomerAction(evidence) ? 5 : 0;
+  const serviceExplanation = match.allIndustries && servicePoints
+    ? "+20 fit: all-industry scope matches, but no category-specific service fit is claimed"
+    : servicePoints === 30
+      ? `+30 fit: ${industryLabel} is explicitly presented as the primary specialist service`
+      : servicePoints === 20
+        ? `+20 fit: ${industryLabel} category/keyword evidence matches, but specialist focus is not explicit`
+        : servicePoints === 15
+          ? `+15 fit: ${industryLabel} appears inside a broader multi-service mix`
+          : "+0 fit: target category/keyword evidence does not match";
+  const locationLabel = compact(match.locationLabel || "the configured service area", 120);
+  const locationPrecision = match.locationPrecision === "source-query" ? " at source-query precision; exact row geography remains unproven" : match.locationPrecision && match.locationPrecision.endsWith("unproven") ? " with exact geography unproven" : "";
   const breakdown = [
-    { dimension: "fit", points: servicePoints, max: 30, explanation: servicePoints === 30 ? "+30 fit: handyman is explicitly presented as the primary specialist service" : servicePoints === 20 ? "+20 fit: handyman category matches, but specialist focus is not explicit" : servicePoints === 15 ? "+15 fit: handyman appears inside a broader multi-service mix" : "+0 fit: target service does not match" },
-    { dimension: "fit", points: geographyPoints, max: 20, explanation: geographyPoints ? "+20 fit: Allentown, PA service area is demonstrated" : "+0 fit: service area does not match the scoped territory" },
+    { dimension: "fit", points: servicePoints, max: 30, explanation: serviceExplanation },
+    { dimension: "fit", points: geographyPoints, max: 20, explanation: geographyPoints ? `+20 fit: ${locationLabel} service area is demonstrated${locationPrecision}` : `+0 fit: service area evidence does not match ${locationLabel}` },
     { dimension: "fit", points: detailPoints, max: 10, explanation: detailPoints ? "+10 fit: dated public source evidence describes the business or service mix" : "+0 fit: no usable public service detail was retrieved" },
     { dimension: "evidence", points: datedPoints, max: 5, explanation: datedPoints ? "+5 evidence: source evidence is dated" : "+0 evidence: no dated source evidence" },
     { dimension: "evidence", points: corroboratedPoints, max: 8, explanation: corroboratedPoints ? "+8 evidence: independent sources corroborate the same business" : "+0 evidence: no independent-source corroboration yet" },
@@ -689,6 +793,7 @@ function candidatesFromWorkerResult(result, source) {
     errors: Array.isArray(retrieval.errors) ? retrieval.errors : [],
     empty: retrieval.empty === true || retrieval.retrievalStatus === "empty",
     retrievalStatus: retrieval.retrievalStatus || "unknown",
+    coverage: retrieval.coverage && typeof retrieval.coverage === "object" ? retrieval.coverage : null,
   };
 }
 
@@ -975,6 +1080,42 @@ function previewPersistenceKey(config, retrievalJobs, now = new Date().toISOStri
   })).digest("hex").slice(0, 24);
 }
 
+function sourceCoverageReport(parsed, source, job = null, { duplicate = false, collectOnly = false } = {}) {
+  const coverage = parsed?.coverage && typeof parsed.coverage === "object" ? parsed.coverage : {};
+  const manualOrInline = ["manual-url", "inline-manual-content"].includes(parsed?.retrievalStatus) || /manual input/.test(String(coverage.freshness || ""));
+  const demoOrLoopback = (() => {
+    try {
+      const host = new URL(source.url || "").hostname.toLowerCase();
+      return host === "example" || host.endsWith(".example") || core.privateHostOrIp(host);
+    } catch {
+      return manualOrInline;
+    }
+  })();
+  const evidenceClass = manualOrInline || demoOrLoopback ? "test/fixture/manual" : parsed?.retrievalStatus === "retrieved" ? "verified live public retrieval" : "live public source pending or unverified";
+  const accessMode = manualOrInline ? "no network fetch" : collectOnly ? "cached completed job collected without triggering a new fetch" : duplicate ? "reused existing idempotent retrieval job" : job ? "new retrieval job requested" : "no retrieval job";
+  return {
+    sourceId: source.id,
+    sourceLabel: source.label,
+    sourceType: source.type,
+    url: coverage.url || source.url || "manual input",
+    status: coverage.status || 0,
+    retrievalStatus: parsed?.retrievalStatus || coverage.retrievalStatus || "unknown",
+    retrievedAt: coverage.retrievedAt || job?.completedAt || "",
+    rowsRequested: coverage.rowsRequested ?? Math.min(source.maxRows, 10),
+    rowsReturned: coverage.rowsReturned ?? (Array.isArray(parsed?.candidates) ? parsed.candidates.length : 0),
+    totalCount: coverage.totalCount ?? null,
+    pagesFetched: coverage.pagesFetched ?? 0,
+    apiRequests: coverage.apiRequests ?? 0,
+    profileRequests: coverage.profileRequests ?? 0,
+    pagination: coverage.pagination || "bounded batch; pagination details unavailable",
+    bytes: coverage.bytes || 0,
+    errors: [...new Set([...(Array.isArray(coverage.errors) ? coverage.errors : []), ...(Array.isArray(parsed?.errors) ? parsed.errors : [])])].slice(0, 8),
+    evidenceClass,
+    accessMode,
+    coverageNote: coverage.coverageNote || "Bounded on-demand batch; not exhaustive coverage.",
+  };
+}
+
 async function previewProspectDiscovery(workspace, input = {}, now = new Date().toISOString()) {
   const saved = workspace.prospectDiscoveryConfig && typeof workspace.prospectDiscoveryConfig === "object" ? workspace.prospectDiscoveryConfig : {};
   const config = sanitizeProspectDiscoveryConfig({ ...saved, ...(input.config || {}), approvedSources: input.config?.approvedSources || saved.approvedSources || [] });
@@ -987,6 +1128,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
   const rows = [];
   const queuedJobs = [];
   const retrievalJobs = [];
+  const coverageReports = [];
   const batchSeen = new Set();
   const collectOnly = input.collectOnly === true;
   let anyQueued = false;
@@ -994,6 +1136,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
   for (const source of config.approvedSources.filter((item) => item.enabled)) {
     let parsed = { candidates: [], errors: [], empty: false, retrievalStatus: "not-started" };
     let job = null;
+    let sourceJobDuplicate = false;
     if (source.type === "manual-url") {
       parsed = { candidates: [manualUrlCandidate(source, config, now)], errors: [], empty: false, retrievalStatus: "manual-url" };
     } else if (source.inlineContent) {
@@ -1015,6 +1158,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
         const enqueued = enqueueSourceJob(source, config, now);
         job = enqueued.result.job;
         duplicate = enqueued.result.duplicate === true;
+        sourceJobDuplicate = duplicate;
       }
       if (job) {
         retrievalJobs.push(job);
@@ -1027,6 +1171,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
         }
       }
     }
+    coverageReports.push(sourceCoverageReport(parsed, source, job, { duplicate: sourceJobDuplicate, collectOnly }));
     parsed.errors.forEach((error) => warnings.push(`${source.label}: ${error}`));
     anyEmpty = anyEmpty || parsed.empty;
     parsed.candidates.forEach((candidate) => {
@@ -1076,7 +1221,14 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
   const unfilteredVisibleRows = scopedCap ? filtered.eligibleRows.slice(0, scopedCap) : filtered.eligibleRows;
   const dedupedRows = filters.viewAll ? displayPool : displayPool.slice(0, visibleCap);
   const displayedKeys = new Set(dedupedRows.map((row) => row.key));
-  const historyRows = filtered.eligibleRows.map((row) => ({ ...row, displayed: displayedKeys.has(row.key) }));
+  const displayPoolKeys = new Set(displayPool.map((row) => row.key));
+  const historyRows = filtered.eligibleRows.map((row) => {
+    if (!displayPoolKeys.has(row.key)) {
+      const filteredOut = filters.excludeReviewed && row.historyStatus === "human-reviewed" ? "exclude-reviewed" : filters.showNewOnly && row.historyStatus !== "new" ? "new-only" : "active-filters";
+      return { ...row, displayed: null, filteredOut };
+    }
+    return { ...row, displayed: displayedKeys.has(row.key) };
+  });
   const repeatedRows = allDedupedRows.filter((row) => row.seenInPreviousPreview).map((row) => ({ key: row.key, name: row.name, researchPriorityScore: row.researchPriorityScore, previousPreview: row.previousPreview, historyStatus: row.historyStatus, includedInTopRows: dedupedRows.some((item) => item.key === row.key) }));
   const progress = retrievalJobProgress(retrievalJobs);
   const persistenceKey = previewPersistenceKey(config, retrievalJobs, now);
@@ -1107,6 +1259,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
     historyRows,
     queuedJobs,
     progress,
+    coverageReports,
     collectOnly,
     filters,
     filterSummary: {
@@ -1284,7 +1437,7 @@ function prospectDiscoveryPreflight(workspace, now = new Date().toISOString()) {
   add("operator-setup", setupErrors.length ? "fail" : "pass", "Operator setup and approval", setupErrors.length ? setupErrors.join("; ") : `${config.targetIndustries.length} industries, territory '${config.serviceArea}', ${config.approvedSources.length} approved source(s), exclusions and explicit operator approval are configured.`, setupErrors.length ? "Complete the plain-English discovery setup before previewing." : "Preview before import; setup approval is not evidence review.");
   add("source-permissions", config.approvedSources.every((source) => !source.enabled || (!source.url && !source.inlineContent) || (source.permissionConfirmed && source.operatorApproved)) ? "pass" : "fail", "Approved-source permissions", `${config.approvedSources.filter((source) => source.enabled).length} enabled source(s); every URL/manual source must be individually permission-confirmed and operator-approved.`, "Review source permission before any future live activation.");
   add("retrieval-limits", config.maxRowsPerSource >= 1 && config.maxRowsPerSource <= 25 && config.maxPagesPerSite >= 1 && config.maxPagesPerSite <= 5 && config.maxRetrievalSeconds >= 5 && config.maxRetrievalSeconds <= 60 && config.minRequestIntervalMs >= 0 && config.minRequestIntervalMs <= 15000 ? "pass" : "fail", "Retrieval limits", `${config.maxRowsPerSource} rows/source, ${config.maxPagesPerSite} pages/site, ${config.maxRetrievalSeconds}s/site, ${config.minRequestIntervalMs}ms between requests.`, "Keep limits conservative; lower them before live use if source terms require it.");
-  add("activation-boundary", !liveRequired ? "pass" : "fail", "Live activation remains separate", scopedPilotLiveAuthorized(config) ? "Scoped live retrieval is authorized only for the exact Allentown PA handyman source scope; it is operator-triggered, preview-only and limited to three visible prospects while unrelated pilot safeguards remain active." : privatePilotEnabled() ? "Private pilot data isolation is on; public/live collection is blocked except the separately approved exact scoped configuration." : liveRequired ? "Live retrieval prerequisites are incomplete." : "Live activation prerequisites are complete in configuration, but this does not verify live behavior.", "Do not activate live retrieval without the separate written checklist.");
+  add("activation-boundary", !liveRequired ? "pass" : "fail", "Live activation remains separate", scopedPilotLiveAuthorized(config) ? "Scoped live retrieval is authorized only for the configured recognized United States scope and approved public sources; it is operator-triggered, bounded, preview-only and limited to three initially visible prospects while safeguards remain active." : privatePilotEnabled() ? "Private pilot data isolation is on; public/live collection is blocked except the separately approved exact scoped configuration." : liveRequired ? "Live retrieval prerequisites are incomplete." : "Live activation prerequisites are complete in configuration, but this does not verify live behavior.", "Do not activate live retrieval without the separate written checklist.");
   add("durable-queue", Array.isArray(queue.jobs) && Array.isArray(queue.events) ? "pass" : "fail", "Durable local queue", `${prospectJobs.length} prospect job(s), ${activeProspectJobs.length} active, queue ${queue.paused ? "paused" : "not paused"}.`, "Use pause/resume explicitly; no hidden background scheduler is implied.");
   add("worker-health", retrievalWorkers.length ? "pass" : "warn", "Fleet worker health", retrievalWorkers.length ? `${retrievalWorkers.length} recent worker(s) can lease deterministic prospect retrieval.` : recentWorkers.length ? "Recent worker(s) exist but none advertised prospect-evidence-retrieval." : "No recent Fleet worker heartbeat; retrieval will remain honestly queued offline.", retrievalWorkers.length ? "Worker polling is healthy enough for retrieval." : "Start or recover the local worker; deterministic fallback remains safe while queued.");
   add("model-identity", structuredWorkers.length && modelNames.length ? "pass" : "warn", "Local model identity", structuredWorkers.length && modelNames.length ? `Structured-output worker advertised local model(s): ${modelNames.join(", ")}.` : "No structured-output worker/model identity is currently verified; deterministic evidence fallback is expected.", "Optional Qwen enrichment is not required for retrieval or rankings.");
