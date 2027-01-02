@@ -269,10 +269,42 @@ describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
       expect(saved.prospectDiscoveryPreviewRuns[0]).toMatchObject({ id: firstBody.persistedPreviewRunId, retrievalState: 'complete' });
       expect(saved.prospectDiscoveryPreviewRuns[0].rows.length).toBeGreaterThan(0);
 
+      const enrichmentJobId = collectedBody.enrichmentJob?.id;
+      expect(enrichmentJobId).toBeTruthy();
+      const enrichmentLease = access.lease({ workerId: 'fixture-enrichment', capabilities: ['structured-output'], models: ['fixture-local'], jobId: enrichmentJobId }, NOW, 120000).result;
+      const selectedRow = collectedBody.shortlist.rows[0];
+      access.complete({
+        jobId: enrichmentJobId,
+        workerId: 'fixture-enrichment',
+        leaseToken: enrichmentLease.leaseToken,
+        model: 'fixture-local',
+        result: { content: [{ type: 'text', text: JSON.stringify({ selectedRowId: selectedRow.key, actionId: selectedRow.nextActionKey, supportingEvidenceIds: [`${selectedRow.key}:e1`] }) }], requestedModel: 'fixture-local', fallbackUsed: false },
+      }, NOW);
+
+      const workspaceResponse = await request(port, 'GET', '/api/bizdev', null, auth);
+      expect(workspaceResponse.status).toBe(200);
+      const workspaceBody = JSON.parse(workspaceResponse.body.toString());
+      expect(workspaceBody.prospectDiscoveryPreviewRuns[0].aiInference).toMatchObject({ status: 'validated', model: 'fixture-local', jobId: enrichmentJobId });
+
+      const staleStore = JSON.parse(fs.readFileSync(process.env.BIZDEV_DATA_PATH, 'utf8'));
+      staleStore.workspaces.operator.prospectDiscoveryPreviewRuns[0].aiInference = { status: 'queued', model: '', requestedModel: '', jobId: 'stale-wrong-job', latencyMs: null, fallbackUsed: false, externalInference: false, paidApi: false };
+      fs.writeFileSync(process.env.BIZDEV_DATA_PATH, JSON.stringify(staleStore, null, 2));
+
+      const reconciled = await request(port, 'POST', '/api/bizdev/prospect-discovery/collect', { runId: firstBody.persistedPreviewRunId, persistPreview: true }, auth);
+      const reconciledBody = JSON.parse(reconciled.body.toString());
+      expect(reconciledBody.persistedPreviewRunId).toBe(firstBody.persistedPreviewRunId);
+      expect(reconciledBody.duplicatePersistedRun).toBe(true);
+      expect(reconciledBody.reconciledPersistedRun).toBe(true);
+      expect(reconciledBody.aiInference.status).toBe('validated');
+      saved = JSON.parse(fs.readFileSync(process.env.BIZDEV_DATA_PATH, 'utf8')).workspaces.operator;
+      expect(saved.prospectDiscoveryPreviewRuns).toHaveLength(1);
+      expect(saved.prospectDiscoveryPreviewRuns[0].aiInference).toMatchObject({ status: 'validated', model: 'fixture-local', jobId: enrichmentJobId });
+
       const again = await request(port, 'POST', '/api/bizdev/prospect-discovery/collect', { runId: firstBody.persistedPreviewRunId, persistPreview: true }, auth);
       const againBody = JSON.parse(again.body.toString());
       expect(againBody.persistedPreviewRunId).toBe(firstBody.persistedPreviewRunId);
       expect(againBody.duplicatePersistedRun).toBe(true);
+      expect(againBody.reconciledPersistedRun).toBe(false);
       saved = JSON.parse(fs.readFileSync(process.env.BIZDEV_DATA_PATH, 'utf8')).workspaces.operator;
       expect(saved.prospectDiscoveryPreviewRuns).toHaveLength(1);
     } finally {

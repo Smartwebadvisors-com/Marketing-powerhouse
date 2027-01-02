@@ -1130,6 +1130,51 @@ function failStaleUnavailableEnrichmentJobs(queueAccess, model, now = new Date()
   return staleIds;
 }
 
+function resolutionFromEnrichmentJob(deterministic, job, duplicate = false) {
+  const latencyMs = Number.isFinite(Date.parse(job.completedAt || "")) && Number.isFinite(Date.parse(job.createdAt || "")) ? Math.max(0, Date.parse(job.completedAt) - Date.parse(job.createdAt)) : null;
+  const metadata = { jobId: job.id, model: job.model || "", requestedModel: job.result?.requestedModel || job.model || "", fallbackUsed: job.result?.fallbackUsed === true, latencyMs, workerStatus: job.status };
+  let validation = { status: job.status, reason: `local enrichment ${job.status}; deterministic fallback used` };
+  if (job.status === "succeeded") {
+    validation = shortlistCore.validateProspectEnrichmentOutput(outputText(job.result), deterministic.rows);
+    if (validation.status === "invalid") validation = { ...validation, reason: `rejected local model selection: ${validation.reason}` };
+  } else if (job.status === "failed") {
+    validation = { status: "failed", reason: `local enrichment worker failed: ${job.error || "unknown error"}` };
+  }
+  const shortlist = shortlistCore.applyProspectEnrichment(deterministic, validation, metadata);
+  shortlist.aiInference = {
+    ...shortlist.aiInference,
+    attempted: true,
+    executed: job.status === "succeeded",
+    used: shortlist.aiInference.status === "validated",
+  };
+  return {
+    shortlist,
+    enrichmentJob: { id: job.id, status: job.status, attempts: job.attempts, duplicate, model: job.model || "", requestedModel: job.result?.requestedModel || job.model || "", fallbackUsed: job.result?.fallbackUsed === true, latencyMs },
+  };
+}
+
+function reconcileSavedPreviewRunEnrichment(run, queueStore = createQueueAccess().read(), now = new Date().toISOString()) {
+  const sourceRows = Array.isArray(run?.rows) ? run.rows : [];
+  if (!sourceRows.length) return null;
+  const deterministic = shortlistCore.buildProspectShortlist(sourceRows, run.at || now);
+  if (!deterministic.rows.length) return null;
+  const key = `prospect-shortlist:${prospectEnrichmentInputHash(deterministic.rows, run.at || now)}`;
+  const matching = matchingEnrichmentJobs(queueStore, key);
+  const job = matching.find((item) => ["queued", "leased"].includes(item.status))
+    || matching.find((item) => item.status === "succeeded")
+    || matching.sort((a, b) => (Date.parse(b.completedAt || b.createdAt || "") || 0) - (Date.parse(a.completedAt || a.createdAt || "") || 0))[0];
+  if (!job) {
+    const model = requiredFleetModel();
+    const workerAvailable = model ? findRecentModelWorker(queueStore, model, ["structured-output"], 90000, Date.parse(now)) : null;
+    return model && !workerAvailable ? exactModelWorkerOfflineShortlist(deterministic, model) : null;
+  }
+  return resolutionFromEnrichmentJob(deterministic, job, true);
+}
+
+function matchingEnrichmentJobs(queueStore, key) {
+  return (queueStore.jobs || []).filter((item) => item.type === "prospect-shortlist-enrichment" && (item.idempotencyKey === key || item.idempotencyKey.startsWith(`${key}:retry:`)));
+}
+
 function resolveProspectShortlist(rows, now = new Date().toISOString(), options = {}) {
   const deterministic = shortlistCore.buildProspectShortlist(rows, now);
   if (options.enqueueEnrichment === false) {
@@ -1149,7 +1194,7 @@ function resolveProspectShortlist(rows, now = new Date().toISOString(), options 
   const requiredModel = requiredFleetModel();
   if (requiredModel) failStaleUnavailableEnrichmentJobs(queueAccess, requiredModel, now);
   const queueBefore = queueAccess.read();
-  const matchingJobs = queueBefore.jobs.filter((item) => item.type === "prospect-shortlist-enrichment" && (item.idempotencyKey === key || item.idempotencyKey.startsWith(`${key}:retry:`)));
+  const matchingJobs = matchingEnrichmentJobs(queueBefore, key);
   let job = matchingJobs.find((item) => ["queued", "leased"].includes(item.status)) || matchingJobs.find((item) => item.status === "succeeded") || null;
   let duplicate = Boolean(job);
   const exactWorker = requiredModel ? findRecentModelWorker(queueBefore, requiredModel, ["structured-output"], 90000, Date.parse(now)) : null;
@@ -1175,26 +1220,7 @@ function resolveProspectShortlist(rows, now = new Date().toISOString(), options 
       };
     }
   }
-  const latencyMs = Number.isFinite(Date.parse(job.completedAt || "")) && Number.isFinite(Date.parse(job.createdAt || "")) ? Math.max(0, Date.parse(job.completedAt) - Date.parse(job.createdAt)) : null;
-  const metadata = { jobId: job.id, model: job.model || "", requestedModel: job.result?.requestedModel || job.model || "", fallbackUsed: job.result?.fallbackUsed === true, latencyMs, workerStatus: job.status };
-  let validation = { status: job.status, reason: `local enrichment ${job.status}; deterministic fallback used` };
-  if (job.status === "succeeded") {
-    validation = shortlistCore.validateProspectEnrichmentOutput(outputText(job.result), deterministic.rows);
-    if (validation.status === "invalid") validation = { ...validation, reason: `rejected local model selection: ${validation.reason}` };
-  } else if (job.status === "failed") {
-    validation = { status: "failed", reason: `local enrichment worker failed: ${job.error || "unknown error"}` };
-  }
-  const shortlist = shortlistCore.applyProspectEnrichment(deterministic, validation, metadata);
-  shortlist.aiInference = {
-    ...shortlist.aiInference,
-    attempted: true,
-    executed: job.status === "succeeded",
-    used: shortlist.aiInference.status === "validated",
-  };
-  return {
-    shortlist,
-    enrichmentJob: { id: job.id, status: job.status, attempts: job.attempts, duplicate, model: job.model || "", requestedModel: job.result?.requestedModel || job.model || "", fallbackUsed: job.result?.fallbackUsed === true, latencyMs },
-  };
+  return resolutionFromEnrichmentJob(deterministic, job, duplicate);
 }
 
 
@@ -1918,6 +1944,7 @@ module.exports = {
   liveUrlRetrievalAllowed,
   resolveProspectShortlist,
   failStaleUnavailableEnrichmentJobs,
+  reconcileSavedPreviewRunEnrichment,
   workspaceDailyShortlist,
   prospectDiscoveryPreflight,
   inferenceMetadata,
