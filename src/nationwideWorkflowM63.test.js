@@ -130,6 +130,7 @@ describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
     const rows = originalypRowsFromHtml(html, { maxRows: 3, serviceArea: 'Seattle, WA', targetIndustries: ['coffee shops'] }, { url: 'https://www.originalyp.com/results/records?classification=COFFEE+SHOPS&location=Seattle%2C+WA' }, NOW);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ name: 'RECOVERY CAFÉ', streetAddress: '123 Example Ave', postalCode: '98121', nameEvidenceStatus: 'structured-name' });
+    expect(rows[0].missingInfo.join(' ')).toContain('verify exact spelling before use');
 
     const merged = prospect.dedupeEvaluatedPreviewRows([
       { key: 'a', name: '1ST FAMILY DENTAL', serviceArea: 'Chicago, IL 60640', researchPriorityScore: 70, evidence: [{ fact: 'north branch fixture', sourceUrl: 'fixture://a', observedAt: NOW }], sourceAdapter: 'one', sourceAdapterLabel: 'One' },
