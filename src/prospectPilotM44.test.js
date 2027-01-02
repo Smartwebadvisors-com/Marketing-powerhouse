@@ -302,7 +302,7 @@ describe('Milestone 4.4 live research pilot regressions', () => {
     expect(after).toBe(before);
   });
 
-  test('offline shortlist enrichment does not accumulate multiple active jobs as evidence changes', () => {
+  test('offline shortlist enrichment does not reuse a mismatched active job as evidence changes', () => {
     const makeRow = (key, fact) => ({
       key, name: `Fixture ${key}`, industry: 'Retail', researchPriorityScore: 50, nextActionKey: 'collect-evidence', nextStep: 'Collect evidence before any sales or outreach decision.', evidenceGate: 'missing', evidence: [{ fact, sourceUrl: 'http://127.0.0.1:43981/source', observedAt: NOW, extractionStatus: 'observed' }],
     });
@@ -312,9 +312,9 @@ describe('Milestone 4.4 live research pilot regressions', () => {
     const active = queue.jobs.filter((job) => job.type === 'prospect-shortlist-enrichment' && ['queued', 'leased'].includes(job.status));
     expect(first.enrichmentJob.status).toBe('queued');
     expect(second.enrichmentJob.status).toBe('queued');
-    expect(second.enrichmentJob.id).toBe(first.enrichmentJob.id);
-    expect(second.enrichmentJob.duplicate).toBe(true);
-    expect(active).toHaveLength(1);
+    expect(second.enrichmentJob.id).not.toBe(first.enrichmentJob.id);
+    expect(second.enrichmentJob.duplicate).toBe(false);
+    expect(active).toHaveLength(2);
   });
 
   test('import preserves page-specific missing information instead of copying homepage gaps to contact evidence', () => {

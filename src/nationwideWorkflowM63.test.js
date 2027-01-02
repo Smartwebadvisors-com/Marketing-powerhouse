@@ -173,6 +173,58 @@ describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
     expect(hierarchical.filter((row) => row.name === 'HIERARCHY DENTAL')).toHaveLength(1);
   });
 
+  test('exact-model enrichment jobs are row-specific, reuse cached success offline and fail stale unavailable jobs', () => {
+    process.env.MP_FLEET_REQUIRED_MODEL = 'qwen2.5:14b-instruct';
+    const access = createQueueAccess();
+    access.mutate((store) => {
+      store.workers.push({ workerId: 'fixture-qwen14b', capabilities: ['structured-output'], models: ['qwen2.5:14b-instruct'], maxConcurrent: 1, registeredAt: NOW, lastSeenAt: NOW, routePolicy: 'ollama-generate-self-hosted', modelInterface: 'ollama-generate', timeoutMs: 180000, retryLimit: 2, pairingScope: 'model-only', deviceId: 'fixture-device', privateNetwork: true, publicInferencePortExposed: false });
+    });
+    const row = (key, name) => ({
+      key,
+      name,
+      industry: 'handyman',
+      serviceArea: 'Allentown, PA',
+      researchPriorityScore: 70,
+      nextActionKey: 'collect-evidence',
+      fact: `OriginalYP lists ${name} under handyman services in Allentown.`,
+      sourceUrl: `fixture://${key}`,
+      observedAt: NOW,
+      extractionStatus: 'observed',
+    });
+    const first = prospect.resolveProspectShortlist([row('row-a', 'Alpha Handyman')], NOW);
+    const second = prospect.resolveProspectShortlist([row('row-b', 'Beta Handyman')], NOW);
+    expect(first.enrichmentJob.id).toBeTruthy();
+    expect(second.enrichmentJob.id).toBeTruthy();
+    expect(second.enrichmentJob.id).not.toBe(first.enrichmentJob.id);
+
+    const lease = access.lease({ workerId: 'fixture-qwen14b', capabilities: ['structured-output'], models: ['qwen2.5:14b-instruct'], jobId: first.enrichmentJob.id }, NOW, 120000).result;
+    expect(lease.id).toBe(first.enrichmentJob.id);
+    access.complete({
+      jobId: first.enrichmentJob.id,
+      workerId: 'fixture-qwen14b',
+      leaseToken: lease.leaseToken,
+      model: 'qwen2.5:14b-instruct',
+      result: { content: [{ type: 'text', text: JSON.stringify({ selectedRowId: 'row-a', actionId: 'collect-evidence', supportingEvidenceIds: ['row-a:e1'] }) }], requestedModel: 'qwen2.5:14b-instruct', fallbackUsed: false },
+    }, NOW);
+
+    access.mutate((store) => {
+      store.workers.forEach((worker) => { worker.lastSeenAt = '2027-01-02T11:30:00.000Z'; });
+    });
+    const cached = prospect.resolveProspectShortlist([row('row-a', 'Alpha Handyman')], NOW);
+    expect(cached.enrichmentJob.id).toBe(first.enrichmentJob.id);
+    expect(cached.enrichmentJob.status).toBe('succeeded');
+    expect(cached.shortlist.aiInference.externalInference).toBe(false);
+
+    const later = '2027-01-02T12:12:00.000Z';
+    const failedIds = prospect.failStaleUnavailableEnrichmentJobs(access, 'qwen2.5:14b-instruct', later);
+    expect(failedIds).toContain(second.enrichmentJob.id);
+    const offline = prospect.resolveProspectShortlist([row('row-c', 'Gamma Handyman')], NOW);
+    expect(offline.enrichmentJob).toBeNull();
+    expect(offline.shortlist.aiInference.status).toBe('worker-offline');
+    expect(access.read().jobs.filter((job) => ['queued', 'leased'].includes(job.status))).toHaveLength(0);
+    delete process.env.MP_FLEET_REQUIRED_MODEL;
+  });
+
   test('pending previews persist once, resume by saved run snapshot and update the same run exactly once', async () => {
     const state = emptyState();
     fs.writeFileSync(process.env.BIZDEV_DATA_PATH, JSON.stringify({ version: 1, workspaces: { operator: state } }, null, 2));
@@ -223,6 +275,41 @@ describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
       expect(againBody.duplicatePersistedRun).toBe(true);
       saved = JSON.parse(fs.readFileSync(process.env.BIZDEV_DATA_PATH, 'utf8')).workspaces.operator;
       expect(saved.prospectDiscoveryPreviewRuns).toHaveLength(1);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  test('saved preview history is not automatically evicted after ten runs', async () => {
+    const state = emptyState();
+    fs.writeFileSync(process.env.BIZDEV_DATA_PATH, JSON.stringify({ version: 1, workspaces: { operator: state } }, null, 2));
+    const app = express();
+    mountStudio(app);
+    mountBizdev(app);
+    const server = await listen(app);
+    const port = server.address().port;
+    try {
+      const login = await request(port, 'POST', '/api/login', { password: 'studio-pass' });
+      const auth = { Cookie: cookiePair(login) };
+      const ids = [];
+      for (let index = 0; index < 11; index += 1) {
+        const name = `Fixture ${index} Handyman`;
+        const config = liveBase({
+          autoGenerateSources: false,
+          liveActivation: { enabled: false, attestation: '', territoryApproved: false },
+          approvedSources: [{
+            id: `fixture-${index}`, label: `Fixture ${index}`, type: 'manual-csv', url: '', tenant: '', format: 'csv', enabled: true, permissionConfirmed: true, operatorApproved: true, maxRows: 10, retrieveWebsites: false,
+            inlineContent: `name,industry,servicearea,website,email,fact,observedat\n${name},handyman,Allentown PA,https://fixture${index}.example,,OriginalYP lists ${name} under handyman services in Allentown.,2027-01-02`,
+          }],
+        });
+        const response = await request(port, 'POST', '/api/bizdev/prospect-discovery/preview', { config, persistPreview: true }, auth);
+        expect(response.status).toBe(200);
+        const body = JSON.parse(response.body.toString());
+        expect(body.persistedPreviewRunId).toMatch(/^pdp_/);
+        ids.push(body.persistedPreviewRunId);
+      }
+      const saved = JSON.parse(fs.readFileSync(process.env.BIZDEV_DATA_PATH, 'utf8')).workspaces.operator;
+      expect(saved.prospectDiscoveryPreviewRuns.map((run) => run.id).sort()).toEqual(ids.sort());
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

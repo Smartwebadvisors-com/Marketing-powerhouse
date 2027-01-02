@@ -1084,6 +1084,52 @@ function prospectEnrichmentPayload(rows) {
   };
 }
 
+function exactModelWorkerOfflineShortlist(deterministic, model) {
+  return {
+    shortlist: {
+      ...deterministic,
+      aiInference: {
+        status: "worker-offline",
+        reason: `exact local model worker for ${model} is not heartbeating; deterministic fallback used and no replacement job was queued`,
+        deterministicFallback: true,
+        externalInference: false,
+        paidApi: false,
+        attempted: false,
+        executed: false,
+        used: false,
+      },
+    },
+    enrichmentJob: null,
+  };
+}
+
+function failStaleUnavailableEnrichmentJobs(queueAccess, model, now = new Date().toISOString()) {
+  const nowMs = Date.parse(now);
+  const staleBeforeMs = nowMs - 10 * 60 * 1000;
+  const current = queueAccess.read();
+  const exactWorkerAvailable = Boolean(findRecentModelWorker(current, model, ["structured-output"], 10 * 60 * 1000, nowMs));
+  const staleIds = current.jobs
+    .filter((job) => job.type === "prospect-shortlist-enrichment" && ["queued", "leased"].includes(job.status) && job.requiredModel === model)
+    .filter((job) => !exactWorkerAvailable && Number.isFinite(Date.parse(job.createdAt || "")) && Date.parse(job.createdAt) <= staleBeforeMs)
+    .map((job) => job.id);
+  if (!staleIds.length) return [];
+  queueAccess.mutate((store) => {
+    store.jobs.forEach((job) => {
+      if (!staleIds.includes(job.id) || !["queued", "leased"].includes(job.status)) return;
+      job.status = "failed";
+      job.completedAt = now;
+      job.updatedAt = now;
+      job.leaseToken = "";
+      job.leaseExpiresAt = "";
+      job.workerId = "";
+      job.error = `exact local model worker unavailable for more than 10 minutes before completion; deterministic fallback used`;
+      store.events.push({ id: `evt_${crypto.randomBytes(6).toString("hex")}`, type: "job-failed", at: now, jobId: job.id, error: job.error });
+    });
+    store.events = store.events.slice(-300);
+  });
+  return staleIds;
+}
+
 function resolveProspectShortlist(rows, now = new Date().toISOString(), options = {}) {
   const deterministic = shortlistCore.buildProspectShortlist(rows, now);
   if (options.enqueueEnrichment === false) {
@@ -1100,16 +1146,21 @@ function resolveProspectShortlist(rows, now = new Date().toISOString(), options 
   }
   const key = `prospect-shortlist:${prospectEnrichmentInputHash(deterministic.rows, now)}`;
   const queueAccess = createQueueAccess();
-  const activeEnrichment = queueAccess.read().jobs.find((job) => job.type === "prospect-shortlist-enrichment" && ["queued", "leased"].includes(job.status));
-  let job = activeEnrichment || null;
-  let duplicate = Boolean(activeEnrichment);
+  const requiredModel = requiredFleetModel();
+  if (requiredModel) failStaleUnavailableEnrichmentJobs(queueAccess, requiredModel, now);
+  const queueBefore = queueAccess.read();
+  const matchingJobs = queueBefore.jobs.filter((item) => item.type === "prospect-shortlist-enrichment" && (item.idempotencyKey === key || item.idempotencyKey.startsWith(`${key}:retry:`)));
+  let job = matchingJobs.find((item) => ["queued", "leased"].includes(item.status)) || matchingJobs.find((item) => item.status === "succeeded") || null;
+  let duplicate = Boolean(job);
+  const exactWorker = requiredModel ? findRecentModelWorker(queueBefore, requiredModel, ["structured-output"], 90000, Date.parse(now)) : null;
+  if (!job && requiredModel && !exactWorker) return exactModelWorkerOfflineShortlist(deterministic, requiredModel);
   if (!job) {
     try {
       const enqueued = queueAccess.enqueue({
         type: "prospect-shortlist-enrichment",
         capability: "structured-output",
         payload: prospectEnrichmentPayload(deterministic.rows),
-        requiredModel: requiredFleetModel(),
+        requiredModel,
         priority: 20,
         maxAttempts: 2,
         fictional: privatePilotEnabled(),
@@ -1866,6 +1917,7 @@ module.exports = {
   scopedPilotLiveScopeValid,
   liveUrlRetrievalAllowed,
   resolveProspectShortlist,
+  failStaleUnavailableEnrichmentJobs,
   workspaceDailyShortlist,
   prospectDiscoveryPreflight,
   inferenceMetadata,
