@@ -108,6 +108,30 @@ describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
     expect(prospect.validateProspectDiscoverySetup(prepared.config, { privatePilot: true })).toEqual([]);
   });
 
+  test('generated scopes exclude unrelated pilot chamber and ServiceJan sources instead of polluting results', () => {
+    const seattle = prospect.sanitizeProspectDiscoveryConfig(liveBase({
+      targetIndustries: ['coffee shops'],
+      serviceArea: 'Seattle, WA',
+      desiredResultCount: 2,
+      approvedSources: exactPilotSources(),
+      liveActivation: { enabled: true, attestation: prospect.LIVE_ACTIVATION_PHRASE, territoryApproved: true, approvedScopeKey: 'coffee shops|seattle, wa' },
+    }));
+    const preparedSeattle = prospect.withGeneratedDiscoverySources(seattle);
+    expect(preparedSeattle.config.approvedSources.map((source) => source.type)).toEqual(['originalyp-directory']);
+    expect(preparedSeattle.config.approvedSources[0].url).toContain('location=Seattle%2C+WA');
+    expect(prospect.validateProspectDiscoverySetup(preparedSeattle.config, { privatePilot: true })).toEqual([]);
+
+    const statewide = prospect.sanitizeProspectDiscoveryConfig(liveBase({
+      serviceArea: 'Pennsylvania statewide',
+      desiredResultCount: 2,
+      approvedSources: exactPilotSources(),
+      liveActivation: { enabled: true, attestation: prospect.LIVE_ACTIVATION_PHRASE, territoryApproved: true, approvedScopeKey: 'handyman|pennsylvania statewide' },
+    }));
+    const preparedStatewide = prospect.withGeneratedDiscoverySources(statewide);
+    expect(preparedStatewide.config.approvedSources.map((source) => source.type)).toEqual(['originalyp-directory']);
+    expect(preparedStatewide.config.approvedSources[0].url).toContain('location=Pennsylvania');
+  });
+
   test('generates rotating three-state nationwide batches with honest visible coverage and rejects a single nationwide query', () => {
     const config = prospect.sanitizeProspectDiscoveryConfig(liveBase({ targetIndustries: ['All Industries'], serviceArea: 'nationwide', desiredResultCount: 3, liveActivation: { enabled: true, attestation: prospect.LIVE_ACTIVATION_PHRASE, territoryApproved: true, approvedScopeKey: 'all industries|nationwide' } }));
     const prepared = prospect.withGeneratedDiscoverySources(config);
@@ -179,6 +203,10 @@ describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
         access.complete({ jobId: job.id, workerId: 'fixture-retrieval', leaseToken: leased.leaseToken, result: { retrieval: { transport: 'fleet-worker', retrievalStatus: 'retrieved', candidates: [{ key: `fixture-${job.id.slice(-4)}`, name: `Fixture ${job.id.slice(-4)} Handyman`, industry: 'handyman', serviceArea: 'Allentown, PA', fact: 'Directory fixture evidence for handyman services.', observedAt: NOW, sourceUrl: 'fixture://retrieval' }], errors: [] } } }, NOW);
       }
 
+      const storeBeforeCollect = JSON.parse(fs.readFileSync(process.env.BIZDEV_DATA_PATH, 'utf8'));
+      storeBeforeCollect.workspaces.operator.prospectDiscoveryPreviewRuns[0].persistenceKey = "legacy-persistence-key-before-source-isolation-repair";
+      fs.writeFileSync(process.env.BIZDEV_DATA_PATH, JSON.stringify(storeBeforeCollect, null, 2));
+
       const collected = await request(port, 'POST', '/api/bizdev/prospect-discovery/collect', { runId: firstBody.persistedPreviewRunId, persistPreview: true }, auth);
       expect(collected.status).toBe(200);
       const collectedBody = JSON.parse(collected.body.toString());
@@ -195,6 +223,31 @@ describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
       expect(againBody.duplicatePersistedRun).toBe(true);
       saved = JSON.parse(fs.readFileSync(process.env.BIZDEV_DATA_PATH, 'utf8')).workspaces.operator;
       expect(saved.prospectDiscoveryPreviewRuns).toHaveLength(1);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  test('collect-only does not persist a run when any approved source lacks an existing retrieval job', async () => {
+    const state = emptyState();
+    fs.writeFileSync(process.env.BIZDEV_DATA_PATH, JSON.stringify({ version: 1, workspaces: { operator: state } }, null, 2));
+    const app = express();
+    mountStudio(app);
+    mountBizdev(app);
+    const server = await listen(app);
+    const port = server.address().port;
+    try {
+      const login = await request(port, 'POST', '/api/login', { password: 'studio-pass' });
+      const auth = { Cookie: cookiePair(login) };
+      const config = liveBase({ approvedSources: exactPilotSources(), autoGenerateSources: false });
+      const collect = await request(port, 'POST', '/api/bizdev/prospect-discovery/collect', { config, persistPreview: true }, auth);
+      expect(collect.status).toBe(200);
+      const body = JSON.parse(collect.body.toString());
+      expect(body.coverageReports.some((report) => report.retrievalStatus === 'no-collectable-job')).toBe(true);
+      expect(body.persistenceSkipped).toBe('no-collectable-source-job');
+      expect(body.persistedPreviewRunId).toBeUndefined();
+      const saved = JSON.parse(fs.readFileSync(process.env.BIZDEV_DATA_PATH, 'utf8')).workspaces.operator;
+      expect(saved.prospectDiscoveryPreviewRuns || []).toHaveLength(0);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
