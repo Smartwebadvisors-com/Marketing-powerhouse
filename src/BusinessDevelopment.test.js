@@ -474,3 +474,22 @@ test('validated paid MP output uses semantic section keys for decision plan miss
   expect(text).not.toContain('Baseline plan row');
   expect(text).not.toContain('Baseline agenda');
 });
+
+
+test('changing discovery scope requires fresh visible source and live-scope approval', async () => {
+  render(<BusinessDevelopment />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Discovery' }));
+  const activation = await screen.findByLabelText(/Enable operator-triggered read-only live retrieval/i);
+  const territory = screen.getByLabelText(/I approve this territory/i);
+  const permission = screen.getByLabelText(/confirmed each source permits/i);
+  fireEvent.click(activation);
+  fireEvent.click(territory);
+  fireEvent.click(permission);
+  expect(activation.checked).toBe(true);
+  expect(territory.checked).toBe(true);
+  expect(permission.checked).toBe(true);
+  fireEvent.change(screen.getByLabelText(/US location or Nationwide/i), { target: { value: 'Seattle, WA' } });
+  expect(activation.checked).toBe(false);
+  expect(territory.checked).toBe(false);
+  expect(permission.checked).toBe(false);
+});
