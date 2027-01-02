@@ -92,7 +92,7 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
     minRequestIntervalMs: Number.isFinite(requestInterval) ? Math.max(0, Math.min(15000, requestInterval)) : base.minRequestIntervalMs,
     retrieveWebsites: input.retrieveWebsites !== false,
     desiredResultCount: Math.max(1, Math.min(10, Number(input.desiredResultCount) || base.desiredResultCount)),
-    autoGenerateSources: Object.prototype.hasOwnProperty.call(input, "autoGenerateSources") ? input.autoGenerateSources === true : base.autoGenerateSources,
+    autoGenerateSources: Object.prototype.hasOwnProperty.call(input, "autoGenerateSources") ? (input.autoGenerateSources === true ? true : input.autoGenerateSources === false ? false : null) : base.autoGenerateSources,
     sourcePermissionConfirmed: input.sourcePermissionConfirmed === true,
     sourcesOperatorApproved: input.sourcesOperatorApproved === true,
     nationwideBatchIndex: Math.max(0, Math.min(16, Number(input.nationwideBatchIndex) || 0)),

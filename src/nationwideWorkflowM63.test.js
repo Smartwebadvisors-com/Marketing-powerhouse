@@ -72,6 +72,13 @@ function exactPilotSources() {
 }
 
 describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
+  test('automatic source generation tri-state preserves unset, true and deliberately false values', () => {
+    expect(prospect.sanitizeProspectDiscoveryConfig({ autoGenerateSources: null }).autoGenerateSources).toBeNull();
+    expect(prospect.sanitizeProspectDiscoveryConfig({ autoGenerateSources: true }).autoGenerateSources).toBe(true);
+    expect(prospect.sanitizeProspectDiscoveryConfig({ autoGenerateSources: false }).autoGenerateSources).toBe(false);
+    expect(prospect.sanitizeProspectDiscoveryConfig({}).autoGenerateSources).toBeNull();
+  });
+
   const oldEnv = { ...process.env };
   let tmp;
   beforeEach(() => {
