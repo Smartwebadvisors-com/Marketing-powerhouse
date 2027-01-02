@@ -69,7 +69,14 @@ describe('M62 nationwide generalized discovery scope', () => {
     expect(prospect.validateProspectDiscoverySetup(forScope('Washington', 'Washington'), { privatePilot: true })).toEqual([]);
     expect(prospect.validateProspectDiscoverySetup(forScope('King County, WA', 'King County, WA'), { privatePilot: true })).toEqual([]);
     expect(prospect.validateProspectDiscoverySetup(forScope('98101', '98101'), { privatePilot: true })).toEqual([]);
-    expect(prospect.validateProspectDiscoverySetup(forScope('nationwide', 'nationwide'), { privatePilot: true })).toEqual([]);
+    const singleNationwideErrors = prospect.validateProspectDiscoverySetup(forScope('nationwide', 'nationwide'), { privatePilot: true }).join(' ');
+    expect(singleNationwideErrors).toContain('nationwide retrieval requires a generated bounded state/city batch');
+    const batchConfig = liveConfig({
+      serviceArea: 'nationwide',
+      targetIndustries: ['All Industries'],
+      approvedSources: [{ ...liveConfig().approvedSources[0], url: 'https://www.originalyp.com/results/records?classification=BUSINESS&location=Alabama', batchServiceArea: 'Alabama', maxRows: 1 }],
+    });
+    expect(prospect.validateProspectDiscoverySetup(batchConfig, { privatePilot: true })).toEqual([]);
   });
 
   test('validation rejects mismatched location/category and unrecognized live scopes', () => {

@@ -39,8 +39,13 @@ function defaultProspectDiscoveryConfig() {
     maxRowsPerSource: 10,
     maxPagesPerSite: 3,
     maxRetrievalSeconds: 20,
-    minRequestIntervalMs: 250,
+    minRequestIntervalMs: 10000,
     retrieveWebsites: true,
+    desiredResultCount: 3,
+    autoGenerateSources: null,
+    sourcePermissionConfirmed: false,
+    sourcesOperatorApproved: false,
+    nationwideBatchIndex: 0,
     displayFilters: { showNewOnly: false, excludeReviewed: false },
     schedule: { enabled: false, intervalMinutes: 1440, paused: false, lastRunAt: "" },
     liveActivation: { enabled: false, attestation: "", territoryApproved: false },
@@ -63,6 +68,9 @@ function sanitizeSource(input = {}, index = 0) {
     maxRows: Math.max(1, Math.min(25, Number(input.maxRows) || 10)),
     retrieveWebsites: input.retrieveWebsites !== false,
     notes: compact(input.notes, 300),
+    generated: input.generated === true,
+    batchServiceArea: compact(input.batchServiceArea, 160),
+    batchIndex: Number.isFinite(Number(input.batchIndex)) ? Math.max(0, Number(input.batchIndex)) : null,
   };
 }
 
@@ -83,6 +91,11 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
     maxRetrievalSeconds: Math.max(5, Math.min(60, Number(input.maxRetrievalSeconds) || base.maxRetrievalSeconds)),
     minRequestIntervalMs: Number.isFinite(requestInterval) ? Math.max(0, Math.min(15000, requestInterval)) : base.minRequestIntervalMs,
     retrieveWebsites: input.retrieveWebsites !== false,
+    desiredResultCount: Math.max(1, Math.min(10, Number(input.desiredResultCount) || base.desiredResultCount)),
+    autoGenerateSources: Object.prototype.hasOwnProperty.call(input, "autoGenerateSources") ? input.autoGenerateSources === true : base.autoGenerateSources,
+    sourcePermissionConfirmed: input.sourcePermissionConfirmed === true,
+    sourcesOperatorApproved: input.sourcesOperatorApproved === true,
+    nationwideBatchIndex: Math.max(0, Math.min(16, Number(input.nationwideBatchIndex) || 0)),
     displayFilters: {
       showNewOnly: input.displayFilters?.showNewOnly === true,
       excludeReviewed: input.displayFilters?.excludeReviewed === true,
@@ -97,6 +110,10 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
       enabled: input.liveActivation?.enabled === true,
       attestation: compact(input.liveActivation?.attestation, 240),
       territoryApproved: input.liveActivation?.territoryApproved === true,
+      operatorRevokedAt: compact(input.liveActivation?.operatorRevokedAt, 80),
+      approvedScopeKey: compact(input.liveActivation?.approvedScopeKey, 240),
+      restoredFromPriorApprovalAt: compact(input.liveActivation?.restoredFromPriorApprovalAt, 80),
+      restorationEvidence: compact(input.liveActivation?.restorationEvidence, 240),
     },
     updatedAt: compact(input.updatedAt, 80),
   };
@@ -186,6 +203,123 @@ function canonicalLocationKey(value) {
   return `${scope.kind}:${(scope.city || scope.county).toLowerCase()}:${scope.stateCode}`;
 }
 
+function plusEncodeQueryValue(value) {
+  return encodeURIComponent(String(value || "")).replace(/%20/g, "+");
+}
+
+function originalypSearchUrl(classification, location) {
+  return `https://www.originalyp.com/results/records?classification=${plusEncodeQueryValue(classification)}&location=${plusEncodeQueryValue(location)}`;
+}
+
+function discoveryClassification(config) {
+  const industry = geo.industryScope(config.targetIndustries);
+  if (industry.allIndustries) return "BUSINESS";
+  const label = compact((industry.terms[0]?.label || config.targetIndustries[0] || "business"), 100);
+  if (/^handyman(?: services?)?$/i.test(label)) return "HANDYMAN SERVICES";
+  if (/^coffee(?: shops?)?$/i.test(label)) return "COFFEE SHOPS";
+  return label.toUpperCase();
+}
+
+function generatedDiscoverySources(config) {
+  const scope = geo.parseUsLocationScope(config.serviceArea);
+  if (!scope.recognized) return { sources: [], nationwideCoverage: null, errors: ["automatic source generation requires a recognized United States scope"] };
+  const classification = discoveryClassification(config);
+  const desired = Math.max(1, Math.min(10, Number(config.desiredResultCount) || 3));
+  const priorApproved = (Array.isArray(config.approvedSources) ? config.approvedSources : []).find((source) => source?.url);
+  const permissionConfirmed = config.sourcePermissionConfirmed === true || priorApproved?.permissionConfirmed === true;
+  const operatorApproved = config.sourcesOperatorApproved === true || priorApproved?.operatorApproved === true;
+  const common = {
+    type: "originalyp-directory",
+    format: "directory-html",
+    tenant: "",
+    enabled: true,
+    permissionConfirmed,
+    operatorApproved,
+    inlineContent: "",
+    retrieveWebsites: config.retrieveWebsites !== false,
+    generated: true,
+    notes: "Automatically generated bounded public OriginalYP batch; permission and operator approval still required.",
+  };
+  if (scope.nationwide) {
+    const batchSize = 3;
+    const states = geo.US_STATES.map(([code, name]) => ({ code, name }));
+    const batchCount = Math.ceil(states.length / batchSize);
+    const batchIndex = Math.max(0, Math.min(batchCount - 1, Number(config.nationwideBatchIndex) || 0));
+    const batchStates = states.slice(batchIndex * batchSize, batchIndex * batchSize + batchSize);
+    const perSourceRows = Math.max(1, Math.min(10, Math.ceil(desired / Math.max(1, batchStates.length))));
+    const sources = batchStates.map((state, index) => ({
+      ...common,
+      id: `generated-originalyp-nationwide-${batchIndex}-${state.code.toLowerCase()}`,
+      label: `OriginalYP ${classification.toLowerCase()} ${state.name} nationwide batch ${batchIndex + 1}/${batchCount}`,
+      url: originalypSearchUrl(classification, state.name),
+      maxRows: Math.min(config.maxRowsPerSource, perSourceRows),
+      batchServiceArea: state.name,
+      batchIndex,
+    }));
+    return {
+      sources,
+      errors: [],
+      nationwideCoverage: {
+        mode: "rotating-state-batches",
+        batchIndex,
+        batchNumber: batchIndex + 1,
+        batchCount,
+        nextBatchIndex: (batchIndex + 1) % batchCount,
+        nextBatchNumber: ((batchIndex + 1) % batchCount) + 1,
+        batchSize,
+        states: batchStates,
+        totalStatesIncludingDc: states.length,
+        desiredResultCount: desired,
+        rowsPerStateCap: Math.min(config.maxRowsPerSource, perSourceRows),
+        resumable: true,
+        coverageNote: `Nationwide coverage is assembled only through bounded rotating state batches. This batch covers ${batchStates.map((state) => state.name).join(", ")} (${batchStates.length} of ${states.length} states/DC), not the whole country.`,
+      },
+    };
+  }
+  const queryLocation = scope.kind === "statewide" ? scope.stateName : compact(config.serviceArea, 160).replace(/\s+statewide$/i, "");
+  return {
+    sources: [{
+      ...common,
+      id: "generated-originalyp-scope",
+      label: `OriginalYP ${classification.toLowerCase()} ${scope.label || queryLocation} bounded public directory`,
+      url: originalypSearchUrl(classification, queryLocation),
+      maxRows: Math.min(config.maxRowsPerSource, desired),
+      batchServiceArea: "",
+      batchIndex: null,
+    }],
+    errors: [],
+    nationwideCoverage: null,
+  };
+}
+
+function withGeneratedDiscoverySources(config) {
+  if (config.autoGenerateSources !== true) return { config, generation: { sources: [], errors: [], nationwideCoverage: null } };
+  const generation = generatedDiscoverySources(config);
+  if (!generation.sources.length) return { config, generation };
+  const existingSources = Array.isArray(config.approvedSources) ? config.approvedSources : [];
+  const validManualUrlSources = existingSources.filter((source) => source?.url && sourceScopeMismatchErrors(config, [source]).length === 0);
+  const manualByUrl = new Map(validManualUrlSources.map((source) => [source.url, source]));
+  const generatedSources = generation.sources.map((source) => manualByUrl.get(source.url) || source);
+  const generatedUrls = new Set(generation.sources.map((source) => source.url));
+  const manualSources = existingSources.filter((source) => {
+    if (!source) return false;
+    if (!source.url) return Boolean(source.inlineContent);
+    if (generatedUrls.has(source.url)) return false;
+    return validManualUrlSources.includes(source);
+  });
+  return {
+    config: { ...config, approvedSources: [...generatedSources, ...manualSources] },
+    generation,
+  };
+}
+
+function configSnapshotForPersistence(config) {
+  return JSON.parse(JSON.stringify({
+    ...config,
+    approvedSources: (Array.isArray(config.approvedSources) ? config.approvedSources : []).map((source) => ({ ...source, inlineContent: "" })),
+  }));
+}
+
 function servicejanPathParts(urlText) {
   try {
     const parts = new URL(urlText || "").pathname.split("/").filter(Boolean).map(decodeURIComponent);
@@ -213,7 +347,11 @@ function sourceScopeMismatchErrors(config, urlSources) {
       const url = new URL(source.url);
       if (source.type === "originalyp-directory") {
         const queryLocation = compact(url.searchParams.get("location") || "", 160);
-        if (queryLocation && canonicalLocationKey(queryLocation) !== configuredKey) errors.push(`${source.label}: OriginalYP location '${queryLocation}' does not match configured scope '${config.serviceArea}'`);
+        const batchLocation = configuredScope.nationwide && source.batchServiceArea ? compact(source.batchServiceArea, 160) : "";
+        const expectedKey = batchLocation ? canonicalLocationKey(batchLocation) : configuredKey;
+        const expectedLabel = batchLocation || config.serviceArea;
+        if (queryLocation && canonicalLocationKey(queryLocation) !== expectedKey) errors.push(`${source.label}: OriginalYP location '${queryLocation}' does not match configured scope '${expectedLabel}'`);
+        if (configuredScope.nationwide && !batchLocation) errors.push(`${source.label}: nationwide retrieval requires a generated bounded state/city batch source; a single nationwide OriginalYP query is not accepted`);
         const classification = compact(url.searchParams.get("classification") || "", 160);
         if (classification && !categoriesCompatible(config.targetIndustries, classification)) errors.push(`${source.label}: OriginalYP classification '${classification}' does not match the requested category/keyword scope`);
       }
@@ -246,6 +384,10 @@ function scopedPilotLiveScopeErrors(config) {
   return errors;
 }
 
+function discoveryScopeKey(config) {
+  return `${(Array.isArray(config.targetIndustries) ? config.targetIndustries : []).join(", ").toLowerCase()}|${String(config.serviceArea || "").toLowerCase()}`;
+}
+
 function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEnabled() } = {}) {
   config = { ...defaultProspectDiscoveryConfig(), ...(config || {}), liveActivation: { ...defaultProspectDiscoveryConfig().liveActivation, ...((config || {}).liveActivation || {}) } };
   const errors = [];
@@ -273,6 +415,7 @@ function validateProspectDiscoverySetup(config, { privatePilot = privatePilotEna
   if (!privatePilot && config.liveActivation.enabled && process.env.MP_LIVE_DISCOVERY_ENABLED !== "1") errors.push("future live use requires the separate server MP_LIVE_DISCOVERY_ENABLED=1 switch in addition to operator activation");
   if (!privatePilot && config.liveActivation.enabled && config.liveActivation.attestation !== LIVE_ACTIVATION_PHRASE) errors.push("future live use requires the exact separate activation attestation");
   if (!privatePilot && config.liveActivation.enabled && config.liveActivation.attestation === LIVE_ACTIVATION_PHRASE && config.liveActivation.territoryApproved !== true) errors.push("future live use requires separate approval of the service area/territory");
+  if (config.liveActivation.enabled && config.liveActivation.approvedScopeKey && config.liveActivation.approvedScopeKey !== discoveryScopeKey(config)) errors.push("live activation applies only to the exact industry/location scope for which it was approved; reapprove the visible activation controls after changing scope");
   return errors;
 }
 
@@ -381,6 +524,51 @@ function canonicalNameKey(candidate = {}) {
   return key.startsWith("name:") ? key.slice(5) : normalizeName(candidate.name).replace(/\s+/g, "-");
 }
 
+
+function normalizeLocationText(value) {
+  return String(value || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function identityLocationEvidence(candidate = {}) {
+  const explicitAddress = compact(candidate.streetAddress || candidate.address || "", 180);
+  const area = compact(candidate.serviceArea || candidate.location || "", 180);
+  let city = compact(candidate.city || "", 80);
+  let state = compact(candidate.state || candidate.region || "", 40).toLowerCase();
+  let postal = compact(candidate.postalCode || candidate.zip || "", 20);
+  if (!city && area) {
+    const parts = area.split(",").map((part) => part.trim()).filter(Boolean);
+    if (parts.length >= 2) city = parts[0].replace(/\s+\d{5}(?:-\d{4})?$/, "");
+  }
+  if (!state && area) {
+    const stateMatch = area.match(/,\s*([a-z]{2})(?:\s+\d{5}(?:-\d{4})?)?\s*$/i) || area.match(/\b([a-z]{2})\s+\d{5}(?:-\d{4})?\s*$/i);
+    if (stateMatch) state = stateMatch[1].toLowerCase();
+  }
+  if (!postal && area) {
+    const zipMatch = area.match(/\b(\d{5}(?:-\d{4})?)\b/);
+    if (zipMatch) postal = zipMatch[1];
+  }
+  const normalizedCity = normalizeLocationText(city);
+  const normalizedState = normalizeLocationText(state);
+  const normalizedAddress = normalizeLocationText(explicitAddress);
+  let localityKey = "";
+  if (normalizedAddress) localityKey = `address:${normalizedAddress}${normalizedCity ? `|${normalizedCity}` : ""}${normalizedState ? `|${normalizedState}` : ""}`;
+  else if (normalizedCity && postal) localityKey = `city-zip:${normalizedCity}|${postal}`;
+  else if (normalizedCity && normalizedState) localityKey = `city-state:${normalizedCity}|${normalizedState}`;
+  else if (postal) localityKey = `zip:${postal}`;
+  return { city: normalizedCity, state: normalizedState, postal, address: normalizedAddress, localityKey };
+}
+
+function locationEvidenceCompatible(left = {}, right = {}) {
+  const leftLocation = left.locationEvidence || {};
+  const rightLocation = right.locationEvidence || {};
+  if (!leftLocation.localityKey || !rightLocation.localityKey) return true;
+  return leftLocation.localityKey === rightLocation.localityKey;
+}
+
+function branchQualifiedNameKey(nameKey = "") {
+  return /(?:^|-)(?:north|south|east|west|downtown|uptown|midtown|branch|location|plaza|center|centre|village|vlg|suite|ste|little|park|heights|station|crossing)(?:-|$)|(?:^|-)\d+(?:-|$)/i.test(String(nameKey || ""));
+}
+
 function businessIdentity(candidate = {}) {
   const domain = websiteDedupeKey(candidate.website || candidate.domain || "");
   const email = normalizeEmail(candidate.email || "");
@@ -395,11 +583,14 @@ function businessIdentity(candidate = {}) {
     phone,
     nameKey: canonicalNameKey(candidate),
     aliases,
+    locationEvidence: identityLocationEvidence(candidate),
   };
 }
 
 function identitiesOverlap(left, right) {
   if (!left?.key || !right?.key) return false;
+  const compatibleLocation = locationEvidenceCompatible(left, right);
+  if (!compatibleLocation) return false;
   if (left.domain && right.domain && left.domain === right.domain) return true;
   if (left.email && right.email && left.email === right.email) return true;
   if (left.phone && right.phone && left.phone === right.phone) return true;
@@ -408,7 +599,10 @@ function identitiesOverlap(left, right) {
   for (const name of leftNames) {
     if (rightNames.has(name)) return true;
     for (const other of rightNames) {
-      if (name.length >= 8 && other.length >= 8 && (name.includes(other) || other.includes(name))) return true;
+      if (name.length >= 8 && other.length >= 8 && (name.includes(other) || other.includes(name))) {
+        if (branchQualifiedNameKey(name) || branchQualifiedNameKey(other)) continue;
+        return true;
+      }
     }
   }
   return false;
@@ -557,7 +751,8 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
   const candidateDomain = websiteDedupeKey(clean.website || clean.domain);
   const domainMatch = candidateDomain ? (workspace.organizations || []).find((org) => anyWebsiteKeyMatch(clean, org)) : null;
   const branchAmbiguous = Boolean(domainMatch && String(domainMatch.branch || "") !== String(clean.branch || ""));
-  const batchKey = businessDedupeKey(clean) || clean.key || normalizeEmail(clean.email) || normalizeName(clean.name);
+  const batchLocation = identityLocationEvidence(clean).localityKey || "location-unknown";
+  const batchKey = `${businessDedupeKey(clean) || clean.key || normalizeEmail(clean.email) || normalizeName(clean.name)}|${batchLocation}`;
   const duplicateInBatch = batchSeen.has(batchKey);
   batchSeen.add(batchKey);
   const suppressed = suppressionMatch(workspace, clean);
@@ -679,7 +874,8 @@ function enqueueSourceJob(source, config, now = new Date().toISOString()) {
     maxRetrievalSeconds: config.maxRetrievalSeconds,
     minRequestIntervalMs: config.minRequestIntervalMs,
     targetIndustries: config.targetIndustries,
-    serviceArea: config.serviceArea,
+    serviceArea: source.batchServiceArea || config.serviceArea,
+    requestServiceArea: config.serviceArea,
     scopedLive: scopedPilotLiveAuthorized(config),
     privatePilot: !scopedPilotLiveAuthorized(config),
   };
@@ -960,7 +1156,9 @@ function applyCorroborationBonus(row, sourceCount) {
 function dedupeEvaluatedPreviewRows(rows) {
   const merged = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
-    let key = businessDedupeKey(row) || row.key;
+    const baseKey = businessDedupeKey(row) || row.key;
+    const locality = identityLocationEvidence(row).localityKey || "location-unknown";
+    let key = baseKey ? `${baseKey}|${locality}` : "";
     if (!key) continue;
     const rowIdentity = row.identity || businessIdentity(row);
     for (const [existingKey, existingRow] of merged.entries()) {
@@ -1118,9 +1316,11 @@ function sourceCoverageReport(parsed, source, job = null, { duplicate = false, c
 
 async function previewProspectDiscovery(workspace, input = {}, now = new Date().toISOString()) {
   const saved = workspace.prospectDiscoveryConfig && typeof workspace.prospectDiscoveryConfig === "object" ? workspace.prospectDiscoveryConfig : {};
-  const config = sanitizeProspectDiscoveryConfig({ ...saved, ...(input.config || {}), approvedSources: input.config?.approvedSources || saved.approvedSources || [] });
+  let config = sanitizeProspectDiscoveryConfig({ ...saved, ...(input.config || {}), approvedSources: input.config?.approvedSources || saved.approvedSources || [] });
+  const prepared = withGeneratedDiscoverySources(config);
+  config = prepared.config;
   const filters = discoveryFilterOptions(input, config);
-  const errors = validateProspectDiscoverySetup(config);
+  const errors = [...prepared.generation.errors, ...validateProspectDiscoverySetup(config)];
   const warnings = [];
   if (workspace.paused || (input.scheduled === true && config.schedule.paused)) errors.push("discovery is paused");
   const liveActivationRequired = config.approvedSources.some((source) => source.enabled && source.url) && !liveUrlRetrievalAllowed(config);
@@ -1214,7 +1414,8 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
   }
   const allDedupedRows = dedupeEvaluatedPreviewRows(rows);
   const filtered = filterDiscoveryRows(allDedupedRows, filters);
-  const scopedCap = scopedPilotLiveAuthorized(config) ? SCOPED_VISIBLE_PROSPECT_LIMIT : null;
+  const desiredVisibleCap = Math.max(1, Math.min(10, Number(config.desiredResultCount) || SCOPED_VISIBLE_PROSPECT_LIMIT));
+  const scopedCap = scopedPilotLiveAuthorized(config) ? desiredVisibleCap : null;
   const filtersActive = filters.showNewOnly || filters.excludeReviewed;
   const displayPool = scopedCap || filtersActive ? filtered.filteredRows : allDedupedRows;
   const visibleCap = scopedCap || displayPool.length;
@@ -1249,7 +1450,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
         ? "The selected new/reviewed filters honestly hide every eligible result."
         : "No rows are available to display."
     : "";
-  return {
+  const response = {
     ok: true,
     errors: [],
     warnings,
@@ -1270,6 +1471,7 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
       hiddenBelowVisibleCap: Math.max(0, displayPool.length - dedupedRows.length),
       allResultsAvailable: filtered.filteredRows.length > dedupedRows.length,
     },
+    nationwideCoverage: prepared.generation.nationwideCoverage,
     comparison: {
       sameRetrieval: true,
       allEligibleRows: filtered.eligibleRows.length,
@@ -1301,6 +1503,8 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
     },
     runAt: now,
   };
+  Object.defineProperty(response, "serverConfigSnapshot", { value: configSnapshotForPersistence(config), enumerable: false });
+  return response;
 }
 
 function workspaceProspectRows(workspace, now = new Date().toISOString()) {
@@ -1616,6 +1820,10 @@ module.exports = {
   defaultProspectDiscoveryConfig,
   sanitizeProspectDiscoveryConfig,
   validateProspectDiscoverySetup,
+  generatedDiscoverySources,
+  discoveryScopeKey,
+  withGeneratedDiscoverySources,
+  configSnapshotForPersistence,
   evaluateProspectCandidate,
   businessDedupeKey,
   businessIdentity,

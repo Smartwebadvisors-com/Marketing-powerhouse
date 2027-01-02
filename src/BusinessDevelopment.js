@@ -89,8 +89,14 @@ function prospectDiscoveryConfigFromForm(form, prior = {}) {
   const format = String(form.get("sourceFormat") || "csv");
   const type = String(form.get("sourceType") || "directory-feed");
   const retrieveWebsites = form.get("retrieveWebsites") === "on";
-  const scopedLiveActivation = prior.liveActivation?.enabled === true;
+  const priorActivation = prior.liveActivation || { enabled: false, attestation: "", territoryApproved: false };
+  const activationRequested = form.get("liveActivationEnabled") === "on";
+  const activationAttestation = String(form.get("liveActivationAttestation") || "").trim();
+  const activationTerritoryApproved = form.get("liveActivationTerritoryApproved") === "on";
+  const scopeKey = `${targetIndustries.join(", ").toLowerCase()}|${serviceArea.toLowerCase()}`;
+  const scopedLiveActivation = activationRequested && activationAttestation === "I authorize live permitted source retrieval" && activationTerritoryApproved;
   const maxRows = Number(form.get("maxRowsPerSource") || 10);
+  const desiredResultCount = Number(form.get("desiredResultCount") || 3);
   const sourceTypes = ["directory-feed", "weblink-atlas-directory", "originalyp-directory", "servicejan-directory", "referral-inbox", "manual-csv", "manual-url", "inbound-export"];
   const priorByUrl = new Map((Array.isArray(prior.approvedSources) ? prior.approvedSources : []).filter((source) => source.url).map((source) => [source.url, source]));
   const approvedSources = urls.map((line, index) => {
@@ -135,6 +141,11 @@ function prospectDiscoveryConfigFromForm(form, prior = {}) {
     exclusions: String(form.get("exclusions") || ""),
     approvedSources,
     maxRowsPerSource: maxRows,
+    desiredResultCount,
+    autoGenerateSources: form.get("autoGenerateSources") === "on",
+    sourcePermissionConfirmed: permissionConfirmed,
+    sourcesOperatorApproved: sourcesApproved,
+    nationwideBatchIndex: Number(form.get("nationwideBatchIndex") || prior.nationwideBatchIndex || 0),
     maxPagesPerSite: Number(form.get("maxPagesPerSite") || 3),
     maxRetrievalSeconds: Number(form.get("maxRetrievalSeconds") || 20),
     minRequestIntervalMs: Number(form.get("minRequestIntervalMs") || 250),
@@ -149,7 +160,21 @@ function prospectDiscoveryConfigFromForm(form, prior = {}) {
       paused: form.get("schedulePaused") === "on",
       lastRunAt: prior.schedule?.lastRunAt || "",
     },
-    liveActivation: { ...(prior.liveActivation || { enabled: false, attestation: "", territoryApproved: false }) },
+    liveActivation: scopedLiveActivation ? {
+      ...(priorActivation || {}),
+      enabled: true,
+      attestation: activationAttestation,
+      territoryApproved: true,
+      approvedScopeKey: scopeKey,
+      operatorRevokedAt: "",
+    } : {
+      ...(priorActivation || {}),
+      enabled: false,
+      attestation: "",
+      territoryApproved: false,
+      approvedScopeKey: "",
+      ...(priorActivation?.enabled === true ? { operatorRevokedAt: isoNow() } : {}),
+    },
     updatedAt: isoNow(),
   };
 }
@@ -651,6 +676,7 @@ export default function BusinessDevelopment() {
   const [savedRunViews, setSavedRunViews] = useState({});
   const [clearHistoryInput, setClearHistoryInput] = useState("");
   const [prospectAudit, setProspectAudit] = useState(null);
+  const [nationwideBatchIndexControl, setNationwideBatchIndexControl] = useState(null);
   const [prospectPreflight, setProspectPreflight] = useState(null);
   const [dailyShortlist, setDailyShortlist] = useState(null);
   const [prospectFilter, setProspectFilter] = useState({ text: "", source: "", stage: "" });
@@ -666,6 +692,9 @@ export default function BusinessDevelopment() {
   const fleetAutoInFlightRef = useRef(false);
   const prospectPreviewInFlightRef = useRef(false);
   const prospectPreviewHandlerRef = useRef(null);
+  const activeDiscoveryConfigRef = useRef(null);
+  const collectProspectResultsRef = useRef(null);
+  const autoCollectAttemptsRef = useRef({});
   const workspaceMutationRef = useRef(0);
 
   useEffect(() => {
@@ -906,6 +935,22 @@ export default function BusinessDevelopment() {
       clearInterval(interval);
     };
   }, [fleetAutoWanted, fleetScenario]);
+
+
+  useEffect(() => {
+    if (!serverSynced) return undefined;
+    const activePending = prospectPreview?.offline === true;
+    const pendingSavedRun = (state?.prospectDiscoveryPreviewRuns || []).find((run) => !run.archivedAt && !run.trashedAt && (run.retrievalState === "pending" || run.offline === true));
+    if (!activePending && !pendingSavedRun) return undefined;
+    const attemptKey = activePending ? `active:${activeDiscoveryConfigRef.current?.persistenceKey || "current"}` : `saved:${pendingSavedRun.id}`;
+    const nowMs = Date.now();
+    if ((autoCollectAttemptsRef.current[attemptKey] || 0) > nowMs - 8000) return undefined;
+    autoCollectAttemptsRef.current[attemptKey] = nowMs;
+    const timer = setTimeout(() => {
+      if (!prospectPreviewInFlightRef.current) collectProspectResultsRef.current?.(activePending ? "" : pendingSavedRun.id);
+    }, activePending ? 2500 : 1200);
+    return () => clearTimeout(timer);
+  }, [serverSynced, prospectPreview?.offline, state?.prospectDiscoveryPreviewRuns, saveVersion]);
 
   const duplicates = useMemo(() => (state ? findDuplicateGroups(state) : []), [state]);
   const ranked = useMemo(() => {
@@ -1227,6 +1272,10 @@ export default function BusinessDevelopment() {
 
 
   const loadAllentownPilotExample = () => {
+    if (stateRef.current?.storageMode === "live" || (syncRef.current && stateRef.current?.mode !== "demo")) {
+      setNotice("Fictional Allentown fixtures are disabled in the live workspace. Live and demo discovery remain separate; the production setup was not changed.");
+      return;
+    }
     const fixtureBase = window.location.origin;
     mutateWorkspace((draft) => {
       draft.prospectDiscoveryConfig = {
@@ -1314,16 +1363,13 @@ export default function BusinessDevelopment() {
     }
     if (prospectPreviewInFlightRef.current) return;
     prospectPreviewInFlightRef.current = true;
-    let configSnapshot = JSON.parse(JSON.stringify(stateRef.current?.prospectDiscoveryConfig || {}));
+    let configSnapshot = JSON.parse(JSON.stringify(activeDiscoveryConfigRef.current || stateRef.current?.prospectDiscoveryConfig || {}));
     const formElement = sourceEvent?.currentTarget?.closest?.("form");
     if (formElement) {
       const captured = prospectDiscoveryConfigFromForm(new FormData(formElement), stateRef.current?.prospectDiscoveryConfig || {});
       configSnapshot = JSON.parse(JSON.stringify(captured));
-      const nextState = { ...(stateRef.current || state), prospectDiscoveryConfig: captured, updatedAt: isoNow() };
-      stateRef.current = nextState;
-      setState(nextState);
     }
-    await flushWorkspaceSave();
+    activeDiscoveryConfigRef.current = JSON.parse(JSON.stringify(configSnapshot));
     try {
       const res = await fetch("/api/bizdev/prospect-discovery/preview", {
         method: "POST",
@@ -1337,7 +1383,12 @@ export default function BusinessDevelopment() {
       setShowAllPreviewResults(false);
       setProspectImportFeedback(`${data.rows.length} row(s) ready for review; none selected yet.`);
       loadProspectAudit();
-      if (data.offline) setNotice(`Discovery evidence retrieval is queued for an available local Fleet worker. ${data.progress?.queued ?? data.queuedJobs.length} queued and ${data.progress?.leased || 0} running of ${data.progress?.totalJobs || data.queuedJobs.length}; use Collect completed results when ready without duplicating jobs.`);
+      if (!data.offline && data.nationwideCoverage) {
+        activeDiscoveryConfigRef.current = { ...configSnapshot, nationwideBatchIndex: data.nationwideCoverage.nextBatchIndex };
+        setNationwideBatchIndexControl(data.nationwideCoverage.nextBatchIndex);
+      } else if (!data.offline) activeDiscoveryConfigRef.current = null;
+      if (data.persistedPreviewRunId) refreshServerWorkspace().catch(() => {});
+      if (data.offline) setNotice(`Discovery evidence retrieval is queued for an available local Fleet worker. ${data.progress?.queued ?? data.queuedJobs.length} queued and ${data.progress?.leased || 0} running of ${data.progress?.totalJobs || data.queuedJobs.length}; this page will collect the same jobs while it remains open without duplicating retrieval.`);
       else if (data.empty) setNotice("Approved discovery returned an honest empty result. No quota was filled with weak prospects.");
       else setNotice(`${data.rows.length} prospect(s) analyzed from approved ${configSnapshot.liveActivation?.enabled ? "scoped live" : "fictional/isolated"} sources. Select rows explicitly before import; research priority is not sales qualification.`);
       if (scheduled) mutateWorkspace((draft) => {
@@ -1352,15 +1403,16 @@ export default function BusinessDevelopment() {
   };
 
 
-  const collectApprovedProspectResults = async () => {
+  const collectApprovedProspectResults = async (runId = "") => {
     if (!serverSynced || prospectPreviewInFlightRef.current) return;
     prospectPreviewInFlightRef.current = true;
     try {
-      const configSnapshot = JSON.parse(JSON.stringify(stateRef.current?.prospectDiscoveryConfig || {}));
+      const savedRun = runId ? (stateRef.current?.prospectDiscoveryPreviewRuns || []).find((run) => run.id === runId) : null;
+      const configSnapshot = JSON.parse(JSON.stringify(savedRun?.configSnapshot || activeDiscoveryConfigRef.current || stateRef.current?.prospectDiscoveryConfig || {}));
       const res = await fetch("/api/bizdev/prospect-discovery/collect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: configSnapshot, persistPreview: true }),
+        body: JSON.stringify({ config: configSnapshot, persistPreview: true, ...(runId ? { runId } : {}) }),
       });
       const data = await res.json();
       if (!res.ok || data.ok === false) throw new Error((data.errors || [data.error || "Collection failed safely."]).join("; "));
@@ -1368,6 +1420,11 @@ export default function BusinessDevelopment() {
       setProspectSelected({});
       setShowAllPreviewResults(false);
       loadProspectAudit();
+      if (data.persistedPreviewRunId) refreshServerWorkspace().catch(() => {});
+      if (!data.offline && data.nationwideCoverage) {
+        activeDiscoveryConfigRef.current = { ...configSnapshot, nationwideBatchIndex: data.nationwideCoverage.nextBatchIndex };
+        setNationwideBatchIndexControl(data.nationwideCoverage.nextBatchIndex);
+      } else if (!data.offline) activeDiscoveryConfigRef.current = null;
       if (data.offline) setNotice(`Retrieval is still pending: ${data.progress?.queued || 0} queued and ${data.progress?.leased || 0} running of ${data.progress?.totalJobs || 0}. Existing jobs were reused; none were duplicated.`);
       else if (data.empty) setNotice(`Completed retrieval collected honestly empty results. ${data.emptyReason || "No qualifying rows matched the selected filters."}`);
       else setNotice(`Collected completed retrieval without duplicate jobs: ${data.rows.length} displayed of ${data.allRows?.length || data.rows.length} eligible filtered row(s).`);
@@ -1377,6 +1434,7 @@ export default function BusinessDevelopment() {
       prospectPreviewInFlightRef.current = false;
     }
   };
+  collectProspectResultsRef.current = collectApprovedProspectResults;
 
 
   const applyHistoryRecordAction = async (kind, id, action) => {
@@ -2051,7 +2109,7 @@ export default function BusinessDevelopment() {
     maxRowsPerSource: 10,
     maxPagesPerSite: 3,
     maxRetrievalSeconds: 20,
-    minRequestIntervalMs: 250,
+    minRequestIntervalMs: 10000,
     retrieveWebsites: true,
     schedule: { enabled: false, intervalMinutes: 1440, paused: false, lastRunAt: "" },
     ...(state.prospectDiscoveryConfig || {}),
@@ -2064,6 +2122,7 @@ export default function BusinessDevelopment() {
   const activePreviewHistory = previewHistory.filter((run) => !run.archivedAt && !run.trashedAt);
   const archivedPreviewHistory = previewHistory.filter((run) => run.archivedAt && !run.trashedAt);
   const trashedPreviewHistory = previewHistory.filter((run) => run.trashedAt);
+  const liveWorkspaceMode = state.storageMode === "live" || (serverSynced && state.mode !== "demo");
 
   return <main className="bd-shell">
     <header className="bd-hero">
@@ -2089,20 +2148,33 @@ export default function BusinessDevelopment() {
         <h3>Approved-source discovery setup (default off)</h3>
         <p className="bd-muted">Plain English: choose the kinds of local businesses to research, where they operate, which approved directory or feed rows may be read, and how much work may be queued. Nothing imports until you preview and select rows. Live public retrieval stays disabled unless scoped live activation is explicitly configured through server-side setup; demo data and live data remain separate.</p>
         <div className="bd-grid">
-          <Field label="Target industries"><input name="targetIndustries" defaultValue={(prospectConfig.targetIndustries || []).join(", ")} placeholder="All Industries, or coffee shops, dentists, handyman, custom keywords" /></Field>
-          <Field label="Service area"><input name="serviceArea" defaultValue={prospectConfig.serviceArea} placeholder="City, ST; County, ST; ZIP; Pennsylvania statewide; or nationwide" /></Field>
+          <Field label="Industry or All Industries"><input name="targetIndustries" defaultValue={(prospectConfig.targetIndustries || []).join(", ")} placeholder="All Industries, or coffee shops, dentists, handyman, custom keywords" /></Field>
+          <Field label="US location or Nationwide"><input name="serviceArea" defaultValue={prospectConfig.serviceArea} placeholder="City, ST; County, ST; ZIP; Pennsylvania statewide; or nationwide" /></Field>
+          <Field label="Desired prospect count"><input {...numberInputWheelProps} name="desiredResultCount" type="number" min="1" max="10" defaultValue={prospectConfig.desiredResultCount || 3} /></Field>
           <Field label="Exclusions"><input name="exclusions" defaultValue={prospectConfig.exclusions} placeholder="Names to never import" /></Field>
-          <Field label="Rows per source limit"><input {...numberInputWheelProps} name="maxRowsPerSource" type="number" min="1" max="25" defaultValue={prospectConfig.maxRowsPerSource} /></Field>
-          <Field label="Website pages per business"><input {...numberInputWheelProps} name="maxPagesPerSite" type="number" min="1" max="5" defaultValue={prospectConfig.maxPagesPerSite} /></Field>
-          <Field label="Seconds per website"><input {...numberInputWheelProps} name="maxRetrievalSeconds" type="number" min="5" max="60" defaultValue={prospectConfig.maxRetrievalSeconds} /></Field>
-          <Field label="Delay between requests ms"><input {...numberInputWheelProps} name="minRequestIntervalMs" type="number" min="0" max="15000" step="50" defaultValue={prospectConfig.minRequestIntervalMs} /></Field>
-          <Field label="Source type"><select name="sourceType" defaultValue={prospectPrimarySource.type || "directory-feed"}><option value="directory-feed">Directory/feed rows</option><option value="weblink-atlas-directory">Public Weblink/Atlas directory</option><option value="originalyp-directory">OriginalYP public directory</option><option value="servicejan-directory">ServiceJan public directory</option><option value="referral-inbox">Referral inbox rows</option><option value="manual-csv">Manual CSV rows</option><option value="manual-url">Manual business website URL</option><option value="inbound-export">Inbound request export rows</option></select></Field>
-          <Field label="Feed format"><select name="sourceFormat" defaultValue={prospectPrimarySource.format || "csv"}><option value="csv">CSV</option><option value="json">JSON feed</option><option value="html">Simple HTML directory</option></select></Field>
         </div>
-        <Field label="Approved source URLs, one per line; optional type|URL|label|tenant format"><textarea name="sourceUrls" rows="3" defaultValue={prospectSourceUrls} placeholder="servicejan-directory|https://www.servicejan.com/services/handyman/pa/allentown|ServiceJan Allentown handyman directory" /></Field>
-        <p className="bd-muted"><strong>URL patterns:</strong> OriginalYP uses <code>classification=COFFEE+SHOPS&amp;location=Seattle%2C+WA</code>; statewide, county and ZIP locations use the same location field. ServiceJan uses <code>/services/category/state/city</code> where available. For All Industries, a broad OriginalYP <code>classification=BUSINESS</code> batch is only a limited sample, not all businesses. OriginalYP follows at most two enabled numeric result pages when needed; its letter-search facet is a separate search and is reported but not crawled. OriginalYP does not provide one honest nationwide query; nationwide runs report that coverage gap instead of pretending completeness.</p>
-        <Field label="Manual CSV or referral rows (optional; fictional .example data only)"><textarea name="manualCsv" rows="5" defaultValue={prospectManualCsv} placeholder="name,industry,servicearea,website,email,referralpartner,fact,observedat" /></Field>
-        <p className="bd-muted"><strong>Manual rows are single-preview-only:</strong> pasted inline CSV/JSON is intentionally not saved to the workspace or server file. Preview captures the visible form one time; after reload or a later preview, paste it again. Use an approved URL for a repeatable source.</p>
+        <input type="hidden" name="nationwideBatchIndex" value={nationwideBatchIndexControl ?? prospectConfig.nationwideBatchIndex ?? 0} readOnly />
+        <div className="bd-grid">
+          <label className="bd-check"><input name="autoGenerateSources" type="checkbox" defaultChecked={prospectConfig.autoGenerateSources !== false} /> Automatically generate bounded approved-source candidates for this scope</label>
+          <label className="bd-check"><input name="liveActivationEnabled" type="checkbox" defaultChecked={prospectConfig.liveActivation?.enabled === true && (!prospectConfig.liveActivation?.approvedScopeKey || prospectConfig.liveActivation.approvedScopeKey === `${(prospectConfig.targetIndustries || []).join(", ").toLowerCase()}|${String(prospectConfig.serviceArea || "").toLowerCase()}`)} /> Enable operator-triggered read-only live retrieval for this exact scope</label>
+          <label className="bd-check"><input name="liveActivationTerritoryApproved" type="checkbox" defaultChecked={prospectConfig.liveActivation?.territoryApproved === true} /> I approve this territory for bounded public read-only retrieval</label>
+          <Field label="Exact live activation phrase"><input name="liveActivationAttestation" defaultValue={prospectConfig.liveActivation?.attestation || ""} placeholder="I authorize live permitted source retrieval" autoComplete="off" /></Field>
+        </div>
+        <p className="bd-muted">Ordinary workflow: enter the industry or All Industries, a US location or Nationwide, and the desired count, review the permission boxes below, then choose <strong>Find Prospects</strong>. Generated sources remain bounded, permission-gated and preview-only. Nationwide uses rotating three-state batches rather than one unsupported nationwide request; each run shows the states covered and the next batch.</p>
+        <details className="bd-muted"><summary>Advanced source and retrieval settings (optional)</summary>
+          <div className="bd-grid">
+            <Field label="Rows per source limit"><input {...numberInputWheelProps} name="maxRowsPerSource" type="number" min="1" max="25" defaultValue={prospectConfig.maxRowsPerSource} /></Field>
+            <Field label="Website pages per business"><input {...numberInputWheelProps} name="maxPagesPerSite" type="number" min="1" max="5" defaultValue={prospectConfig.maxPagesPerSite} /></Field>
+            <Field label="Seconds per website"><input {...numberInputWheelProps} name="maxRetrievalSeconds" type="number" min="5" max="60" defaultValue={prospectConfig.maxRetrievalSeconds} /></Field>
+            <Field label="Delay between requests ms"><input {...numberInputWheelProps} name="minRequestIntervalMs" type="number" min="0" max="15000" step="50" defaultValue={prospectConfig.minRequestIntervalMs} /></Field>
+            <Field label="Source type"><select name="sourceType" defaultValue={prospectPrimarySource.type || "directory-feed"}><option value="directory-feed">Directory/feed rows</option><option value="weblink-atlas-directory">Public Weblink/Atlas directory</option><option value="originalyp-directory">OriginalYP public directory</option><option value="servicejan-directory">ServiceJan public directory</option><option value="referral-inbox">Referral inbox rows</option><option value="manual-csv">Manual CSV rows</option><option value="manual-url">Manual business website URL</option><option value="inbound-export">Inbound request export rows</option></select></Field>
+            <Field label="Feed format"><select name="sourceFormat" defaultValue={prospectPrimarySource.format || "csv"}><option value="csv">CSV</option><option value="json">JSON feed</option><option value="html">Simple HTML directory</option></select></Field>
+          </div>
+          <Field label="Approved source URLs, one per line; optional type|URL|label|tenant format"><textarea name="sourceUrls" rows="3" defaultValue={prospectSourceUrls} placeholder="servicejan-directory|https://www.servicejan.com/services/handyman/pa/allentown|ServiceJan Allentown handyman directory" /></Field>
+          <p className="bd-muted"><strong>URL patterns:</strong> OriginalYP uses <code>classification=COFFEE+SHOPS&amp;location=Seattle%2C+WA</code>; statewide, county and ZIP locations use the same location field. ServiceJan uses <code>/services/category/state/city</code> where available. For All Industries, a broad OriginalYP <code>classification=BUSINESS</code> batch is only a limited sample, not all businesses. OriginalYP follows at most two enabled numeric result pages when needed; its letter-search facet is a separate search and is reported but not crawled. OriginalYP does not provide one honest nationwide query; nationwide runs use visible rotating state batches instead.</p>
+          <Field label="Manual CSV or referral rows (optional; fictional .example data only)"><textarea name="manualCsv" rows="5" defaultValue={prospectManualCsv} placeholder="name,industry,servicearea,website,email,referralpartner,fact,observedat" /></Field>
+          <p className="bd-muted"><strong>Manual rows are single-preview-only:</strong> pasted inline CSV/JSON is intentionally not saved to the workspace or server file. Preview captures the visible form one time; after reload or a later preview, paste it again. Use an approved URL for a repeatable source.</p>
+        </details>
         <div className="bd-grid">
           <label className="bd-check"><input name="permissionConfirmed" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.permissionConfirmed)} /> I confirmed each source permits read-only use and checked robots/limits</label>
           <label className="bd-check"><input name="sourcesApproved" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.operatorApproved)} /> I explicitly approve these sources for preview</label>
@@ -2117,9 +2189,9 @@ export default function BusinessDevelopment() {
             <label className="bd-check"><input name="schedulePaused" type="checkbox" defaultChecked={prospectConfig.schedule?.paused} /> Pause scheduled discovery</label>
           </>}
         </div>
-        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={insertOriginalypSourceForScope}>Insert OriginalYP source for this scope</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={(event) => previewApprovedProspects(false, event)} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" className="secondary" onClick={collectApprovedProspectResults} disabled={state.paused || !serverSynced}>Collect completed results</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length || !Object.keys(prospectSelected).some((key) => prospectSelected[key])}>{prospectConfig.liveActivation?.enabled ? "Import disabled in scoped live preview" : `Import approved rows (${Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length} selected)`}</button></div>
+        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={insertOriginalypSourceForScope}>Insert OriginalYP source for this scope</button>{!liveWorkspaceMode ? <button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button> : null}<button type="button" onClick={(event) => previewApprovedProspects(false, event)} disabled={state.paused || !serverSynced}>Find Prospects</button><button type="button" className="secondary" onClick={() => collectApprovedProspectResults()} disabled={state.paused || !serverSynced}>Collect completed results</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length || !Object.keys(prospectSelected).some((key) => prospectSelected[key])}>{prospectConfig.liveActivation?.enabled ? "Import disabled in scoped live preview" : `Import approved rows (${Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length} selected)`}</button></div>
         <p className="bd-muted">Empty, offline, stale or failed results are shown honestly. Retrieval jobs are bounded, read-only, deduplicated and queued for trusted local Fleet workers; no paid AI, external inference, outreach or send occurs. Live use is limited to recognized United States scopes, operator activation, approved public sources, source permission review, bounded batches, production safeguards and deployment prerequisites.</p>
-        <p className="bd-muted"><strong>New / seen / reviewed:</strong> new means no stable match in saved preview history, including archived or trash history; seen means the same business appeared in an earlier saved preview even if it was below the visible cutoff or hidden by that run's filters; reviewed means matching pipeline evidence has operator review recorded. Stable identity uses website domain, normalized name/aliases, email and phone. Filters apply to the full eligible set before the three-card cap.</p>
+        <p className="bd-muted"><strong>New / seen / reviewed:</strong> new means no stable match in saved preview history, including archived or trash history; seen means the same business appeared in an earlier saved preview even if it was below the visible cutoff or hidden by that run's filters; reviewed means matching pipeline evidence has operator review recorded. Stable identity uses website domain, normalized name/aliases, email and phone. Filters apply to the full eligible set before the visible-result cap.</p>
         <details className="bd-muted"><summary>Three-row pilot checklist</summary>
           <ol>
             <li>Use the fictional local fixture first. Confirm rows, websites and dates in the preview before importing.</li>
@@ -2133,7 +2205,8 @@ export default function BusinessDevelopment() {
       {prospectPreview ? <div className="bd-form"><h3>Approved-source preview</h3>
         <p className="bd-muted">{prospectPreview.offline ? `Pending retrieval: ${prospectPreview.progress?.queued ?? prospectPreview.queuedJobs.length} queued, ${prospectPreview.progress?.leased || 0} running, ${prospectPreview.progress?.succeeded || 0} complete of ${prospectPreview.progress?.totalJobs || prospectPreview.queuedJobs.length}. ` : ""}{prospectPreview.empty ? `Honest empty result: ${prospectPreview.emptyReason || "no rows qualified"}. ` : `${prospectPreview.rows.length} displayed; ${prospectPreview.allRows?.length ?? prospectPreview.rows.length} filtered eligible row(s). `}{prospectPreview.staleCount ? `${prospectPreview.staleCount} row(s) have stale evidence. ` : ""}{prospectPreview.aiInference?.label || `Local AI enrichment: ${prospectPreview.aiInference?.status || "deterministic fallback"}; external inference 0; paid API 0.`}</p>
         {prospectPreview.filterSummary ? <p className="bd-muted"><strong>Result counts:</strong> {prospectPreview.filterSummary.evaluatedRows} evaluated, {prospectPreview.filterSummary.eligibleRows} eligible, {prospectPreview.filterSummary.newRows} new, {prospectPreview.filterSummary.repeatedRows} repeated, {prospectPreview.filterSummary.reviewedRows} human-reviewed, {prospectPreview.filterSummary.hiddenByFilters} hidden by filters, {prospectPreview.filterSummary.displayedRows} displayed{prospectPreview.filterSummary.hiddenBelowVisibleCap ? `, ${prospectPreview.filterSummary.hiddenBelowVisibleCap} below the visible cap` : ""}.</p> : null}
-        {prospectPreview.comparison?.sameRetrieval ? <p className="bd-muted"><strong>Same-retrieval comparison:</strong> without filters {prospectPreview.comparison.allEligibleRows} eligible/{prospectPreview.comparison.allVisibleRows} visible; with current filters {prospectPreview.comparison.filteredEligibleRows} eligible/{prospectPreview.comparison.filteredVisibleRows} visible. Filtering happens before the three-card cap, preserving ranking and evidence thresholds.</p> : null}
+        {prospectPreview.comparison?.sameRetrieval ? <p className="bd-muted"><strong>Same-retrieval comparison:</strong> without filters {prospectPreview.comparison.allEligibleRows} eligible/{prospectPreview.comparison.allVisibleRows} visible; with current filters {prospectPreview.comparison.filteredEligibleRows} eligible/{prospectPreview.comparison.filteredVisibleRows} visible. Filtering happens before the visible-result cap, preserving ranking and evidence thresholds.</p> : null}
+        {prospectPreview.nationwideCoverage ? <p className="bd-muted"><strong>Nationwide rotating batch:</strong> batch {prospectPreview.nationwideCoverage.batchNumber}/{prospectPreview.nationwideCoverage.batchCount} covers {prospectPreview.nationwideCoverage.states?.map((state) => state.name).join(", ")} ({prospectPreview.nationwideCoverage.states?.length || 0} of {prospectPreview.nationwideCoverage.totalStatesIncludingDc} states/DC), capped at {prospectPreview.nationwideCoverage.rowsPerStateCap} row(s) per state. Next batch is {prospectPreview.nationwideCoverage.nextBatchNumber}/{prospectPreview.nationwideCoverage.batchCount}; choose Find Prospects again to resume rotation. {prospectPreview.nationwideCoverage.coverageNote}</p> : null}
         {prospectPreview.warnings?.length ? <p className="bd-warning">{prospectPreview.warnings.join("; ")}</p> : null}
         {prospectPreview.dedupeSummary ? <p className="bd-muted"><strong>Deduplication:</strong> {prospectPreview.dedupeSummary.uniqueRows} unique of {prospectPreview.dedupeSummary.evaluatedRows} evaluated; {prospectPreview.dedupeSummary.crossSourceMergedRows} cross-source merge(s); {prospectPreview.dedupeSummary.newRowsInTopRows} new and {prospectPreview.dedupeSummary.repeatedRowsInTopRows} repeated in the visible ranked rows{prospectPreview.dedupeSummary.omittedRepeatedRows?.length ? `; repeated below the visible cut-off: ${prospectPreview.dedupeSummary.omittedRepeatedRows.map((row) => row.name).join(", ")}` : ""}.</p> : null}
         <SourceCoverageDetails reports={prospectPreview.coverageReports} />
@@ -2148,8 +2221,9 @@ export default function BusinessDevelopment() {
           const savedRows = savedRunViewRows(run, view);
           const repeatsHiddenBySavedFilter = run.filters?.showNewOnly === true && (run.filterSummary?.repeatedRows || 0) > 0;
           return <section className="bd-preview-run" key={run.id}>
-          <div className="bd-section-head"><div><h4>{new Date(run.at).toLocaleString()} · {run.liveMode}</h4><p className="bd-muted">{savedRows.rows.length} shown{savedRows.storedAllRows ? ` of ${savedRows.storedAllRows.length} stored eligible` : ""}{run.empty ? " · empty" : ""}{run.offline ? " · queued/offline" : ""}{run.warnings?.length ? ` · ${run.warnings.join("; ")}` : ""}</p></div><div><p className="bd-muted">Preview only: {run.imported} imports, {run.outreach} outreach.</p><div className="bd-actions"><button type="button" className="secondary" onClick={() => applyHistoryRecordAction("preview-runs", run.id, "archive")}>Archive</button><button type="button" className="danger" onClick={() => applyHistoryRecordAction("preview-runs", run.id, "trash")}>Delete</button></div></div></div>
+          <div className="bd-section-head"><div><h4>{new Date(run.at).toLocaleString()} · {run.liveMode}</h4><p className="bd-muted"><strong>Status:</strong> {run.retrievalState || (run.offline ? "pending" : "complete")}{run.retrievalState === "pending" || run.offline ? " — retrieval pending; collection reuses the same jobs" : run.retrievalState === "failed" ? " — retrieval failed without invented rows" : run.retrievalState === "empty" ? " — completed with an honest empty result" : " — completed"}. {savedRows.rows.length} shown{savedRows.storedAllRows ? ` of ${savedRows.storedAllRows.length} stored eligible` : ""}{run.empty ? " · empty" : ""}{run.warnings?.length ? ` · ${run.warnings.join("; ")}` : ""}</p></div><div><p className="bd-muted">Preview only: {run.imported} imports, {run.outreach} outreach.</p><div className="bd-actions">{run.retrievalState === "pending" || run.offline ? <button type="button" className="secondary" onClick={() => collectApprovedProspectResults(run.id)}>Resume collection</button> : null}<button type="button" className="secondary" onClick={() => applyHistoryRecordAction("preview-runs", run.id, "archive")}>Archive</button><button type="button" className="danger" onClick={() => applyHistoryRecordAction("preview-runs", run.id, "trash")}>Delete</button></div></div></div>
           {run.filterSummary ? <p className="bd-muted"><strong>Original counts:</strong> {run.filterSummary.evaluatedRows} evaluated, {run.filterSummary.eligibleRows} eligible, {run.filterSummary.newRows} new, {run.filterSummary.repeatedRows} repeated, {run.filterSummary.reviewedRows} reviewed, {run.filterSummary.hiddenByFilters} hidden by filters, {run.filterSummary.displayedRows} displayed. <strong>Current view:</strong> {savedRows.rows.length} shown{savedRows.expanded && savedRows.availableFilteredCount != null ? ` (${savedRows.filterExplanation})` : " (capped original view)"}.</p> : null}
+          {run.nationwideCoverage ? <p className="bd-muted"><strong>Nationwide rotating batch:</strong> batch {run.nationwideCoverage.batchNumber}/{run.nationwideCoverage.batchCount} covered {run.nationwideCoverage.states?.map((state) => state.name).join(", ")}; next batch {run.nationwideCoverage.nextBatchNumber}/{run.nationwideCoverage.batchCount}. {run.nationwideCoverage.coverageNote}</p> : null}
           {run.dedupeSummary ? <p className="bd-muted"><strong>Deduplication:</strong> {run.dedupeSummary.uniqueRows} unique of {run.dedupeSummary.evaluatedRows}; {run.dedupeSummary.newRowsInTopRows} new and {run.dedupeSummary.repeatedRowsInTopRows} repeated visible{run.dedupeSummary.omittedRepeatedRows?.length ? `; repeated below cut-off: ${run.dedupeSummary.omittedRepeatedRows.map((row) => row.name).join(", ")}` : ""}.</p> : null}
           <SourceCoverageDetails reports={run.coverageReports} />
           <div className="bd-actions"><button type="button" className="secondary" onClick={() => setSavedRunViews({ ...savedRunViews, [run.id]: { ...view, expanded: !savedRows.expanded } })} disabled={!run.rows?.length && !savedRows.expanded}>{savedRows.expanded ? "Show capped view" : `Show all results${savedRows.storedAllRows ? ` (${savedRows.storedAllRows.length})` : ""}`}</button>{savedRows.expanded && repeatsHiddenBySavedFilter ? <button type="button" className="secondary" onClick={() => setSavedRunViews({ ...savedRunViews, [run.id]: { ...view, expanded: true, includeRepeats: !savedRows.includeRepeats } })}>{savedRows.includeRepeats ? "Hide repeated results" : `Include repeated results (${run.filterSummary?.repeatedRows || 0})`}</button> : null}</div>
@@ -2179,22 +2253,24 @@ export default function BusinessDevelopment() {
       </div>
       <div className="bd-form"><div className="bd-section-head"><h3>Discovery audit</h3><button type="button" className="secondary" onClick={loadProspectAudit} disabled={!serverSynced}>Refresh audit</button></div>
         {prospectAudit ? <>
-          <p className="bd-muted">Audit generated {new Date(prospectAudit.generatedAt).toLocaleString()}. Private pilot isolated: {prospectAudit.activation.privatePilot ? "yes" : "no"}; live retrieval enabled: {prospectAudit.activation.liveEnabled ? "yes" : "no"}; scoped pilot live: {prospectAudit.activation.scopedPilotLive ? "yes" : "no"}; imports disabled: {prospectAudit.activation.discoveryImportsDisabled ? "yes" : "no"}; operator-triggered only: {prospectAudit.activation.operatorInitiatedOnly ? "yes" : "no"}; live transport: {prospectAudit.activation.outreachLiveTransportEnabled ? "yes" : "no"}. Counts — preview runs {prospectAudit.counts?.previewOnlyRuns || 0}, discovery imports {prospectAudit.counts?.discoveryImports || 0}, outreach messages {prospectAudit.counts?.outreachMessages || 0}, external delivery attempts {prospectAudit.counts?.externalDeliveryAttempts || 0}, CRM writes {prospectAudit.counts?.crmWrites || 0}, payments {prospectAudit.counts?.paymentEvents || 0}, bookings {prospectAudit.counts?.bookingEvents || 0}.</p>
-          {prospectAudit.jobs.length ? <div className="bd-table-wrap"><table><thead><tr><th>Job</th><th>Status</th><th>Attempts</th><th>Created/completed</th><th>Error</th></tr></thead><tbody>{prospectAudit.jobs.slice(0, 10).map((job) => <tr key={job.id}><td>{job.type}</td><td>{job.status}</td><td>{job.attempts}</td><td>{job.createdAt ? new Date(job.createdAt).toLocaleString() : "unknown"}<br />{job.completedAt ? new Date(job.completedAt).toLocaleString() : "not complete"}</td><td>{job.error || "none"}</td></tr>)}</tbody></table></div> : <p className="bd-empty">No approved-source discovery jobs yet.</p>}
-          {prospectAudit.activities.length ? prospectAudit.activities.slice(0, 10).map((item) => <p className="bd-muted" key={item.id}>{new Date(item.at).toLocaleString()} · {item.type}: {item.note}</p>) : <p className="bd-empty">No discovery import or evidence-review audit entries yet.</p>}
+          <p className="bd-muted">Audit generated {new Date(prospectAudit.generatedAt).toLocaleString()}. Private pilot isolated: {prospectAudit.activation?.privatePilot ? "yes" : "no"}; live retrieval enabled: {prospectAudit.activation?.liveEnabled ? "yes" : "no"}; scoped pilot live: {prospectAudit.activation?.scopedPilotLive ? "yes" : "no"}; imports disabled: {prospectAudit.activation?.discoveryImportsDisabled ? "yes" : "no"}; operator-triggered only: {prospectAudit.activation?.operatorInitiatedOnly ? "yes" : "no"}; live transport: {prospectAudit.activation?.outreachLiveTransportEnabled ? "yes" : "no"}. Counts — preview runs {prospectAudit.counts?.previewOnlyRuns || 0}, discovery imports {prospectAudit.counts?.discoveryImports || 0}, outreach messages {prospectAudit.counts?.outreachMessages || 0}, external delivery attempts {prospectAudit.counts?.externalDeliveryAttempts || 0}, CRM writes {prospectAudit.counts?.crmWrites || 0}, payments {prospectAudit.counts?.paymentEvents || 0}, bookings {prospectAudit.counts?.bookingEvents || 0}.</p>
+          {(prospectAudit.jobs || []).length ? <div className="bd-table-wrap"><table><thead><tr><th>Job</th><th>Status</th><th>Attempts</th><th>Created/completed</th><th>Error</th></tr></thead><tbody>{(prospectAudit.jobs || []).slice(0, 10).map((job) => <tr key={job.id}><td>{job.type}</td><td>{job.status}</td><td>{job.attempts}</td><td>{job.createdAt ? new Date(job.createdAt).toLocaleString() : "unknown"}<br />{job.completedAt ? new Date(job.completedAt).toLocaleString() : "not complete"}</td><td>{job.error || "none"}</td></tr>)}</tbody></table></div> : <p className="bd-empty">No approved-source discovery jobs yet.</p>}
+          {(prospectAudit.activities || []).length ? (prospectAudit.activities || []).slice(0, 10).map((item) => <p className="bd-muted" key={item.id}>{new Date(item.at).toLocaleString()} · {item.type}: {item.note}</p>) : <p className="bd-empty">No discovery import or evidence-review audit entries yet.</p>}
         </> : <p className="bd-empty">Audit is available after connecting to the authenticated server. It shows source jobs, failures, imports, evidence reviews and holds without exposing secrets.</p>}
       </div>
-      <div className="bd-form"><h3>Built-in fictional source adapters</h3>{fictionalDiscoverySources().map((source) => <p key={source.id}><strong>{source.label}</strong> — {source.description}</p>)}
-        <div className="bd-actions"><button type="button" onClick={loadDiscoveryPreview} disabled={state.paused}>Preview fictional sources</button><button type="button" onClick={importSelectedDiscoveryRows} disabled={state.paused || !discoveryPreview.length}>Import selected valid rows</button></div>
-      </div>
-      {discoveryPreview.length ? <div className="bd-table-wrap"><table><thead><tr><th>Select</th><th>Business</th><th>Source</th><th>Status</th><th>Explainable ranking and next step</th></tr></thead><tbody>{discoveryPreview.map((row) => <tr key={row.key}>
-        <td><input aria-label={`Select ${row.name}`} type="checkbox" checked={Boolean(discoverySelected[row.key])} disabled={!row.importable} onChange={(event) => setDiscoverySelected({ ...discoverySelected, [row.key]: event.target.checked })} /></td>
-        <td><strong>{row.name}</strong><br />{row.industry} · {row.serviceArea}<br />{row.domain}</td>
-        <td>{row.sourceAdapterLabel}<br />{row.sourceNote}{row.referralPartner ? <><br />Referral: {row.referralPartner}</> : null}</td>
-        <td>{row.duplicate ? `Duplicate of existing record` : row.suppressed ? "Suppressed" : row.excluded ? "Excluded" : row.errors.length ? row.errors.join("; ") : "Ready to import"}</td>
-        <td>{row.rankingReasons.join("; ")}<br /><strong>Next:</strong> {row.nextStep}</td>
-      </tr>)}</tbody></table></div> : <p className="bd-empty">Preview sources before import. Empty discovery is safe; never fill quota with weak prospects.</p>}
-      <h3>Discovery runs</h3>{(state.discoveryRuns || []).length ? state.discoveryRuns.slice(0, 10).map((run) => <p className="bd-muted" key={run.id}>{new Date(run.startedAt).toLocaleString()}: {run.imported}/{run.candidatesSeen} imported; {run.skippedDuplicates} duplicates, {run.skippedSuppressed} suppressed, {run.skippedInvalid} invalid. Live discovery: no.</p>) : <p className="bd-empty">No fictional discovery runs yet.</p>}
+      {!liveWorkspaceMode ? <>
+        <div className="bd-form"><h3>Built-in fictional source adapters</h3>{fictionalDiscoverySources().map((source) => <p key={source.id}><strong>{source.label}</strong> — {source.description}</p>)}
+          <div className="bd-actions"><button type="button" onClick={loadDiscoveryPreview} disabled={state.paused}>Preview fictional sources</button><button type="button" onClick={importSelectedDiscoveryRows} disabled={state.paused || !discoveryPreview.length}>Import selected valid rows</button></div>
+        </div>
+        {discoveryPreview.length ? <div className="bd-table-wrap"><table><thead><tr><th>Select</th><th>Business</th><th>Source</th><th>Status</th><th>Explainable ranking and next step</th></tr></thead><tbody>{discoveryPreview.map((row) => <tr key={row.key}>
+          <td><input aria-label={`Select ${row.name}`} type="checkbox" checked={Boolean(discoverySelected[row.key])} disabled={!row.importable} onChange={(event) => setDiscoverySelected({ ...discoverySelected, [row.key]: event.target.checked })} /></td>
+          <td><strong>{row.name}</strong><br />{row.industry} · {row.serviceArea}<br />{row.domain}</td>
+          <td>{row.sourceAdapterLabel}<br />{row.sourceNote}{row.referralPartner ? <><br />Referral: {row.referralPartner}</> : null}</td>
+          <td>{row.duplicate ? `Duplicate of existing record` : row.suppressed ? "Suppressed" : row.excluded ? "Excluded" : row.errors.length ? row.errors.join("; ") : "Ready to import"}</td>
+          <td>{row.rankingReasons.join("; ")}<br /><strong>Next:</strong> {row.nextStep}</td>
+        </tr>)}</tbody></table></div> : <p className="bd-empty">Preview sources before import. Empty discovery is safe; never fill quota with weak prospects.</p>}
+        <h3>Discovery runs</h3>{(state.discoveryRuns || []).length ? state.discoveryRuns.slice(0, 10).map((run) => <p className="bd-muted" key={run.id}>{new Date(run.startedAt).toLocaleString()}: {run.imported}/{run.candidatesSeen} imported; {run.skippedDuplicates} duplicates, {run.skippedSuppressed} suppressed, {run.skippedInvalid} invalid. Live discovery: no.</p>) : <p className="bd-empty">No fictional discovery runs yet.</p>}
+      </> : <p className="bd-muted">Built-in fictional discovery is hidden in the live workspace to prevent fixture/live contamination. Existing history is preserved and not altered.</p>}
     </section> : null}
 
     {tab === "fleet" ? <section><h2>Fleet-assisted prospecting and lead intelligence</h2>

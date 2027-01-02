@@ -121,7 +121,10 @@ test('workspace sync merge keeps offline additions, newer edits and suppressions
   local.organizations = [{ ...kept, status: 'rejected', updatedAt: '2026-01-02T00:00:00.000Z' }, { id: 'offline-new', name: 'Offline Prospect', domain: 'offline.example', createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z' }];
   local.suppressions = [{ id: 'offline-sup', email: 'offline@example.com', createdAt: '2026-01-02T00:00:00.000Z' }];
   local.updatedAt = '2026-01-02T00:00:00.000Z';
+  server.prospectDiscoveryConfig = { serviceArea: 'Allentown, PA', enabled: true };
+  local.prospectDiscoveryConfig = { serviceArea: 'fictional example', enabled: false };
   const merged = mergeWorkspaceStates(server, local);
+  expect(merged.prospectDiscoveryConfig.serviceArea).toBe('Allentown, PA');
   expect(merged.organizations.some((org) => org.id === 'offline-new')).toBe(true);
   expect(merged.organizations.find((org) => org.id === kept.id).status).toBe('rejected');
   expect(merged.suppressions.some((sup) => sup.id === 'offline-sup')).toBe(true);
