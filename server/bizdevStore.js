@@ -235,7 +235,9 @@ function sanitizeState(input) {
     prospectDiscoveryPreviewRuns: arr(src.prospectDiscoveryPreviewRuns).slice(0, 10),
     prospectDiscoveryConfig: (() => {
       const config = prospectDiscovery.sanitizeProspectDiscoveryConfig(src.prospectDiscoveryConfig || {});
-      config.approvedSources = config.approvedSources.map((source) => ({ ...source, inlineContent: "" }));
+      config.approvedSources = config.approvedSources
+        .map((source) => ({ ...source, inlineContent: "" }))
+        .filter((source) => source.url || !["manual-csv", "referral-inbox", "inbound-export"].includes(source.type));
       return config;
     })(),
     consultations: arr(src.consultations),
@@ -985,9 +987,8 @@ function mountBizdev(app) {
   });
 
 
-function persistentPreviewRun(result, input = {}, now = new Date().toISOString()) {
-  const inference = result.aiInference || result.shortlist?.aiInference || {};
-  const rows = (Array.isArray(result.rows) ? result.rows : []).slice(0, 5).map((row) => ({
+function persistentPreviewRow(row, result, inference, extra = {}) {
+  return {
     key: row.key,
     name: row.name,
     industry: row.industry,
@@ -1003,9 +1004,14 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     opportunityScore: row.opportunityScore,
     buyerIntentScore: row.buyerIntentScore,
     scoreBreakdown: Array.isArray(row.scoreBreakdown) ? row.scoreBreakdown.slice(0, 10) : [],
+    identity: row.identity || null,
+    historyStatus: row.historyStatus || (row.seenInPreviousPreview ? "seen" : "new"),
+    humanReviewed: row.humanReviewed === true,
     resultFreshness: row.resultFreshness || "new",
     seenInPreviousPreview: row.seenInPreviousPreview === true,
     previousPreview: row.previousPreview || null,
+    previousBelowCutoff: row.previousBelowCutoff === true,
+    displayed: extra.displayed === true,
     sourceCount: row.sourceCount || 1,
     sourceLabels: Array.isArray(row.sourceLabels) ? row.sourceLabels.slice(0, 5) : [],
     sourceUrls: Array.isArray(row.sourceUrls) ? row.sourceUrls.slice(0, 6) : [],
@@ -1024,7 +1030,14 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
       const contribution = (result.shortlist?.rows || []).find((item) => item.key === row.key)?.modelContribution || null;
       return contribution ? { ...contribution, model: inference.model || "", requestedModel: inference.requestedModel || inference.model || "", jobId: inference.jobId || result.enrichmentJob?.id || "", latencyMs: inference.latencyMs ?? result.enrichmentJob?.latencyMs ?? null, fallbackUsed: inference.fallbackUsed === true } : null;
     })(),
-  }));
+  };
+}
+
+function persistentPreviewRun(result, input = {}, now = new Date().toISOString()) {
+  const inference = result.aiInference || result.shortlist?.aiInference || {};
+  const rows = (Array.isArray(result.rows) ? result.rows : []).slice(0, 10).map((row) => persistentPreviewRow(row, result, inference, { displayed: true }));
+  const visibleKeys = new Set((Array.isArray(result.rows) ? result.rows : []).map((row) => row.key));
+  const allRows = (Array.isArray(result.historyRows) ? result.historyRows : []).slice(0, 30).map((row) => persistentPreviewRow(row, result, inference, { displayed: visibleKeys.has(row.key) }));
   return {
     id: `pdp_${Date.parse(now).toString(36)}`,
     at: now,
@@ -1034,9 +1047,15 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     outreach: 0,
     operatorTriggered: input.scheduled !== true,
     empty: result.empty === true,
+    emptyReason: result.emptyReason || "",
     offline: result.offline === true,
     warnings: Array.isArray(result.warnings) ? result.warnings.slice(0, 8) : [],
     dedupeSummary: result.dedupeSummary || null,
+    filters: result.filters || { showNewOnly: false, excludeReviewed: false, viewAll: false },
+    filterSummary: result.filterSummary || null,
+    comparison: result.comparison || null,
+    progress: result.progress || null,
+    persistenceKey: result.persistenceKey || "",
     aiInference: {
       status: inference.status || "not-requested",
       model: inference.model || "",
@@ -1048,8 +1067,121 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
       paidApi: false,
     },
     rows,
+    allRows,
   };
 }
+
+function persistPreviewResult(store, result, input = {}) {
+  const workspace = store.workspaces.operator;
+  const existing = result.persistenceKey
+    ? (workspace.prospectDiscoveryPreviewRuns || []).find((run) => run.persistenceKey === result.persistenceKey && !run.trashedAt)
+    : null;
+  if (existing) return { run: existing, duplicate: true };
+  const run = persistentPreviewRun(result, input);
+  workspace.prospectDiscoveryPreviewRuns = [run, ...(workspace.prospectDiscoveryPreviewRuns || [])].slice(0, 10);
+  workspace.activities.unshift({ id: `act_${Date.parse(run.at).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: `${run.rows.length} preview row(s) recorded in ${run.liveMode} mode; preview only, 0 imports and 0 outreach`, at: run.at });
+  writeStore(store);
+  return { run, duplicate: false };
+}
+
+  function historySummary(workspace) {
+    const runs = workspace.prospectDiscoveryPreviewRuns || [];
+    const assessments = workspace.assessments || [];
+    const summarize = (items) => ({
+      total: items.length,
+      active: items.filter((item) => !item.archivedAt && !item.trashedAt).length,
+      archived: items.filter((item) => item.archivedAt && !item.trashedAt).length,
+      trash: items.filter((item) => item.trashedAt).length,
+    });
+    return { previewRuns: summarize(runs), assessments: summarize(assessments), workspaceIsolation: "operator", linkedRecordsPreserved: true, consentOptOutSuppressionAuditPreserved: true, recoverableDeletion: true };
+  }
+
+  function applyHistoryAction(workspace, kind, id, action, now = new Date().toISOString()) {
+    const collection = kind === "assessments" ? workspace.assessments : workspace.prospectDiscoveryPreviewRuns;
+    const item = (Array.isArray(collection) ? collection : []).find((row) => row.id === id);
+    if (!item) return { error: `${kind === "assessments" ? "assessment" : "saved search"} not found`, status: 404 };
+    const before = { archivedAt: item.archivedAt || "", trashedAt: item.trashedAt || "" };
+    if (!["archive", "restore", "trash"].includes(action)) return { error: "action must be archive, restore or trash", status: 400 };
+    if (action === "archive") {
+      if (item.trashedAt) return { error: "restore the item from trash before archiving it", status: 409 };
+      if (item.archivedAt) return { error: "already archived", status: 409, item };
+      item.archivedAt = now;
+    } else if (action === "trash") {
+      if (item.trashedAt) return { error: "already in trash", status: 409, item };
+      item.trashedAt = now;
+      item.trashReason = "operator-delete";
+    } else {
+      if (!item.archivedAt && !item.trashedAt) return { error: "already active", status: 409, item };
+      item.restoredAt = now;
+      delete item.archivedAt;
+      delete item.trashedAt;
+      delete item.trashReason;
+    }
+    item.historyUpdatedAt = now;
+    const label = kind === "assessments" ? `assessment ${item.id}` : `saved search ${item.id}`;
+    workspace.activities.unshift({ id: uid("act"), organizationId: kind === "assessments" ? item.organizationId || "" : "", type: `history-${action}`, note: `${label} ${action === "trash" ? "moved to recoverable trash" : action === "archive" ? "archived" : "restored"}; linked records, consent, suppression and audit evidence preserved`, at: now });
+    return { item, before, summary: historySummary(workspace) };
+  }
+
+  app.get("/api/bizdev/history/summary", (req, res) => {
+    const workspace = readStore().workspaces.operator;
+    res.json({ summary: historySummary(workspace) });
+  });
+
+  app.post("/api/bizdev/history/preview-runs/clear", express.json({ limit: "20kb" }), (req, res) => {
+    try {
+      const store = readStore();
+      const workspace = store.workspaces.operator;
+      const now = new Date().toISOString();
+      const active = (workspace.prospectDiscoveryPreviewRuns || []).filter((run) => !run.archivedAt && !run.trashedAt);
+      const summaryBefore = historySummary(workspace);
+      const expected = Number(req.body?.expectedActiveCount);
+      if (req.body?.confirmation !== "CLEAR SEARCH HISTORY") {
+        return res.status(409).json({ error: "type CLEAR SEARCH HISTORY exactly to move active saved searches to recoverable trash", requiredConfirmation: "CLEAR SEARCH HISTORY", affected: active.length, consequences: ["active saved searches move to recoverable trash", "archived and existing trash items are unchanged", "linked records, consent, opt-outs, suppression and audit evidence remain untouched", "items can be restored from trash"] });
+      }
+      if (!Number.isFinite(expected) || expected !== active.length) {
+        return res.status(409).json({ error: "expected active count does not match server history; refresh and confirm again", expectedActiveCount: active.length, receivedExpectedCount: Number.isFinite(expected) ? expected : null, affected: active.length });
+      }
+      const batchId = uid("trashbatch");
+      active.forEach((run) => {
+        run.trashedAt = now;
+        run.trashReason = "operator-confirmed-clear-search-history";
+        run.trashBatchId = batchId;
+        run.historyUpdatedAt = now;
+      });
+      workspace.activities.unshift({ id: uid("act"), organizationId: "", type: "history-clear-search-history", note: `${active.length} active saved search preview(s) moved to recoverable trash after explicit scoped confirmation; linked records, consent, suppression and audit evidence preserved`, at: now });
+      const saved = writeStore(store);
+      res.json({ ok: true, batchId, affected: active.length, archivedUnaffected: summaryBefore.previewRuns.archived, existingTrashUnaffected: summaryBefore.previewRuns.trash, consequences: ["saved searches are recoverable from trash", "no production data was physically deleted", "linked records and safety controls are unchanged"], summary: historySummary(saved.workspaces.operator), workspace: saved.workspaces.operator });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/bizdev/history/preview-runs/:id", express.json({ limit: "20kb" }), (req, res) => {
+    try {
+      const store = readStore();
+      const workspace = store.workspaces.operator;
+      const result = applyHistoryAction(workspace, "previewRuns", req.params.id, req.body?.action || "");
+      if (result.error) return res.status(result.status || 400).json(result);
+      const saved = writeStore(store);
+      res.json({ ok: true, item: result.item, summary: historySummary(saved.workspaces.operator), workspace: saved.workspaces.operator });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/bizdev/history/assessments/:id", express.json({ limit: "20kb" }), (req, res) => {
+    try {
+      const store = readStore();
+      const workspace = store.workspaces.operator;
+      const result = applyHistoryAction(workspace, "assessments", req.params.id, req.body?.action || "");
+      if (result.error) return res.status(result.status || 400).json(result);
+      const saved = writeStore(store);
+      res.json({ ok: true, item: result.item, summary: historySummary(saved.workspaces.operator), workspace: saved.workspaces.operator });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  });
 
   app.post("/api/bizdev/prospect-discovery/preview", express.json({ limit: "300kb" }), async (req, res) => {
     try {
@@ -1057,11 +1189,26 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
       const workspace = store.workspaces.operator;
       const result = await prospectDiscovery.previewProspectDiscovery(workspace, req.body || {});
       if (result.ok && req.body?.persistPreview === true && result.offline !== true) {
-        const run = persistentPreviewRun(result, req.body || {});
-        workspace.prospectDiscoveryPreviewRuns = [run, ...(workspace.prospectDiscoveryPreviewRuns || [])].slice(0, 10);
-        workspace.activities.unshift({ id: `act_${Date.parse(run.at).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: `${run.rows.length} preview row(s) recorded in ${run.liveMode} mode; preview only, 0 imports and 0 outreach`, at: run.at });
-        writeStore(store);
-        result.persistedPreviewRunId = run.id;
+        const persisted = persistPreviewResult(store, result, req.body || {});
+        result.persistedPreviewRunId = persisted.run.id;
+        result.duplicatePersistedRun = persisted.duplicate;
+      }
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (error) {
+      res.status(400).json({ ok: false, errors: [error.message], rows: [], deterministic: true, aiInference: prospectDiscovery.inferenceMetadata() });
+    }
+  });
+
+  app.post("/api/bizdev/prospect-discovery/collect", express.json({ limit: "300kb" }), async (req, res) => {
+    try {
+      const store = readStore();
+      const workspace = store.workspaces.operator;
+      const collectInput = { ...(req.body || {}), collectOnly: true };
+      const result = await prospectDiscovery.previewProspectDiscovery(workspace, collectInput);
+      if (result.ok && req.body?.persistPreview === true && result.offline !== true) {
+        const persisted = persistPreviewResult(store, result, collectInput);
+        result.persistedPreviewRunId = persisted.run.id;
+        result.duplicatePersistedRun = persisted.duplicate;
       }
       res.status(result.ok ? 200 : 400).json(result);
     } catch (error) {
@@ -1288,6 +1435,10 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
       res.status(404).json({ error: "Assessment not found." });
       return;
     }
+    if (record.trashedAt) {
+      res.status(410).json({ error: "Assessment is in trash; restore it before exporting." });
+      return;
+    }
     const content = assessmentContent(record);
     const buffer = await buildDocxBuffer(content);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
@@ -1300,6 +1451,10 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     const record = workspace.assessments.find((item) => item.id === req.params.id);
     if (!record) {
       res.status(404).json({ error: "Assessment not found." });
+      return;
+    }
+    if (record.trashedAt) {
+      res.status(410).json({ error: "Assessment is in trash; restore it before exporting." });
       return;
     }
     const content = assessmentContent(record);
