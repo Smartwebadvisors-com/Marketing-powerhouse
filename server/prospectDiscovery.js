@@ -562,7 +562,11 @@ function locationEvidenceCompatible(left = {}, right = {}) {
   const leftLocation = left.locationEvidence || {};
   const rightLocation = right.locationEvidence || {};
   if (!leftLocation.localityKey || !rightLocation.localityKey) return true;
-  return leftLocation.localityKey === rightLocation.localityKey;
+  if (leftLocation.state && rightLocation.state && leftLocation.state !== rightLocation.state) return false;
+  if (leftLocation.city && rightLocation.city && leftLocation.city !== rightLocation.city) return false;
+  if (leftLocation.postal && rightLocation.postal && leftLocation.postal !== rightLocation.postal) return false;
+  if (leftLocation.address && rightLocation.address && leftLocation.address !== rightLocation.address) return false;
+  return true;
 }
 
 function branchQualifiedNameKey(nameKey = "") {
