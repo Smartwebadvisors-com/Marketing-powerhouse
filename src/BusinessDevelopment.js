@@ -2237,7 +2237,7 @@ export default function BusinessDevelopment() {
       </div> : null}
       <div className="bd-form"><h3>Saved preview-only runs</h3>
         <p className="bd-muted">History is server-persisted for this isolated operator workspace. Archive hides a run from the active review list without deleting it; Delete moves one run to recoverable trash; Restore returns either state. Linked business records, consent, opt-outs, suppression, audit entries and duplicate protection are never removed. {activePreviewHistory.length} active, {archivedPreviewHistory.length} archived, {trashedPreviewHistory.length} in trash.</p>
-        {activePreviewHistory.length ? activePreviewHistory.slice(0, 5).map((run) => {
+        {activePreviewHistory.length ? activePreviewHistory.map((run) => {
           const view = savedRunViews[run.id] || {};
           const savedRows = savedRunViewRows(run, view);
           const repeatsHiddenBySavedFilter = run.filters?.showNewOnly === true && (run.filterSummary?.repeatedRows || 0) > 0;

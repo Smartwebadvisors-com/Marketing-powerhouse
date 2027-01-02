@@ -715,7 +715,16 @@ function mountBizdev(app) {
   app.use("/api/bizdev", requireBizdevAuth);
 
   app.get("/api/bizdev", (req, res) => {
-    res.json({ ...readStore().workspaces.operator, storageMode: storageMode() });
+    const store = readStore();
+    const workspace = store.workspaces.operator;
+    const reconciliation = reconcileWorkspacePreviewInference(workspace);
+    let responseWorkspace = workspace;
+    if (reconciliation.changedIds.length) {
+      workspace.prospectDiscoveryPreviewRuns = reconciliation.runs;
+      workspace.activities.unshift({ id: uid("act"), organizationId: "", type: "prospect-discovery-preview", note: `AI attribution reconciled for ${reconciliation.changedIds.length} saved preview run(s) without retrieval or duplicate history`, at: new Date().toISOString() });
+      responseWorkspace = writeStore(store).workspaces.operator;
+    }
+    res.json({ ...responseWorkspace, storageMode: storageMode() });
   });
 
   app.put("/api/bizdev", express.json({ limit: "25mb" }), (req, res) => {
@@ -1174,6 +1183,64 @@ function hasUncollectableSource(result) {
   return result?.collectOnly === true && (Array.isArray(result.coverageReports) ? result.coverageReports : []).some((report) => report?.retrievalStatus === "no-collectable-job");
 }
 
+function inferenceSnapshotForPersistence(result) {
+  const inference = result.aiInference || result.shortlist?.aiInference || {};
+  return {
+    status: inference.status || "not-requested",
+    model: inference.model || "",
+    requestedModel: inference.requestedModel || inference.model || "",
+    jobId: inference.jobId || result.enrichmentJob?.id || "",
+    latencyMs: inference.latencyMs ?? result.enrichmentJob?.latencyMs ?? null,
+    fallbackUsed: inference.fallbackUsed === true,
+    externalInference: false,
+    paidApi: false,
+  };
+}
+
+function reconciledContributionFor(row, result, inferenceSnapshot) {
+  const contribution = (result.shortlist?.rows || []).find((item) => item.key === row.key)?.modelContribution || null;
+  return contribution ? { ...contribution, model: inferenceSnapshot.model || "", requestedModel: inferenceSnapshot.requestedModel || inferenceSnapshot.model || "", jobId: inferenceSnapshot.jobId || "", latencyMs: inferenceSnapshot.latencyMs ?? null, fallbackUsed: inferenceSnapshot.fallbackUsed === true } : null;
+}
+
+function reconcilePreviewRunInference(existing, result, now) {
+  const inferenceSnapshot = inferenceSnapshotForPersistence(result);
+  let changed = JSON.stringify(existing.aiInference || null) !== JSON.stringify(inferenceSnapshot);
+  const reconcileRows = (rows) => (Array.isArray(rows) ? rows : []).map((row) => {
+    const nextContribution = reconciledContributionFor(row, result, inferenceSnapshot);
+    if (JSON.stringify(row.modelContribution || null) !== JSON.stringify(nextContribution)) changed = true;
+    return { ...row, modelContribution: nextContribution };
+  });
+  if (!changed) return { run: existing, changed: false };
+  return {
+    run: {
+      ...existing,
+      aiInference: inferenceSnapshot,
+      rows: reconcileRows(existing.rows),
+      allRows: reconcileRows(existing.allRows),
+      updatedAt: now,
+    },
+    changed: true,
+  };
+}
+
+function reconcileWorkspacePreviewInference(workspace, now = new Date().toISOString()) {
+  const queueStore = createQueueAccess().read();
+  const changedIds = [];
+  const runs = (Array.isArray(workspace.prospectDiscoveryPreviewRuns) ? workspace.prospectDiscoveryPreviewRuns : []).map((run) => {
+    const resolution = prospectDiscovery.reconcileSavedPreviewRunEnrichment(run, queueStore, now);
+    if (!resolution) return run;
+    const reconciled = reconcilePreviewRunInference(run, {
+      aiInference: resolution.shortlist?.aiInference || {},
+      shortlist: resolution.shortlist,
+      enrichmentJob: resolution.enrichmentJob,
+    }, now);
+    if (!reconciled.changed) return run;
+    changedIds.push(run.id);
+    return reconciled.run;
+  });
+  return { runs, changedIds };
+}
+
 function persistPreviewResult(store, result, input = {}) {
   const workspace = store.workspaces.operator;
   const existing = input.runId
@@ -1184,7 +1251,15 @@ function persistPreviewResult(store, result, input = {}) {
   const now = new Date().toISOString();
   if (existing) {
     const wasPending = existing.retrievalState === "pending" || existing.offline === true;
-    if (!wasPending) return { run: existing, duplicate: true, updated: false };
+    if (!wasPending) {
+      const reconciled = reconcilePreviewRunInference(existing, result, now);
+      if (!reconciled.changed) return { run: existing, duplicate: true, updated: false };
+      const index = workspace.prospectDiscoveryPreviewRuns.findIndex((run) => run.id === existing.id);
+      if (index >= 0) workspace.prospectDiscoveryPreviewRuns[index] = reconciled.run;
+      workspace.activities.unshift({ id: `act_${Date.parse(now).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: `Saved preview ${existing.id} AI attribution reconciled without new retrieval or duplicate history`, at: now });
+      writeStore(store);
+      return { run: reconciled.run, duplicate: true, updated: true, reconciled: true };
+    }
     const updatedRun = persistentPreviewRun(result, input, now, existing);
     const index = workspace.prospectDiscoveryPreviewRuns.findIndex((run) => run.id === existing.id);
     if (index >= 0) workspace.prospectDiscoveryPreviewRuns[index] = updatedRun;
@@ -1307,6 +1382,7 @@ function persistPreviewResult(store, result, input = {}) {
         const persisted = persistPreviewResult(store, result, req.body || {});
         result.persistedPreviewRunId = persisted.run.id;
         result.duplicatePersistedRun = persisted.duplicate;
+        result.reconciledPersistedRun = persisted.reconciled === true;
       }
       res.status(result.ok ? 200 : 400).json(result);
     } catch (error) {
@@ -1336,6 +1412,7 @@ function persistPreviewResult(store, result, input = {}) {
           const persisted = persistPreviewResult(store, result, collectInput);
           result.persistedPreviewRunId = persisted.run.id;
           result.duplicatePersistedRun = persisted.duplicate;
+          result.reconciledPersistedRun = persisted.reconciled === true;
         }
       }
       res.status(result.ok ? 200 : 400).json(result);
