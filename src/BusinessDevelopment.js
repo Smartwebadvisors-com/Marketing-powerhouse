@@ -80,6 +80,14 @@ const numberInputWheelProps = { onWheel: (event) => event.currentTarget.blur() }
 
 const EMPTY_PAID_FORM = { organizationId: "", goal: "", owner: "Owner", scopeConfirmed: false, engagementConfirmed: false, currency: "", period: "", unitPrice: "", variableCostPerJob: "", units: "", periodFixedCosts: "", inquiriesTotal: "", qualifiedInquiries: "", estimatesIssued: "", openEstimates: "", wonEstimates: "", lostEstimates: "", capacity: "", cashTiming: "" };
 
+function resetScopedApprovalControlsForScopeChange(event) {
+  const form = event.currentTarget?.form;
+  if (!form) return;
+  ["liveActivationEnabled", "liveActivationTerritoryApproved", "permissionConfirmed", "sourcesApproved"].forEach((name) => {
+    if (form.elements[name]) form.elements[name].checked = false;
+  });
+}
+
 function prospectDiscoveryConfigFromForm(form, prior = {}) {
   const targetIndustries = String(form.get("targetIndustries") || "").split(",").map((item) => item.trim()).filter(Boolean);
   const serviceArea = String(form.get("serviceArea") || "").trim();
@@ -2149,8 +2157,8 @@ export default function BusinessDevelopment() {
         <h3>Approved-source discovery setup (default off)</h3>
         <p className="bd-muted">Plain English: choose the kinds of local businesses to research, where they operate, which approved directory or feed rows may be read, and how much work may be queued. Nothing imports until you preview and select rows. Live public retrieval stays disabled unless scoped live activation is explicitly configured through server-side setup; demo data and live data remain separate.</p>
         <div className="bd-grid">
-          <Field label="Industry or All Industries"><input name="targetIndustries" defaultValue={(prospectConfig.targetIndustries || []).join(", ")} placeholder="All Industries, or coffee shops, dentists, handyman, custom keywords" /></Field>
-          <Field label="US location or Nationwide"><input name="serviceArea" defaultValue={prospectConfig.serviceArea} placeholder="City, ST; County, ST; ZIP; Pennsylvania statewide; or nationwide" /></Field>
+          <Field label="Industry or All Industries"><input name="targetIndustries" defaultValue={(prospectConfig.targetIndustries || []).join(", ")} placeholder="All Industries, or coffee shops, dentists, handyman, custom keywords" onChange={resetScopedApprovalControlsForScopeChange} /></Field>
+          <Field label="US location or Nationwide"><input name="serviceArea" defaultValue={prospectConfig.serviceArea} placeholder="City, ST; County, ST; ZIP; Pennsylvania statewide; or nationwide" onChange={resetScopedApprovalControlsForScopeChange} /></Field>
           <Field label="Desired prospect count"><input {...numberInputWheelProps} name="desiredResultCount" type="number" min="1" max="10" defaultValue={prospectConfig.desiredResultCount || 3} /></Field>
           <Field label="Exclusions"><input name="exclusions" defaultValue={prospectConfig.exclusions} placeholder="Names to never import" /></Field>
         </div>
