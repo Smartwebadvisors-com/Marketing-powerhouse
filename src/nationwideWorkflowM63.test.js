@@ -72,6 +72,13 @@ function exactPilotSources() {
 }
 
 describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
+  test('automatic source generation tri-state preserves unset, true and deliberately false values', () => {
+    expect(prospect.sanitizeProspectDiscoveryConfig({ autoGenerateSources: null }).autoGenerateSources).toBeNull();
+    expect(prospect.sanitizeProspectDiscoveryConfig({ autoGenerateSources: true }).autoGenerateSources).toBe(true);
+    expect(prospect.sanitizeProspectDiscoveryConfig({ autoGenerateSources: false }).autoGenerateSources).toBe(false);
+    expect(prospect.sanitizeProspectDiscoveryConfig({}).autoGenerateSources).toBeNull();
+  });
+
   const oldEnv = { ...process.env };
   let tmp;
   beforeEach(() => {
@@ -133,6 +140,12 @@ describe('M63 ordinary nationwide workflow and exact-once persistence', () => {
     expect(merged.map((row) => row.name)).toContain('1ST FAMILY DENTAL');
     expect(merged.map((row) => row.name)).toContain('1ST FAMILY DENTAL LITTLE VLG');
     expect(merged.filter((row) => row.name === 'SAME NAME DENTAL')).toHaveLength(2);
+
+    const hierarchical = prospect.dedupeEvaluatedPreviewRows([
+      { key: 'e', name: 'HIERARCHY DENTAL', serviceArea: 'Chicago, IL', researchPriorityScore: 70, evidence: [{ fact: 'city fixture', sourceUrl: 'fixture://e', observedAt: NOW }], sourceAdapter: 'one', sourceAdapterLabel: 'One' },
+      { key: 'f', name: 'HIERARCHY DENTAL', serviceArea: 'Chicago, IL 60640', researchPriorityScore: 69, evidence: [{ fact: 'zip fixture', sourceUrl: 'fixture://f', observedAt: NOW }], sourceAdapter: 'two', sourceAdapterLabel: 'Two' },
+    ]);
+    expect(hierarchical.filter((row) => row.name === 'HIERARCHY DENTAL')).toHaveLength(1);
   });
 
   test('pending previews persist once, resume by saved run snapshot and update the same run exactly once', async () => {

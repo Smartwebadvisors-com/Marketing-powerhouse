@@ -92,7 +92,7 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
     minRequestIntervalMs: Number.isFinite(requestInterval) ? Math.max(0, Math.min(15000, requestInterval)) : base.minRequestIntervalMs,
     retrieveWebsites: input.retrieveWebsites !== false,
     desiredResultCount: Math.max(1, Math.min(10, Number(input.desiredResultCount) || base.desiredResultCount)),
-    autoGenerateSources: Object.prototype.hasOwnProperty.call(input, "autoGenerateSources") ? input.autoGenerateSources === true : base.autoGenerateSources,
+    autoGenerateSources: Object.prototype.hasOwnProperty.call(input, "autoGenerateSources") ? (input.autoGenerateSources === true ? true : input.autoGenerateSources === false ? false : null) : base.autoGenerateSources,
     sourcePermissionConfirmed: input.sourcePermissionConfirmed === true,
     sourcesOperatorApproved: input.sourcesOperatorApproved === true,
     nationwideBatchIndex: Math.max(0, Math.min(16, Number(input.nationwideBatchIndex) || 0)),
@@ -562,7 +562,11 @@ function locationEvidenceCompatible(left = {}, right = {}) {
   const leftLocation = left.locationEvidence || {};
   const rightLocation = right.locationEvidence || {};
   if (!leftLocation.localityKey || !rightLocation.localityKey) return true;
-  return leftLocation.localityKey === rightLocation.localityKey;
+  if (leftLocation.state && rightLocation.state && leftLocation.state !== rightLocation.state) return false;
+  if (leftLocation.city && rightLocation.city && leftLocation.city !== rightLocation.city) return false;
+  if (leftLocation.postal && rightLocation.postal && leftLocation.postal !== rightLocation.postal) return false;
+  if (leftLocation.address && rightLocation.address && leftLocation.address !== rightLocation.address) return false;
+  return true;
 }
 
 function branchQualifiedNameKey(nameKey = "") {

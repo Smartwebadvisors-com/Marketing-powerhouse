@@ -148,7 +148,7 @@ function prospectDiscoveryConfigFromForm(form, prior = {}) {
     nationwideBatchIndex: Number(form.get("nationwideBatchIndex") || prior.nationwideBatchIndex || 0),
     maxPagesPerSite: Number(form.get("maxPagesPerSite") || 3),
     maxRetrievalSeconds: Number(form.get("maxRetrievalSeconds") || 20),
-    minRequestIntervalMs: Number(form.get("minRequestIntervalMs") || 250),
+    minRequestIntervalMs: Number(form.get("minRequestIntervalMs") || 10000),
     retrieveWebsites,
     displayFilters: {
       showNewOnly: form.get("showNewOnly") === "on",
@@ -2120,6 +2120,7 @@ export default function BusinessDevelopment() {
   const previewRowsToShow = showAllPreviewResults && prospectPreview?.allRows?.length ? prospectPreview.allRows : (prospectPreview?.rows || []);
   const previewHistory = state.prospectDiscoveryPreviewRuns || [];
   const activePreviewHistory = previewHistory.filter((run) => !run.archivedAt && !run.trashedAt);
+  const latestNationwideNextBatchIndex = previewHistory.find((run) => run.nationwideCoverage && !run.trashedAt)?.nationwideCoverage?.nextBatchIndex;
   const archivedPreviewHistory = previewHistory.filter((run) => run.archivedAt && !run.trashedAt);
   const trashedPreviewHistory = previewHistory.filter((run) => run.trashedAt);
   const liveWorkspaceMode = state.storageMode === "live" || (serverSynced && state.mode !== "demo");
@@ -2153,7 +2154,7 @@ export default function BusinessDevelopment() {
           <Field label="Desired prospect count"><input {...numberInputWheelProps} name="desiredResultCount" type="number" min="1" max="10" defaultValue={prospectConfig.desiredResultCount || 3} /></Field>
           <Field label="Exclusions"><input name="exclusions" defaultValue={prospectConfig.exclusions} placeholder="Names to never import" /></Field>
         </div>
-        <input type="hidden" name="nationwideBatchIndex" value={nationwideBatchIndexControl ?? prospectConfig.nationwideBatchIndex ?? 0} readOnly />
+        <input type="hidden" name="nationwideBatchIndex" value={nationwideBatchIndexControl ?? latestNationwideNextBatchIndex ?? prospectConfig.nationwideBatchIndex ?? 0} readOnly />
         <div className="bd-grid">
           <label className="bd-check"><input name="autoGenerateSources" type="checkbox" defaultChecked={prospectConfig.autoGenerateSources !== false} /> Automatically generate bounded approved-source candidates for this scope</label>
           <label className="bd-check"><input name="liveActivationEnabled" type="checkbox" defaultChecked={prospectConfig.liveActivation?.enabled === true && (!prospectConfig.liveActivation?.approvedScopeKey || prospectConfig.liveActivation.approvedScopeKey === `${(prospectConfig.targetIndustries || []).join(", ").toLowerCase()}|${String(prospectConfig.serviceArea || "").toLowerCase()}`)} /> Enable operator-triggered read-only live retrieval for this exact scope</label>
