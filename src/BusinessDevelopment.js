@@ -702,7 +702,6 @@ export default function BusinessDevelopment() {
   const prospectPreviewHandlerRef = useRef(null);
   const activeDiscoveryConfigRef = useRef(null);
   const collectProspectResultsRef = useRef(null);
-  const autoCollectAttemptsRef = useRef({});
   const workspaceMutationRef = useRef(0);
 
   useEffect(() => {
@@ -945,20 +944,23 @@ export default function BusinessDevelopment() {
   }, [fleetAutoWanted, fleetScenario]);
 
 
+  const activeProspectPreviewPending = prospectPreview?.offline === true;
+  const pendingSavedDiscoveryRun = (state?.prospectDiscoveryPreviewRuns || []).find((run) => !run.archivedAt && !run.trashedAt && (run.retrievalState === "pending" || run.offline === true));
   useEffect(() => {
     if (!serverSynced) return undefined;
-    const activePending = prospectPreview?.offline === true;
-    const pendingSavedRun = (state?.prospectDiscoveryPreviewRuns || []).find((run) => !run.archivedAt && !run.trashedAt && (run.retrievalState === "pending" || run.offline === true));
-    if (!activePending && !pendingSavedRun) return undefined;
-    const attemptKey = activePending ? `active:${activeDiscoveryConfigRef.current?.persistenceKey || "current"}` : `saved:${pendingSavedRun.id}`;
-    const nowMs = Date.now();
-    if ((autoCollectAttemptsRef.current[attemptKey] || 0) > nowMs - 8000) return undefined;
-    autoCollectAttemptsRef.current[attemptKey] = nowMs;
-    const timer = setTimeout(() => {
-      if (!prospectPreviewInFlightRef.current) collectProspectResultsRef.current?.(activePending ? "" : pendingSavedRun.id);
-    }, activePending ? 2500 : 1200);
-    return () => clearTimeout(timer);
-  }, [serverSynced, prospectPreview?.offline, state?.prospectDiscoveryPreviewRuns, saveVersion]);
+    if (!activeProspectPreviewPending && !pendingSavedDiscoveryRun) return undefined;
+    let cancelled = false;
+    const attempt = () => {
+      if (!cancelled && !prospectPreviewInFlightRef.current) collectProspectResultsRef.current?.(activeProspectPreviewPending ? "" : pendingSavedDiscoveryRun.id);
+    };
+    const firstTimer = setTimeout(attempt, activeProspectPreviewPending ? 1500 : 800);
+    const interval = setInterval(attempt, 5000);
+    return () => {
+      cancelled = true;
+      clearTimeout(firstTimer);
+      clearInterval(interval);
+    };
+  }, [serverSynced, activeProspectPreviewPending, pendingSavedDiscoveryRun, saveVersion]);
 
   const duplicates = useMemo(() => (state ? findDuplicateGroups(state) : []), [state]);
   const ranked = useMemo(() => {
@@ -1392,7 +1394,7 @@ export default function BusinessDevelopment() {
       setProspectImportFeedback(`${data.rows.length} row(s) ready for review; none selected yet.`);
       loadProspectAudit();
       if (!data.offline && data.nationwideCoverage) {
-        activeDiscoveryConfigRef.current = { ...configSnapshot, nationwideBatchIndex: data.nationwideCoverage.nextBatchIndex };
+        activeDiscoveryConfigRef.current = null;
         setNationwideBatchIndexControl(data.nationwideCoverage.nextBatchIndex);
       } else if (!data.offline) activeDiscoveryConfigRef.current = null;
       if (data.persistedPreviewRunId) refreshServerWorkspace().catch(() => {});
@@ -1411,8 +1413,17 @@ export default function BusinessDevelopment() {
   };
 
 
-  const collectApprovedProspectResults = async (runId = "") => {
+  const collectApprovedProspectResults = async (requestedRunId = "") => {
     if (!serverSynced || prospectPreviewInFlightRef.current) return;
+    let runId = requestedRunId;
+    if (!runId && !activeDiscoveryConfigRef.current) {
+      const pendingRun = (stateRef.current?.prospectDiscoveryPreviewRuns || []).find((run) => !run.archivedAt && !run.trashedAt && (run.retrievalState === "pending" || run.offline === true));
+      if (pendingRun) runId = pendingRun.id;
+    }
+    if (!runId && !activeDiscoveryConfigRef.current) {
+      setNotice("No pending retrieval is available to collect. Use Find Prospects for the exact scope first; an empty collect was not persisted.");
+      return;
+    }
     prospectPreviewInFlightRef.current = true;
     try {
       const savedRun = runId ? (stateRef.current?.prospectDiscoveryPreviewRuns || []).find((run) => run.id === runId) : null;
@@ -1427,10 +1438,11 @@ export default function BusinessDevelopment() {
       setProspectPreview(data);
       setProspectSelected({});
       setShowAllPreviewResults(false);
+      if (data.persistenceSkipped) setNotice("Collection was not persisted because no existing retrieval job exists for every approved source. Use Find Prospects for that exact scope instead of Collect.");
       loadProspectAudit();
       if (data.persistedPreviewRunId) refreshServerWorkspace().catch(() => {});
       if (!data.offline && data.nationwideCoverage) {
-        activeDiscoveryConfigRef.current = { ...configSnapshot, nationwideBatchIndex: data.nationwideCoverage.nextBatchIndex };
+        activeDiscoveryConfigRef.current = null;
         setNationwideBatchIndexControl(data.nationwideCoverage.nextBatchIndex);
       } else if (!data.offline) activeDiscoveryConfigRef.current = null;
       if (data.offline) setNotice(`Retrieval is still pending: ${data.progress?.queued || 0} queued and ${data.progress?.leased || 0} running of ${data.progress?.totalJobs || 0}. Existing jobs were reused; none were duplicated.`);

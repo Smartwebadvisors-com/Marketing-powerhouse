@@ -292,12 +292,29 @@ function generatedDiscoverySources(config) {
   };
 }
 
+function exactAllentownPilotScope(config) {
+  return canonicalLocationKey(config.serviceArea).toLowerCase() === "city-state:allentown:pa"
+    && (Array.isArray(config.targetIndustries) ? config.targetIndustries : []).some((item) => /handyman/i.test(String(item || "")));
+}
+
+function manualSourceCompatibleWithGeneratedScope(config, source) {
+  if (!source?.url) return Boolean(source?.inlineContent);
+  if (sourceScopeMismatchErrors(config, [source]).length) return false;
+  if (["originalyp-directory", "servicejan-directory"].includes(source.type)) return true;
+  if (source.type === "weblink-atlas-directory") {
+    return exactAllentownPilotScope(config)
+      && normalizeScopedSourceUrl(source.url) === normalizeScopedSourceUrl(SCOPED_SOURCE_REQUIREMENTS[0].url)
+      && String(source.tenant || "") === SCOPED_SOURCE_REQUIREMENTS[0].tenant;
+  }
+  return false;
+}
+
 function withGeneratedDiscoverySources(config) {
   if (config.autoGenerateSources !== true) return { config, generation: { sources: [], errors: [], nationwideCoverage: null } };
   const generation = generatedDiscoverySources(config);
   if (!generation.sources.length) return { config, generation };
   const existingSources = Array.isArray(config.approvedSources) ? config.approvedSources : [];
-  const validManualUrlSources = existingSources.filter((source) => source?.url && sourceScopeMismatchErrors(config, [source]).length === 0);
+  const validManualUrlSources = existingSources.filter((source) => source?.url && manualSourceCompatibleWithGeneratedScope(config, source));
   const manualByUrl = new Map(validManualUrlSources.map((source) => [source.url, source]));
   const generatedSources = generation.sources.map((source) => manualByUrl.get(source.url) || source);
   const generatedUrls = new Set(generation.sources.map((source) => source.url));
@@ -357,8 +374,10 @@ function sourceScopeMismatchErrors(config, urlSources) {
       }
       if (source.type === "servicejan-directory") {
         const parts = servicejanPathParts(source.url);
+        if (configuredScope.nationwide) errors.push(`${source.label}: ServiceJan city/state paths cannot prove nationwide relevance; use generated bounded OriginalYP state batches`);
+        if (configuredScope.kind === "statewide") errors.push(`${source.label}: ServiceJan city/state paths cannot prove statewide coverage; use an approved statewide-capable source such as OriginalYP`);
         if (parts.state && configuredScope.stateCode && parts.state.toLowerCase() !== configuredScope.stateCode.toLowerCase()) errors.push(`${source.label}: ServiceJan state '${parts.state}' does not match configured scope '${config.serviceArea}'`);
-        if (configuredScope.kind === "city-state" && parts.city && geo.slugifyScopePart(parts.city) !== geo.slugifyScopePart(configuredScope.city)) errors.push(`${source.label}: ServiceJan city '${parts.city}' does not match configured scope '${config.serviceArea}'`);
+        if (configuredScope.kind === "city-state" && (!parts.city || geo.slugifyScopePart(parts.city) !== geo.slugifyScopePart(configuredScope.city))) errors.push(`${source.label}: ServiceJan city '${parts.city || "missing"}' does not match configured scope '${config.serviceArea}'`);
         if (["zip", "county-state"].includes(configuredScope.kind)) errors.push(`${source.label}: ServiceJan city/state paths cannot prove ZIP or county relevance; use an approved ZIP/county-capable source such as OriginalYP`);
         if (parts.category && !categoriesCompatible(config.targetIndustries, parts.category.replace(/-/g, " "))) errors.push(`${source.label}: ServiceJan category '${parts.category}' does not match the requested category/keyword scope`);
       }

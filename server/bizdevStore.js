@@ -1170,11 +1170,17 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
   };
 }
 
+function hasUncollectableSource(result) {
+  return result?.collectOnly === true && (Array.isArray(result.coverageReports) ? result.coverageReports : []).some((report) => report?.retrievalStatus === "no-collectable-job");
+}
+
 function persistPreviewResult(store, result, input = {}) {
   const workspace = store.workspaces.operator;
-  const existing = result.persistenceKey
-    ? (workspace.prospectDiscoveryPreviewRuns || []).find((run) => run.persistenceKey === result.persistenceKey && !run.trashedAt)
-    : null;
+  const existing = input.runId
+    ? (workspace.prospectDiscoveryPreviewRuns || []).find((run) => run.id === input.runId && !run.trashedAt)
+    : result.persistenceKey
+      ? (workspace.prospectDiscoveryPreviewRuns || []).find((run) => run.persistenceKey === result.persistenceKey && !run.trashedAt)
+      : null;
   const now = new Date().toISOString();
   if (existing) {
     const wasPending = existing.retrievalState === "pending" || existing.offline === true;
@@ -1323,9 +1329,14 @@ function persistPreviewResult(store, result, input = {}) {
       }
       const result = await prospectDiscovery.previewProspectDiscovery(workspace, collectInput, collectAsOf);
       if (result.ok && req.body?.persistPreview === true) {
-        const persisted = persistPreviewResult(store, result, collectInput);
-        result.persistedPreviewRunId = persisted.run.id;
-        result.duplicatePersistedRun = persisted.duplicate;
+        if (hasUncollectableSource(result)) {
+          result.persistenceSkipped = "no-collectable-source-job";
+          result.warnings = [...new Set([...(result.warnings || []), "Collection was not persisted because at least one approved source has no existing retrieval job; use Find Prospects for that exact scope instead of Collect."])];
+        } else {
+          const persisted = persistPreviewResult(store, result, collectInput);
+          result.persistedPreviewRunId = persisted.run.id;
+          result.duplicatePersistedRun = persisted.duplicate;
+        }
       }
       res.status(result.ok ? 200 : 400).json(result);
     } catch (error) {
