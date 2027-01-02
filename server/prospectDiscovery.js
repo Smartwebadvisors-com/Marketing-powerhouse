@@ -40,6 +40,7 @@ function defaultProspectDiscoveryConfig() {
     maxRetrievalSeconds: 20,
     minRequestIntervalMs: 250,
     retrieveWebsites: true,
+    displayFilters: { showNewOnly: false, excludeReviewed: false },
     schedule: { enabled: false, intervalMinutes: 1440, paused: false, lastRunAt: "" },
     liveActivation: { enabled: false, attestation: "", territoryApproved: false },
     updatedAt: "",
@@ -81,6 +82,10 @@ function sanitizeProspectDiscoveryConfig(input = {}) {
     maxRetrievalSeconds: Math.max(5, Math.min(60, Number(input.maxRetrievalSeconds) || base.maxRetrievalSeconds)),
     minRequestIntervalMs: Number.isFinite(requestInterval) ? Math.max(0, Math.min(15000, requestInterval)) : base.minRequestIntervalMs,
     retrieveWebsites: input.retrieveWebsites !== false,
+    displayFilters: {
+      showNewOnly: input.displayFilters?.showNewOnly === true,
+      excludeReviewed: input.displayFilters?.excludeReviewed === true,
+    },
     schedule: {
       enabled: scheduleInput.enabled === true && !liveActivationEnabled,
       intervalMinutes: Math.max(60, Math.min(10080, Number(scheduleInput.intervalMinutes) || 1440)),
@@ -283,15 +288,77 @@ function businessDedupeKey(candidate = {}) {
   return name ? `name:${name.replace(/\s+/g, "-")}` : "";
 }
 
-function previousPreviewMatch(workspace, candidate) {
+function canonicalNameKey(candidate = {}) {
   const key = businessDedupeKey(candidate);
-  if (!key) return null;
-  for (const run of Array.isArray(workspace.prospectDiscoveryPreviewRuns) ? workspace.prospectDiscoveryPreviewRuns : []) {
-    const row = (Array.isArray(run.rows) ? run.rows : []).find((item) => {
-      const rowKey = businessDedupeKey(item);
-      return rowKey && (rowKey === key || (candidate.website && item.website && websiteDedupeKey(candidate.website) === websiteDedupeKey(item.website)));
-    });
-    if (row) return { runId: run.id, at: run.at, score: row.researchPriorityScore };
+  return key.startsWith("name:") ? key.slice(5) : normalizeName(candidate.name).replace(/\s+/g, "-");
+}
+
+function businessIdentity(candidate = {}) {
+  const domain = websiteDedupeKey(candidate.website || candidate.domain || "");
+  const email = normalizeEmail(candidate.email || "");
+  const phone = normalizePhone(candidate.phone || "");
+  const key = businessDedupeKey(candidate) || (email ? `email:${email}` : "") || (phone ? `phone:${phone}` : "");
+  const aliases = [...new Set([candidate.name, ...(Array.isArray(candidate.alternateNames) ? candidate.alternateNames : [])].map((item) => canonicalNameKey({ name: item })).filter(Boolean))];
+  return {
+    key,
+    basis: domain ? "website-domain" : key.startsWith("name:") ? "normalized-name" : email ? "email" : phone ? "phone" : "unstable",
+    domain,
+    email,
+    phone,
+    nameKey: canonicalNameKey(candidate),
+    aliases,
+  };
+}
+
+function identitiesOverlap(left, right) {
+  if (!left?.key || !right?.key) return false;
+  if (left.domain && right.domain && left.domain === right.domain) return true;
+  if (left.email && right.email && left.email === right.email) return true;
+  if (left.phone && right.phone && left.phone === right.phone) return true;
+  const leftNames = new Set([left.nameKey, ...(left.aliases || [])].filter(Boolean));
+  const rightNames = new Set([right.nameKey, ...(right.aliases || [])].filter(Boolean));
+  for (const name of leftNames) {
+    if (rightNames.has(name)) return true;
+    for (const other of rightNames) {
+      if (name.length >= 8 && other.length >= 8 && (name.includes(other) || other.includes(name))) return true;
+    }
+  }
+  return false;
+}
+
+function historyRowsForRun(run) {
+  const merged = new Map();
+  const addRow = (row, displayedDefault) => {
+    if (!row || typeof row !== "object") return;
+    const identity = row.identity?.key ? row.identity : businessIdentity(row);
+    const key = identity.key || row.key;
+    if (!key) return;
+    const normalized = { ...row, identity, displayed: row.displayed === true || (row.displayed !== false && displayedDefault) };
+    const existing = merged.get(key);
+    if (!existing || (!existing.displayed && normalized.displayed) || (normalized.evidence || []).length > (existing.evidence || []).length) merged.set(key, normalized);
+  };
+  (Array.isArray(run?.allRows) ? run.allRows : []).forEach((row) => addRow(row, row?.displayed === true));
+  (Array.isArray(run?.rows) ? run.rows : []).forEach((row) => addRow(row, true));
+  return [...merged.values()];
+}
+
+function previousPreviewMatch(workspace, candidate) {
+  const identity = businessIdentity(candidate);
+  if (!identity.key) return null;
+  const runs = Array.isArray(workspace.prospectDiscoveryPreviewRuns) ? workspace.prospectDiscoveryPreviewRuns : [];
+  for (const run of runs) {
+    const row = historyRowsForRun(run).find((item) => identitiesOverlap(identity, item.identity || businessIdentity(item)));
+    if (row) {
+      return {
+        runId: run.id,
+        at: run.at,
+        score: row.researchPriorityScore,
+        visibility: row.displayed === false ? "below-cutoff" : "displayed",
+        stableKey: row.identity?.key || identity.key,
+        archived: run.archivedAt ? true : false,
+        trashed: run.trashedAt ? true : false,
+      };
+    }
   }
   return null;
 }
@@ -409,6 +476,11 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
     conflictingEvidence: conflicts.length > 0,
     score,
   });
+  const identity = businessIdentity(clean);
+  const previousPreview = previousPreviewMatch(workspace, clean);
+  const humanReviewed = Boolean(existing?.evidenceReviewedAt || domainMatch?.evidenceReviewedAt);
+  const historyStatus = humanReviewed ? "human-reviewed" : previousPreview ? "seen" : "new";
+  const eligibleForReview = errors.length === 0 && evidence.length > 0 && !suppressed && !excluded;
   return {
     ...clean,
     evidence,
@@ -441,9 +513,14 @@ function evaluateProspectCandidate(workspace, config, candidate, now = new Date(
     contactQualifiesBuyer: false,
     scoreQualifiesBuyer: false,
     humanReviewRequired: true,
-    seenInPreviousPreview: Boolean(previousPreviewMatch(workspace, clean)),
-    previousPreview: previousPreviewMatch(workspace, clean),
-    resultFreshness: previousPreviewMatch(workspace, clean) ? "repeated" : "new",
+    identity,
+    eligibleForReview,
+    historyStatus,
+    humanReviewed,
+    seenInPreviousPreview: Boolean(previousPreview),
+    previousPreview,
+    previousBelowCutoff: previousPreview?.visibility === "below-cutoff",
+    resultFreshness: humanReviewed ? "human-reviewed" : previousPreview ? "repeated" : "new",
     evidenceLimits: {
       stale,
       conflicts,
@@ -470,6 +547,23 @@ function stableSourceKey(source, config) {
   })).digest("hex").slice(0, 24);
 }
 
+function sourceJobIdempotencyKey(source, config, now = new Date().toISOString()) {
+  return `prospect-source:${stableSourceKey(source, config)}:${String(now).slice(0, 10)}`;
+}
+
+function websiteJobIdempotencyKey(url, candidateKey, now = new Date().toISOString()) {
+  return `prospect-website:${crypto.createHash("sha256").update(`${SOURCE_ADAPTER_IMPLEMENTATION_VERSION}:${core.normalizeUrl(url)}:${compact(candidateKey, 120)}`).digest("hex").slice(0, 24)}:${String(now).slice(0, 10)}`;
+}
+
+function findExistingJobByIdempotency(key) {
+  const jobs = createQueueAccess().read().jobs || [];
+  const matching = jobs.filter((job) => job.idempotencyKey === key || String(job.idempotencyKey || "").startsWith(`${key}:retry:`));
+  return matching.find((job) => ["queued", "leased"].includes(job.status))
+    || matching.find((job) => job.status === "succeeded")
+    || matching.find((job) => ["failed", "cancelled"].includes(job.status))
+    || null;
+}
+
 function enqueueSourceJob(source, config, now = new Date().toISOString()) {
   const payload = {
     jobKind: "prospect-source",
@@ -493,7 +587,7 @@ function enqueueSourceJob(source, config, now = new Date().toISOString()) {
     maxAttempts: 2,
     fictional: !scopedPilotLiveAuthorized(config),
     reuseTerminalFailure: true,
-    idempotencyKey: `prospect-source:${stableSourceKey(source, config)}:${String(now).slice(0, 10)}`,
+    idempotencyKey: sourceJobIdempotencyKey(source, config, now),
   }, now);
 }
 
@@ -506,7 +600,7 @@ function enqueueWebsiteJob(url, candidateKey, now = new Date().toISOString(), co
     maxAttempts: 2,
     fictional: !scopedPilotLiveAuthorized(config),
     reuseTerminalFailure: true,
-    idempotencyKey: `prospect-website:${crypto.createHash("sha256").update(`${SOURCE_ADAPTER_IMPLEMENTATION_VERSION}:${core.normalizeUrl(url)}:${compact(candidateKey, 120)}`).digest("hex").slice(0, 24)}:${String(now).slice(0, 10)}`,
+    idempotencyKey: websiteJobIdempotencyKey(url, candidateKey, now),
   }, now);
 }
 
@@ -761,8 +855,15 @@ function applyCorroborationBonus(row, sourceCount) {
 function dedupeEvaluatedPreviewRows(rows) {
   const merged = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
-    const key = businessDedupeKey(row) || row.key;
+    let key = businessDedupeKey(row) || row.key;
     if (!key) continue;
+    const rowIdentity = row.identity || businessIdentity(row);
+    for (const [existingKey, existingRow] of merged.entries()) {
+      if (existingKey !== key && identitiesOverlap(rowIdentity, existingRow.identity || businessIdentity(existingRow))) {
+        key = existingKey;
+        break;
+      }
+    }
     const existing = merged.get(key);
     if (!existing) {
       merged.set(key, { ...row, sourceCount: 1, sourceAdapters: [row.sourceAdapter].filter(Boolean), sourceLabels: [row.sourceAdapterLabel].filter(Boolean), sourceUrls: [row.sourceUrl].filter(Boolean) });
@@ -773,8 +874,13 @@ function dedupeEvaluatedPreviewRows(rows) {
     const base = preferIncoming ? row : existing;
     const other = preferIncoming ? existing : row;
     const sourceAdapters = [...new Set([...(base.sourceAdapters || [base.sourceAdapter]), ...(other.sourceAdapters || [other.sourceAdapter])].filter(Boolean))];
+    const combinedIdentity = {
+      ...(base.identity || businessIdentity(base)),
+      aliases: [...new Set([...(base.identity?.aliases || []), ...(other.identity?.aliases || []), base.name, other.name].map((item) => canonicalNameKey({ name: item })).filter(Boolean))],
+    };
     const combined = {
       ...base,
+      identity: combinedIdentity,
       evidence: uniqueEvidenceItems([...(base.evidence || []), ...(other.evidence || [])]),
       missingInfo: [...new Set([...(base.missingInfo || []), ...(other.missingInfo || [])])].slice(0, 8),
       sourceAdapters,
@@ -791,17 +897,98 @@ function dedupeEvaluatedPreviewRows(rows) {
   return [...merged.values()].sort((a, b) => (b.researchPriorityScore || 0) - (a.researchPriorityScore || 0) || String(a.name).localeCompare(String(b.name)));
 }
 
+function discoveryFilterOptions(input = {}, config = {}) {
+  const requested = input.filters && typeof input.filters === "object" ? input.filters : {};
+  const saved = config.displayFilters && typeof config.displayFilters === "object" ? config.displayFilters : {};
+  return {
+    showNewOnly: requested.showNewOnly === true || (requested.showNewOnly !== false && saved.showNewOnly === true),
+    excludeReviewed: requested.excludeReviewed === true || (requested.excludeReviewed !== false && saved.excludeReviewed === true),
+    viewAll: input.viewAll === true || requested.viewAll === true,
+  };
+}
+
+function eligibleDiscoveryRow(row) {
+  return row?.eligibleForReview === true;
+}
+
+function filterDiscoveryRows(allDedupedRows, filters = {}) {
+  const eligibleRows = (Array.isArray(allDedupedRows) ? allDedupedRows : []).filter(eligibleDiscoveryRow);
+  const filteredRows = eligibleRows.filter((row) => {
+    if (filters.showNewOnly && row.historyStatus !== "new") return false;
+    if (filters.excludeReviewed && row.historyStatus === "human-reviewed") return false;
+    return true;
+  });
+  const newRows = eligibleRows.filter((row) => row.historyStatus === "new");
+  const reviewedRows = eligibleRows.filter((row) => row.historyStatus === "human-reviewed");
+  const repeatedRows = eligibleRows.filter((row) => row.historyStatus === "seen");
+  return {
+    eligibleRows,
+    filteredRows,
+    summary: {
+      eligibleRows: eligibleRows.length,
+      newRows: newRows.length,
+      repeatedRows: repeatedRows.length,
+      reviewedRows: reviewedRows.length,
+      hiddenByFilters: eligibleRows.length - filteredRows.length,
+      filteredRows: filteredRows.length,
+      showNewOnly: filters.showNewOnly === true,
+      excludeReviewed: filters.excludeReviewed === true,
+    },
+  };
+}
+
+function retrievalJobProgress(jobs) {
+  const unique = new Map();
+  (Array.isArray(jobs) ? jobs : []).forEach((job) => {
+    if (job?.id && !unique.has(job.id)) unique.set(job.id, job);
+  });
+  const rows = [...unique.values()];
+  const count = (status) => rows.filter((job) => job.status === status).length;
+  return {
+    state: rows.some((job) => ["queued", "leased"].includes(job.status)) ? "waiting-for-worker" : rows.length ? "complete" : "not-started",
+    totalJobs: rows.length,
+    queued: count("queued"),
+    leased: count("leased"),
+    succeeded: count("succeeded"),
+    failed: count("failed"),
+    jobs: rows.slice(0, 12).map((job) => ({ id: job.id, type: job.type, status: job.status, attempts: job.attempts, createdAt: job.createdAt, completedAt: job.completedAt || "", error: job.error || "" })),
+  };
+}
+
+function previewPersistenceKey(config, retrievalJobs, now = new Date().toISOString()) {
+  const sourceFingerprint = (config.approvedSources || []).map((source) => ({
+    id: source.id,
+    type: source.type,
+    url: source.url,
+    tenant: source.tenant || "",
+    contentHash: source.inlineContent ? crypto.createHash("sha256").update(source.inlineContent).digest("hex") : "",
+    maxRows: Math.min(source.maxRows, config.maxRowsPerSource),
+  }));
+  const jobFingerprint = (Array.isArray(retrievalJobs) ? retrievalJobs : []).map((job) => `${job.type}:${job.id}`).sort();
+  return crypto.createHash("sha256").update(JSON.stringify({
+    date: String(now).slice(0, 10),
+    targetIndustries: config.targetIndustries,
+    serviceArea: config.serviceArea,
+    limits: [config.maxRowsPerSource, config.maxPagesPerSite, config.maxRetrievalSeconds, config.minRequestIntervalMs],
+    sources: sourceFingerprint,
+    retrievalJobs: jobFingerprint,
+  })).digest("hex").slice(0, 24);
+}
+
 async function previewProspectDiscovery(workspace, input = {}, now = new Date().toISOString()) {
   const saved = workspace.prospectDiscoveryConfig && typeof workspace.prospectDiscoveryConfig === "object" ? workspace.prospectDiscoveryConfig : {};
   const config = sanitizeProspectDiscoveryConfig({ ...saved, ...(input.config || {}), approvedSources: input.config?.approvedSources || saved.approvedSources || [] });
+  const filters = discoveryFilterOptions(input, config);
   const errors = validateProspectDiscoverySetup(config);
   const warnings = [];
   if (workspace.paused || (input.scheduled === true && config.schedule.paused)) errors.push("discovery is paused");
   const liveActivationRequired = config.approvedSources.some((source) => source.enabled && source.url) && !liveUrlRetrievalAllowed(config);
-  if (errors.length) return { ok: false, errors, warnings, config, rows: [], queuedJobs: [], shortlist: { ...shortlistCore.buildProspectShortlist([], now), aiInference: { status: "blocked", deterministicFallback: true, externalInference: false, paidApi: false } }, empty: false, offline: false, liveActivationRequired, deterministic: true, aiInference: inferenceMetadata() };
+  if (errors.length) return { ok: false, errors, warnings, config, rows: [], allRows: [], queuedJobs: [], progress: retrievalJobProgress([]), filters, shortlist: { ...shortlistCore.buildProspectShortlist([], now), aiInference: { status: "blocked", deterministicFallback: true, externalInference: false, paidApi: false } }, empty: false, offline: false, liveActivationRequired, deterministic: true, aiInference: inferenceMetadata() };
   const rows = [];
   const queuedJobs = [];
+  const retrievalJobs = [];
   const batchSeen = new Set();
+  const collectOnly = input.collectOnly === true;
   let anyQueued = false;
   let anyEmpty = false;
   for (const source of config.approvedSources.filter((item) => item.enabled)) {
@@ -817,14 +1004,27 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
         parsed = { candidates: [], errors: [`manual content parse failed: ${error.message}`], empty: false, retrievalStatus: "failed" };
       }
     } else {
-      const enqueued = enqueueSourceJob(source, config, now);
-      job = enqueued.result.job;
-      if (job.status === "succeeded") parsed = candidatesFromWorkerResult(job.result, source);
-      else if (job.status === "failed") parsed = { candidates: [], errors: [job.error || "worker retrieval failed safely"], empty: false, retrievalStatus: "failed" };
-      else parsed = { candidates: [], errors: [], empty: false, retrievalStatus: job.status === "leased" ? "worker-running" : "queued-offline" };
-      if (["queued", "leased"].includes(job.status)) {
-        anyQueued = true;
-        queuedJobs.push({ id: job.id, sourceId: source.id, status: job.status, attempts: job.attempts, duplicate: enqueued.result.duplicate === true });
+      let duplicate = false;
+      if (collectOnly) {
+        job = findExistingJobByIdempotency(sourceJobIdempotencyKey(source, config, now));
+        if (!job) {
+          parsed = { candidates: [], errors: [], empty: false, retrievalStatus: "no-collectable-job" };
+          warnings.push(`${source.label}: no existing retrieval job was available to collect; use Preview approved sources first`);
+        }
+      } else {
+        const enqueued = enqueueSourceJob(source, config, now);
+        job = enqueued.result.job;
+        duplicate = enqueued.result.duplicate === true;
+      }
+      if (job) {
+        retrievalJobs.push(job);
+        if (job.status === "succeeded") parsed = candidatesFromWorkerResult(job.result, source);
+        else if (job.status === "failed") parsed = { candidates: [], errors: [job.error || "worker retrieval failed safely"], empty: false, retrievalStatus: "failed" };
+        else parsed = { candidates: [], errors: [], empty: false, retrievalStatus: job.status === "leased" ? "worker-running" : "queued-offline" };
+        if (["queued", "leased"].includes(job.status)) {
+          anyQueued = true;
+          queuedJobs.push({ id: job.id, sourceId: source.id, status: job.status, attempts: job.attempts, duplicate });
+        }
       }
     }
     parsed.errors.forEach((error) => warnings.push(`${source.label}: ${error}`));
@@ -836,29 +1036,50 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
         merged.websiteRetrievalStatus = "skipped-demo-domain";
         merged.missingInfo = [...new Set([...(merged.missingInfo || []), "fictional .example website was not retrieved in the private pilot; use the loopback fixture sites or record manual evidence"])];
       } else if (usesIndividualWebsiteJobs && config.retrieveWebsites && merged.website && merged.websiteRetrievalStatus !== "retrieved") {
-        const websiteJobResult = enqueueWebsiteJob(merged.website, merged.key, now, config);
-        const websiteJob = websiteJobResult.result.job;
-        if (websiteJob.status === "succeeded" && websiteJob.result?.retrieval?.evidence) {
-          const workerEvidence = websiteJob.result.retrieval.evidence;
-          merged.websiteEvidence = workerEvidence;
-          merged.websiteRetrievalStatus = "retrieved";
-          merged.evidence = [...(merged.evidence || []), ...workerEvidence.facts.slice(0, 3).map((fact) => ({ ...fact, extractionStatus: "observed", retrievalStatus: "retrieved" }))];
-          merged.missingInfo = [...new Set([...(merged.missingInfo || []), ...(workerEvidence.missingInfo || [])])];
-        } else if (["queued", "leased"].includes(websiteJob.status)) {
-          anyQueued = true;
-          queuedJobs.push({ id: websiteJob.id, sourceId: `${source.id}:website`, status: websiteJob.status, attempts: websiteJob.attempts, duplicate: websiteJobResult.result.duplicate === true });
-          merged.websiteRetrievalStatus = websiteJob.status === "leased" ? "worker-running" : "queued-offline";
-        } else if (websiteJob.status === "failed") {
-          merged.websiteRetrievalStatus = "failed";
-          merged.missingInfo = [...new Set([...(merged.missingInfo || []), `website evidence unavailable: ${websiteJob.error || "worker failed"}`])];
+        let websiteJobResult = null;
+        let websiteJob = null;
+        if (collectOnly) {
+          websiteJob = findExistingJobByIdempotency(websiteJobIdempotencyKey(merged.website, merged.key, now));
+        } else {
+          websiteJobResult = enqueueWebsiteJob(merged.website, merged.key, now, config);
+          websiteJob = websiteJobResult.result.job;
+        }
+        if (websiteJob) {
+          retrievalJobs.push(websiteJob);
+          if (websiteJob.status === "succeeded" && websiteJob.result?.retrieval?.evidence) {
+            const workerEvidence = websiteJob.result.retrieval.evidence;
+            merged.websiteEvidence = workerEvidence;
+            merged.websiteRetrievalStatus = "retrieved";
+            merged.evidence = [...(merged.evidence || []), ...workerEvidence.facts.slice(0, 3).map((fact) => ({ ...fact, extractionStatus: "observed", retrievalStatus: "retrieved" }))];
+            merged.missingInfo = [...new Set([...(merged.missingInfo || []), ...(workerEvidence.missingInfo || [])])];
+          } else if (["queued", "leased"].includes(websiteJob.status)) {
+            anyQueued = true;
+            queuedJobs.push({ id: websiteJob.id, sourceId: `${source.id}:website`, status: websiteJob.status, attempts: websiteJob.attempts, duplicate: websiteJobResult?.result?.duplicate === true });
+            merged.websiteRetrievalStatus = websiteJob.status === "leased" ? "worker-running" : "queued-offline";
+          } else if (websiteJob.status === "failed") {
+            merged.websiteRetrievalStatus = "failed";
+            merged.missingInfo = [...new Set([...(merged.missingInfo || []), `website evidence unavailable: ${websiteJob.error || "worker failed"}`])];
+          }
+        } else {
+          merged.websiteRetrievalStatus = "no-collectable-job";
         }
       }
       rows.push({ ...evaluateProspectCandidate(workspace, config, merged, now, batchSeen), sourceRetrievalStatus: parsed.retrievalStatus });
     });
   }
   const allDedupedRows = dedupeEvaluatedPreviewRows(rows);
-  const dedupedRows = allDedupedRows.slice(0, scopedPilotLiveAuthorized(config) ? SCOPED_VISIBLE_PROSPECT_LIMIT : rows.length || undefined);
-  const repeatedRows = allDedupedRows.filter((row) => row.seenInPreviousPreview).map((row) => ({ key: row.key, name: row.name, researchPriorityScore: row.researchPriorityScore, previousPreview: row.previousPreview, includedInTopRows: dedupedRows.some((item) => item.key === row.key) }));
+  const filtered = filterDiscoveryRows(allDedupedRows, filters);
+  const scopedCap = scopedPilotLiveAuthorized(config) ? SCOPED_VISIBLE_PROSPECT_LIMIT : null;
+  const filtersActive = filters.showNewOnly || filters.excludeReviewed;
+  const displayPool = scopedCap || filtersActive ? filtered.filteredRows : allDedupedRows;
+  const visibleCap = scopedCap || displayPool.length;
+  const unfilteredVisibleRows = scopedCap ? filtered.eligibleRows.slice(0, scopedCap) : filtered.eligibleRows;
+  const dedupedRows = filters.viewAll ? displayPool : displayPool.slice(0, visibleCap);
+  const displayedKeys = new Set(dedupedRows.map((row) => row.key));
+  const historyRows = filtered.eligibleRows.map((row) => ({ ...row, displayed: displayedKeys.has(row.key) }));
+  const repeatedRows = allDedupedRows.filter((row) => row.seenInPreviousPreview).map((row) => ({ key: row.key, name: row.name, researchPriorityScore: row.researchPriorityScore, previousPreview: row.previousPreview, historyStatus: row.historyStatus, includedInTopRows: dedupedRows.some((item) => item.key === row.key) }));
+  const progress = retrievalJobProgress(retrievalJobs);
+  const persistenceKey = previewPersistenceKey(config, retrievalJobs, now);
   let resolvedShortlist = resolveProspectShortlist(dedupedRows, now);
   const requiredModel = requiredFleetModel();
   if (requiredModel && resolvedShortlist.enrichmentJob && ["queued", "leased"].includes(resolvedShortlist.enrichmentJob.status)) {
@@ -868,16 +1089,48 @@ async function previewProspectDiscovery(workspace, input = {}, now = new Date().
       resolvedShortlist = resolveProspectShortlist(dedupedRows, now);
     }
   }
+  const empty = dedupedRows.length === 0 && !anyQueued;
+  const emptyReason = empty
+    ? filtered.summary.eligibleRows === 0
+      ? "No eligible rows met the approved source evidence and safety checks."
+      : filtered.summary.filteredRows === 0 && (filters.showNewOnly || filters.excludeReviewed)
+        ? "The selected new/reviewed filters honestly hide every eligible result."
+        : "No rows are available to display."
+    : "";
   return {
     ok: true,
     errors: [],
     warnings,
     config: publicConfig(config),
     rows: dedupedRows,
+    allRows: filtered.filteredRows,
+    historyRows,
     queuedJobs,
+    progress,
+    collectOnly,
+    filters,
+    filterSummary: {
+      ...filtered.summary,
+      evaluatedRows: rows.length,
+      uniqueRows: allDedupedRows.length,
+      displayedRows: dedupedRows.length,
+      hiddenBelowVisibleCap: Math.max(0, displayPool.length - dedupedRows.length),
+      allResultsAvailable: filtered.filteredRows.length > dedupedRows.length,
+    },
+    comparison: {
+      sameRetrieval: true,
+      allEligibleRows: filtered.eligibleRows.length,
+      allVisibleRows: unfilteredVisibleRows.length,
+      filteredEligibleRows: filtered.filteredRows.length,
+      filteredVisibleRows: dedupedRows.length,
+      allVisibleBusinesses: unfilteredVisibleRows.slice(0, 10).map((row) => ({ key: row.key, name: row.name, score: row.researchPriorityScore, historyStatus: row.historyStatus })),
+      filteredVisibleBusinesses: dedupedRows.slice(0, 10).map((row) => ({ key: row.key, name: row.name, score: row.researchPriorityScore, historyStatus: row.historyStatus })),
+    },
+    persistenceKey,
     shortlist: resolvedShortlist.shortlist,
     enrichmentJob: resolvedShortlist.enrichmentJob,
-    empty: dedupedRows.length === 0,
+    empty,
+    emptyReason,
     offline: anyQueued,
     staleCount: dedupedRows.filter((row) => row.evidenceLimits.stale).length,
     liveActivationRequired,
@@ -1212,7 +1465,12 @@ module.exports = {
   validateProspectDiscoverySetup,
   evaluateProspectCandidate,
   businessDedupeKey,
+  businessIdentity,
+  identitiesOverlap,
+  historyRowsForRun,
   dedupeEvaluatedPreviewRows,
+  filterDiscoveryRows,
+  retrievalJobProgress,
   previewProspectDiscovery,
   importApprovedProspects,
   parseInlineCandidates,

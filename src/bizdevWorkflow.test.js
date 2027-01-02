@@ -213,10 +213,14 @@ test('mock checkout blocks success when scope or engagement confirmation is miss
 
 test('daily priorities favor requested reviews consultations and uncertainty over cold drafting', () => {
   const state = seedDemoState();
-  const slots = availableConsultationSlots(state, new Date().toISOString().slice(0, 10));
-  if (slots.length) bookConsultation(state, { organizationId: 'solidrockcontracting', start: slots[0].start, end: slots[0].end });
-  state.tasks.push({ id: "task_unrelated_due", organizationId: "cedarhilladvisors", kind: "review-evidence", title: "Review unrelated evidence", owner: "Larry", dueDate: new Date().toISOString().slice(0, 10), status: "open", createdAt: new Date().toISOString() });
-  const priorities = dailyPriorities(state, new Date().toISOString());
+  const businessDate = new Date();
+  while (![1, 2, 3, 4, 5].includes(businessDate.getUTCDay())) businessDate.setUTCDate(businessDate.getUTCDate() + 1);
+  const today = businessDate.toISOString().slice(0, 10);
+  const slots = availableConsultationSlots(state, today);
+  expect(slots.length).toBeGreaterThan(0);
+  bookConsultation(state, { organizationId: 'solidrockcontracting', start: slots[0].start, end: slots[0].end });
+  state.tasks.push({ id: "task_unrelated_due", organizationId: "cedarhilladvisors", kind: "review-evidence", title: "Review unrelated evidence", owner: "Larry", dueDate: today, status: "open", createdAt: `${today}T12:00:00.000Z` });
+  const priorities = dailyPriorities(state, `${today}T12:00:00.000Z`);
   expect(priorities[0].type).toBe('requested-review');
   expect(priorities.some((item) => item.type === 'due-task' && item.organizationId === 'cedarhilladvisors')).toBe(true);
   expect(priorities.some((item) => item.type === 'due-task' && item.organizationId === 'solidrockcontracting')).toBe(false);

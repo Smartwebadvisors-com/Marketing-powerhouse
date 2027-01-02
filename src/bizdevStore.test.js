@@ -187,7 +187,7 @@ describe("business development persistence", () => {
     const put = await request(port, "PUT", "/api/bizdev", savedState, headers);
     expect(put.status).toBe(200);
     expect(fs.readFileSync(dataFile, "utf8")).not.toMatch(/Server Test Plumbing,Home Services/);
-    expect(JSON.parse(put.body).prospectDiscoveryConfig.approvedSources[0].inlineContent).toBe("");
+    expect(JSON.parse(put.body).prospectDiscoveryConfig.approvedSources).toHaveLength(0);
 
     const gatedWorkspace = JSON.parse(put.body);
     const importedOrg = gatedWorkspace.organizations[0];

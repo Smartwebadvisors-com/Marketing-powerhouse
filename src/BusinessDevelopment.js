@@ -139,6 +139,10 @@ function prospectDiscoveryConfigFromForm(form, prior = {}) {
     maxRetrievalSeconds: Number(form.get("maxRetrievalSeconds") || 20),
     minRequestIntervalMs: Number(form.get("minRequestIntervalMs") || 250),
     retrieveWebsites,
+    displayFilters: {
+      showNewOnly: form.get("showNewOnly") === "on",
+      excludeReviewed: form.get("excludeReviewed") === "on",
+    },
     schedule: {
       enabled: !scopedLiveActivation && form.get("scheduleEnabled") === "on",
       intervalMinutes: Number(form.get("intervalMinutes") || 1440),
@@ -471,7 +475,7 @@ function DiscoveryResultCard({ row, rank = 0, runId = "", selectionControl = nul
   return <article className="bd-discovery-card" key={`${runId}-${row.key}`}>
     <div className="bd-discovery-head">
       <div>
-        <p className="bd-discovery-rank">#{rank || "—"} · {row.resultFreshness === "repeated" || row.seenInPreviousPreview ? "Repeated from an earlier preview" : "New in this preview"}</p>
+        <p className="bd-discovery-rank">#{rank || "—"} · {row.historyStatus === "human-reviewed" ? "Previously human-reviewed" : row.historyStatus === "seen" || row.resultFreshness === "repeated" || row.seenInPreviousPreview ? `Seen before${row.previousBelowCutoff ? " below cutoff" : " in a prior preview"}` : "New in this preview"}</p>
         <h3>{row.name}</h3>
         <p>{row.industry || "industry unknown"} · {row.serviceArea || "service area unknown"}</p>
       </div>
@@ -501,7 +505,7 @@ function DiscoveryResultCard({ row, rank = 0, runId = "", selectionControl = nul
       {row.lowEffortExperiment ? <><p>{row.lowEffortExperiment}</p><p><strong>Measure:</strong> {row.thirtyDayMetric}</p><p><strong>Decision rule:</strong> {row.decisionRule}</p></> : <p className="bd-muted">No experiment is justified until enough evidence exists.</p>}
     </section>
     <section><h4>Current vs previous</h4>
-      <p>{previous ? `Current ${row.researchPriorityScore}/100 vs previous ${previous.score ?? "unknown"}/100 in run ${previous.runId} (${previous.at ? new Date(previous.at).toLocaleDateString() : "date unknown"}). Counted once as a repeat.` : `Current ${row.researchPriorityScore}/100; no matching earlier saved preview row. Counted as new.`}</p>
+      <p>{previous ? `Current ${row.researchPriorityScore}/100 vs previous ${previous.score ?? "unknown"}/100 in run ${previous.runId} (${previous.at ? new Date(previous.at).toLocaleDateString() : "date unknown"}). It was ${previous.visibility === "below-cutoff" ? "evaluated but below the visible cutoff" : "displayed"} previously. Counted once as a repeat.` : `Current ${row.researchPriorityScore}/100; no matching earlier saved preview row, including archived or trash history. Counted as new.`}</p>
       {row.crossSourceDedupe ? <p>{row.crossSourceDedupe}</p> : null}
       <p><strong>Sources:</strong> {sourceLabels.length ? sourceLabels.join(" + ") : "source missing"}{row.sourceCount > 1 ? ` · corroborated by ${row.sourceCount} sources` : ""}</p>
     </section>
@@ -591,6 +595,8 @@ export default function BusinessDevelopment() {
   const [prospectPreview, setProspectPreview] = useState(null);
   const [prospectSelected, setProspectSelected] = useState({});
   const [prospectImportFeedback, setProspectImportFeedback] = useState("");
+  const [showAllPreviewResults, setShowAllPreviewResults] = useState(false);
+  const [clearHistoryInput, setClearHistoryInput] = useState("");
   const [prospectAudit, setProspectAudit] = useState(null);
   const [prospectPreflight, setProspectPreflight] = useState(null);
   const [dailyShortlist, setDailyShortlist] = useState(null);
@@ -1247,9 +1253,10 @@ export default function BusinessDevelopment() {
       if (!res.ok || data.ok === false) throw new Error((data.errors || [data.error || "Preview failed safely."]).join("; "));
       setProspectPreview(data);
       setProspectSelected({});
+      setShowAllPreviewResults(false);
       setProspectImportFeedback(`${data.rows.length} row(s) ready for review; none selected yet.`);
       loadProspectAudit();
-      if (data.offline) setNotice(`Discovery evidence retrieval is queued for an available local Fleet worker. ${data.queuedJobs.length} job(s) are waiting; no external AI or live discovery ran.`);
+      if (data.offline) setNotice(`Discovery evidence retrieval is queued for an available local Fleet worker. ${data.progress?.queued ?? data.queuedJobs.length} queued and ${data.progress?.leased || 0} running of ${data.progress?.totalJobs || data.queuedJobs.length}; use Collect completed results when ready without duplicating jobs.`);
       else if (data.empty) setNotice("Approved discovery returned an honest empty result. No quota was filled with weak prospects.");
       else setNotice(`${data.rows.length} prospect(s) analyzed from approved ${configSnapshot.liveActivation?.enabled ? "scoped live" : "fictional/isolated"} sources. Select rows explicitly before import; research priority is not sales qualification.`);
       if (scheduled) mutateWorkspace((draft) => {
@@ -1260,6 +1267,84 @@ export default function BusinessDevelopment() {
       setNotice(error.message);
     } finally {
       prospectPreviewInFlightRef.current = false;
+    }
+  };
+
+
+  const collectApprovedProspectResults = async () => {
+    if (!serverSynced || prospectPreviewInFlightRef.current) return;
+    prospectPreviewInFlightRef.current = true;
+    try {
+      const configSnapshot = JSON.parse(JSON.stringify(stateRef.current?.prospectDiscoveryConfig || {}));
+      const res = await fetch("/api/bizdev/prospect-discovery/collect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: configSnapshot, persistPreview: true }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error((data.errors || [data.error || "Collection failed safely."]).join("; "));
+      setProspectPreview(data);
+      setProspectSelected({});
+      setShowAllPreviewResults(false);
+      loadProspectAudit();
+      if (data.offline) setNotice(`Retrieval is still pending: ${data.progress?.queued || 0} queued and ${data.progress?.leased || 0} running of ${data.progress?.totalJobs || 0}. Existing jobs were reused; none were duplicated.`);
+      else if (data.empty) setNotice(`Completed retrieval collected honestly empty results. ${data.emptyReason || "No qualifying rows matched the selected filters."}`);
+      else setNotice(`Collected completed retrieval without duplicate jobs: ${data.rows.length} displayed of ${data.allRows?.length || data.rows.length} eligible filtered row(s).`);
+    } catch (error) {
+      setNotice(error.message);
+    } finally {
+      prospectPreviewInFlightRef.current = false;
+    }
+  };
+
+
+  const applyHistoryRecordAction = async (kind, id, action) => {
+    if (!serverSynced) {
+      setNotice("History actions use authenticated server persistence; reconnect before changing saved history.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/bizdev/history/${kind}/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error(data.error || "History action failed safely.");
+      if (data.workspace) {
+        serverRevisionRef.current = Math.max(serverRevisionRef.current, Number(data.workspace.revision) || serverRevisionRef.current);
+        stateRef.current = data.workspace;
+        setState(data.workspace);
+      }
+      setNotice(`${kind === "assessments" ? "Assessment" : "Saved search"} ${action === "trash" ? "moved to recoverable trash" : action === "archive" ? "archived" : "restored"}. Linked records, consent, opt-outs, suppression and audit evidence were preserved.`);
+    } catch (error) {
+      setNotice(error.message);
+    }
+  };
+
+  const clearSearchHistory = async () => {
+    if (!serverSynced) {
+      setNotice("Clearing search history uses authenticated server persistence; reconnect first.");
+      return;
+    }
+    const activeCount = (stateRef.current?.prospectDiscoveryPreviewRuns || []).filter((run) => !run.archivedAt && !run.trashedAt).length;
+    try {
+      const res = await fetch("/api/bizdev/history/preview-runs/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: clearHistoryInput, expectedActiveCount: activeCount }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error(data.error || "Clear search history failed safely.");
+      if (data.workspace) {
+        serverRevisionRef.current = Math.max(serverRevisionRef.current, Number(data.workspace.revision) || serverRevisionRef.current);
+        stateRef.current = data.workspace;
+        setState(data.workspace);
+      }
+      setClearHistoryInput("");
+      setNotice(`${data.affected} active saved search(es) moved to recoverable trash. No data was physically deleted; linked records and safety controls were preserved.`);
+    } catch (error) {
+      setNotice(error.message);
     }
   };
 
@@ -1893,6 +1978,11 @@ export default function BusinessDevelopment() {
   const prospectSourceUrls = (prospectConfig.approvedSources || []).filter((source) => source.url).map((source) => `${source.type || "directory-feed"}|${source.url}|${source.label || "Approved source"}${source.tenant ? `|${source.tenant}` : ""}`).join("\n");
   const prospectManualCsv = (prospectConfig.approvedSources || []).find((source) => source.inlineContent)?.inlineContent || "";
   const prospectPrimarySource = (prospectConfig.approvedSources || [])[0] || {};
+  const previewRowsToShow = showAllPreviewResults && prospectPreview?.allRows?.length ? prospectPreview.allRows : (prospectPreview?.rows || []);
+  const previewHistory = state.prospectDiscoveryPreviewRuns || [];
+  const activePreviewHistory = previewHistory.filter((run) => !run.archivedAt && !run.trashedAt);
+  const archivedPreviewHistory = previewHistory.filter((run) => run.archivedAt && !run.trashedAt);
+  const trashedPreviewHistory = previewHistory.filter((run) => run.trashedAt);
 
   return <main className="bd-shell">
     <header className="bd-hero">
@@ -1935,6 +2025,8 @@ export default function BusinessDevelopment() {
           <label className="bd-check"><input name="permissionConfirmed" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.permissionConfirmed)} /> I confirmed each source permits read-only use and checked robots/limits</label>
           <label className="bd-check"><input name="sourcesApproved" type="checkbox" defaultChecked={Boolean(prospectPrimarySource.operatorApproved)} /> I explicitly approve these sources for preview</label>
           <label className="bd-check"><input name="retrieveWebsites" type="checkbox" defaultChecked={prospectConfig.retrieveWebsites !== false} /> Retrieve business website evidence through local Fleet workers</label>
+          <label className="bd-check"><input name="showNewOnly" type="checkbox" defaultChecked={prospectConfig.displayFilters?.showNewOnly === true} /> Show new prospects only</label>
+          <label className="bd-check"><input name="excludeReviewed" type="checkbox" defaultChecked={prospectConfig.displayFilters?.excludeReviewed === true} /> Exclude previously reviewed businesses</label>
           <label className="bd-check"><input name="enabled" type="checkbox" defaultChecked={prospectConfig.enabled} /> Enable approved-source discovery</label>
           <label className="bd-check"><input name="operatorApproved" type="checkbox" defaultChecked={prospectConfig.operatorApproved} /> I approve running previews after reviewing this setup</label>
           {prospectConfig.liveActivation?.enabled ? <p className="bd-muted"><strong>Operator-triggered only:</strong> scoped live discovery does not use schedules. The server forces scheduling off for this exact scope.</p> : <>
@@ -1943,8 +2035,9 @@ export default function BusinessDevelopment() {
             <label className="bd-check"><input name="schedulePaused" type="checkbox" defaultChecked={prospectConfig.schedule?.paused} /> Pause scheduled discovery</label>
           </>}
         </div>
-        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={(event) => previewApprovedProspects(false, event)} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length || !Object.keys(prospectSelected).some((key) => prospectSelected[key])}>{prospectConfig.liveActivation?.enabled ? "Import disabled in scoped live preview" : `Import approved rows (${Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length} selected)`}</button></div>
+        <div className="bd-actions"><button type="submit">Save discovery setup</button><button type="button" className="secondary" onClick={loadAllentownPilotExample}>Load fictional Allentown pilot</button><button type="button" onClick={(event) => previewApprovedProspects(false, event)} disabled={state.paused || !serverSynced}>Preview approved sources</button><button type="button" className="secondary" onClick={collectApprovedProspectResults} disabled={state.paused || !serverSynced}>Collect completed results</button><button type="button" onClick={importApprovedProspectRows} disabled={state.paused || !prospectPreview?.rows?.length || !Object.keys(prospectSelected).some((key) => prospectSelected[key])}>{prospectConfig.liveActivation?.enabled ? "Import disabled in scoped live preview" : `Import approved rows (${Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length} selected)`}</button></div>
         <p className="bd-muted">Empty, offline, stale or failed results are shown honestly. Retrieval jobs are bounded, read-only, deduplicated and queued for trusted local Fleet workers; no paid AI, external inference, outreach or send occurs. Live use is limited to the exact approved scope, operator activation, source permission review, production safeguards and deployment prerequisites.</p>
+        <p className="bd-muted"><strong>New / seen / reviewed:</strong> new means no stable match in saved preview history, including archived or trash history; seen means the same business appeared in an earlier saved preview even if it was below the visible cutoff; reviewed means matching pipeline evidence has operator review recorded. Stable identity uses website domain, normalized name/aliases, email and phone. Filters apply to the full eligible set before the three-card cap.</p>
         <details className="bd-muted"><summary>Three-row pilot checklist</summary>
           <ol>
             <li>Use the fictional local fixture first. Confirm rows, websites and dates in the preview before importing.</li>
@@ -1956,20 +2049,31 @@ export default function BusinessDevelopment() {
       </form>
       {prospectImportFeedback ? <p className="bd-muted" data-testid="prospect-import-feedback">{prospectImportFeedback}</p> : null}
       {prospectPreview ? <div className="bd-form"><h3>Approved-source preview</h3>
-        <p className="bd-muted">{prospectPreview.offline ? `Offline/queued: ${prospectPreview.queuedJobs.length} worker job(s) waiting. ` : ""}{prospectPreview.empty ? "Empty result: no rows met the approved source parse. " : `${prospectPreview.rows.length} rows analyzed. `}{prospectPreview.staleCount ? `${prospectPreview.staleCount} row(s) have stale evidence. ` : ""}{prospectPreview.aiInference?.label || `Local AI enrichment: ${prospectPreview.aiInference?.status || "deterministic fallback"}; external inference 0; paid API 0.`}</p>
+        <p className="bd-muted">{prospectPreview.offline ? `Pending retrieval: ${prospectPreview.progress?.queued ?? prospectPreview.queuedJobs.length} queued, ${prospectPreview.progress?.leased || 0} running, ${prospectPreview.progress?.succeeded || 0} complete of ${prospectPreview.progress?.totalJobs || prospectPreview.queuedJobs.length}. ` : ""}{prospectPreview.empty ? `Honest empty result: ${prospectPreview.emptyReason || "no rows qualified"}. ` : `${prospectPreview.rows.length} displayed; ${prospectPreview.allRows?.length ?? prospectPreview.rows.length} filtered eligible row(s). `}{prospectPreview.staleCount ? `${prospectPreview.staleCount} row(s) have stale evidence. ` : ""}{prospectPreview.aiInference?.label || `Local AI enrichment: ${prospectPreview.aiInference?.status || "deterministic fallback"}; external inference 0; paid API 0.`}</p>
+        {prospectPreview.filterSummary ? <p className="bd-muted"><strong>Result counts:</strong> {prospectPreview.filterSummary.evaluatedRows} evaluated, {prospectPreview.filterSummary.eligibleRows} eligible, {prospectPreview.filterSummary.newRows} new, {prospectPreview.filterSummary.repeatedRows} repeated, {prospectPreview.filterSummary.reviewedRows} human-reviewed, {prospectPreview.filterSummary.hiddenByFilters} hidden by filters, {prospectPreview.filterSummary.displayedRows} displayed{prospectPreview.filterSummary.hiddenBelowVisibleCap ? `, ${prospectPreview.filterSummary.hiddenBelowVisibleCap} below the visible cap` : ""}.</p> : null}
+        {prospectPreview.comparison?.sameRetrieval ? <p className="bd-muted"><strong>Same-retrieval comparison:</strong> without filters {prospectPreview.comparison.allEligibleRows} eligible/{prospectPreview.comparison.allVisibleRows} visible; with current filters {prospectPreview.comparison.filteredEligibleRows} eligible/{prospectPreview.comparison.filteredVisibleRows} visible. Filtering happens before the three-card cap, preserving ranking and evidence thresholds.</p> : null}
         {prospectPreview.warnings?.length ? <p className="bd-warning">{prospectPreview.warnings.join("; ")}</p> : null}
         {prospectPreview.dedupeSummary ? <p className="bd-muted"><strong>Deduplication:</strong> {prospectPreview.dedupeSummary.uniqueRows} unique of {prospectPreview.dedupeSummary.evaluatedRows} evaluated; {prospectPreview.dedupeSummary.crossSourceMergedRows} cross-source merge(s); {prospectPreview.dedupeSummary.newRowsInTopRows} new and {prospectPreview.dedupeSummary.repeatedRowsInTopRows} repeated in the visible ranked rows{prospectPreview.dedupeSummary.omittedRepeatedRows?.length ? `; repeated below the visible cut-off: ${prospectPreview.dedupeSummary.omittedRepeatedRows.map((row) => row.name).join(", ")}` : ""}.</p> : null}
-        <div className="bd-section-head"><p className="bd-muted"><strong>{Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length}</strong> of {prospectPreview.rows.length} preview row(s) selected for import. Selection is separate from evidence review and never establishes consent or buyer intent.</p><div className="bd-actions"><button type="button" className="secondary" onClick={() => setProspectSelected(Object.fromEntries(prospectPreview.rows.filter((row) => row.importable).map((row) => [row.key, true])))} disabled={prospectPreview.liveMode === "scoped-live"}>Select all importable rows</button><button type="button" className="secondary" onClick={() => setProspectSelected({})}>Clear selection</button></div></div>
+        <div className="bd-section-head"><p className="bd-muted"><strong>{Object.keys(prospectSelected).filter((key) => prospectSelected[key]).length}</strong> of {previewRowsToShow.length} preview row(s) selected for import. Selection is separate from evidence review and never establishes consent or buyer intent.</p><div className="bd-actions"><button type="button" className="secondary" onClick={() => setProspectSelected(Object.fromEntries(prospectPreview.rows.filter((row) => row.importable).map((row) => [row.key, true])))} disabled={prospectPreview.liveMode === "scoped-live"}>Select all importable rows</button><button type="button" className="secondary" onClick={() => setProspectSelected({})}>Clear selection</button><button type="button" className="secondary" onClick={() => setShowAllPreviewResults(!showAllPreviewResults)} disabled={!prospectPreview.allRows?.length}>{showAllPreviewResults ? "Show capped view" : `Show all results (${prospectPreview.allRows?.length || 0})`}</button></div></div>
         {prospectPreview.shortlist ? <ResearchShortlist shortlist={prospectPreview.shortlist} keyPrefix="preview-shortlist" /> : null}
-        {prospectPreview.rows.length ? <div className="bd-discovery-grid">{prospectPreview.rows.map((row, index) => <DiscoveryResultCard key={row.key} row={row} rank={index + 1} modelContribution={shortlistContribution(prospectPreview.shortlist, row.key)} selectionControl={prospectPreview.liveMode === "scoped-live" ? <span>Import disabled in scoped live preview</span> : <label className="bd-check"><input aria-label={`Approve import for ${row.name}`} type="checkbox" checked={Boolean(prospectSelected[row.key])} disabled={!row.importable} onChange={(event) => setProspectSelected({ ...prospectSelected, [row.key]: event.target.checked })} /> Approve import after review</label>} />)}</div> : <p className="bd-empty">No importable rows yet. If jobs are queued, start or recover a local worker and preview again; empty discovery is safe.</p>}
+        {previewRowsToShow.length ? <div className="bd-discovery-grid">{previewRowsToShow.map((row, index) => <DiscoveryResultCard key={row.key} row={row} rank={index + 1} modelContribution={shortlistContribution(prospectPreview.shortlist, row.key)} selectionControl={prospectPreview.liveMode === "scoped-live" ? <span>Import disabled in scoped live preview</span> : <label className="bd-check"><input aria-label={`Approve import for ${row.name}`} type="checkbox" checked={Boolean(prospectSelected[row.key])} disabled={!row.importable} onChange={(event) => setProspectSelected({ ...prospectSelected, [row.key]: event.target.checked })} /> Approve import after review</label>} />)}</div> : <p className="bd-empty">No importable rows yet. If jobs are queued, start or recover a local worker and preview again; empty discovery is safe.</p>}
       </div> : null}
       <div className="bd-form"><h3>Saved preview-only runs</h3>
-        {(state.prospectDiscoveryPreviewRuns || []).length ? state.prospectDiscoveryPreviewRuns.slice(0, 5).map((run) => <section className="bd-preview-run" key={run.id}>
-          <div className="bd-section-head"><div><h4>{new Date(run.at).toLocaleString()} · {run.liveMode}</h4><p className="bd-muted">{run.rows.length} row(s){run.empty ? " · empty" : ""}{run.offline ? " · queued/offline" : ""}{run.warnings?.length ? ` · ${run.warnings.join("; ")}` : ""}</p></div><p className="bd-muted">Preview only: {run.imported} imports, {run.outreach} outreach.</p></div>
+        <p className="bd-muted">History is server-persisted for this isolated operator workspace. Archive hides a run from the active review list without deleting it; Delete moves one run to recoverable trash; Restore returns either state. Linked business records, consent, opt-outs, suppression, audit entries and duplicate protection are never removed. {activePreviewHistory.length} active, {archivedPreviewHistory.length} archived, {trashedPreviewHistory.length} in trash.</p>
+        {activePreviewHistory.length ? activePreviewHistory.slice(0, 5).map((run) => <section className="bd-preview-run" key={run.id}>
+          <div className="bd-section-head"><div><h4>{new Date(run.at).toLocaleString()} · {run.liveMode}</h4><p className="bd-muted">{run.rows.length} row(s){run.allRows?.length > run.rows.length ? ` · ${run.allRows.length} eligible total` : ""}{run.empty ? " · empty" : ""}{run.offline ? " · queued/offline" : ""}{run.warnings?.length ? ` · ${run.warnings.join("; ")}` : ""}</p></div><div><p className="bd-muted">Preview only: {run.imported} imports, {run.outreach} outreach.</p><div className="bd-actions"><button type="button" className="secondary" onClick={() => applyHistoryRecordAction("preview-runs", run.id, "archive")}>Archive</button><button type="button" className="danger" onClick={() => applyHistoryRecordAction("preview-runs", run.id, "trash")}>Delete</button></div></div></div>
+          {run.filterSummary ? <p className="bd-muted"><strong>Counts:</strong> {run.filterSummary.evaluatedRows} evaluated, {run.filterSummary.eligibleRows} eligible, {run.filterSummary.newRows} new, {run.filterSummary.repeatedRows} repeated, {run.filterSummary.reviewedRows} reviewed, {run.filterSummary.hiddenByFilters} hidden by filters, {run.filterSummary.displayedRows} displayed.</p> : null}
           {run.dedupeSummary ? <p className="bd-muted"><strong>Deduplication:</strong> {run.dedupeSummary.uniqueRows} unique of {run.dedupeSummary.evaluatedRows}; {run.dedupeSummary.newRowsInTopRows} new and {run.dedupeSummary.repeatedRowsInTopRows} repeated visible{run.dedupeSummary.omittedRepeatedRows?.length ? `; repeated below cut-off: ${run.dedupeSummary.omittedRepeatedRows.map((row) => row.name).join(", ")}` : ""}.</p> : null}
           {run.rows.length ? <div className="bd-discovery-grid">{run.rows.map((row, index) => <DiscoveryResultCard key={`${run.id}-${row.key}`} row={row} rank={index + 1} runId={run.id} modelContribution={row.modelContribution} />)}</div> : <p className="bd-empty">No rows; honest empty result.</p>}
           <p className="bd-muted">Listings do not establish buyer intent, consent or permission to contact.</p>
-        </section>) : <p className="bd-empty">No saved approved-source preview runs yet.</p>}
+        </section>) : <p className="bd-empty">No active saved approved-source preview runs yet.</p>}
+        {archivedPreviewHistory.length ? <details className="bd-muted"><summary>Archived saved searches ({archivedPreviewHistory.length})</summary>{archivedPreviewHistory.slice(0, 10).map((run) => <p key={run.id}>{new Date(run.at).toLocaleString()} · {run.liveMode} · {run.rows.length} row(s) <button type="button" className="secondary" onClick={() => applyHistoryRecordAction("preview-runs", run.id, "restore")}>Restore</button></p>)}</details> : null}
+        {trashedPreviewHistory.length ? <details className="bd-muted"><summary>Recoverable trash ({trashedPreviewHistory.length})</summary>{trashedPreviewHistory.slice(0, 10).map((run) => <p key={run.id}>{new Date(run.at).toLocaleString()} · {run.liveMode} · {run.rows.length} row(s) <button type="button" className="secondary" onClick={() => applyHistoryRecordAction("preview-runs", run.id, "restore")}>Undo / restore</button></p>)}</details> : null}
+        <details className="bd-muted"><summary>Clear active search history</summary>
+          <p><strong>Scoped consequence:</strong> this moves exactly {activePreviewHistory.length} active saved search preview(s) into recoverable trash. It does not physically delete data; archived items and existing trash stay unchanged; linked business records, assessments, consent, opt-outs, suppression, audit history and duplicate protection remain untouched.</p>
+          <label className="bd-field"><span>Type CLEAR SEARCH HISTORY to confirm</span><input value={clearHistoryInput} onChange={(event) => setClearHistoryInput(event.target.value)} placeholder="CLEAR SEARCH HISTORY" /></label>
+          <div className="bd-actions"><button type="button" className="danger" onClick={clearSearchHistory} disabled={!activePreviewHistory.length || clearHistoryInput !== "CLEAR SEARCH HISTORY"}>Clear active search history</button></div>
+        </details>
       </div>
       <div className="bd-form"><div className="bd-section-head"><h3>Prospecting Fleet preflight</h3><button type="button" className="secondary" onClick={loadProspectAudit} disabled={!serverSynced}>Refresh preflight</button></div>
         {prospectPreflight ? <>
@@ -2183,7 +2287,12 @@ export default function BusinessDevelopment() {
         <label className="bd-check"><input type="checkbox" checked={paidForm.engagementConfirmed} onChange={(e) => setPaidForm({ ...paidForm, engagementConfirmed: e.target.checked })} /> Engagement confirmed</label>
         <button type="submit">Prepare paid assessment</button>
       </form>
-      {state.assessments.length ? state.assessments.map((assessment) => {
+      {state.assessments.length ? <>
+        <div className="bd-form"><h3>Assessment history</h3><p className="bd-muted">Archive hides an entire assessment without deleting it; Delete moves the entire assessment to recoverable trash; Restore undoes either state. This is separate from editing or deleting individual client-document sections below. Linked business records, evidence, consent, opt-outs, suppression and audit history remain unchanged.</p>
+          {state.assessments.some((item) => item.archivedAt && !item.trashedAt) ? <details className="bd-muted"><summary>Archived assessments ({state.assessments.filter((item) => item.archivedAt && !item.trashedAt).length})</summary>{state.assessments.filter((item) => item.archivedAt && !item.trashedAt).slice(0, 10).map((item) => <p key={item.id}>{item.content?.preparedFor || item.preparedFor || item.id} <button type="button" className="secondary" onClick={() => applyHistoryRecordAction("assessments", item.id, "restore")}>Restore</button></p>)}</details> : null}
+          {state.assessments.some((item) => item.trashedAt) ? <details className="bd-muted"><summary>Assessment trash ({state.assessments.filter((item) => item.trashedAt).length})</summary>{state.assessments.filter((item) => item.trashedAt).slice(0, 10).map((item) => <p key={item.id}>{item.content?.preparedFor || item.preparedFor || item.id} <button type="button" className="secondary" onClick={() => applyHistoryRecordAction("assessments", item.id, "restore")}>Undo / restore</button></p>)}</details> : null}
+        </div>
+        {state.assessments.filter((assessment) => !assessment.archivedAt && !assessment.trashedAt).map((assessment) => {
         const org = state.organizations.find((o) => o.id === assessment.organizationId);
         const content = assessment.content || {};
         const clientDocument = normalizeClientDocument(content);
@@ -2203,6 +2312,7 @@ export default function BusinessDevelopment() {
           <h3><span className="bd-report-title">{titleParts.report}</span>{titleParts.client ? <span className="bd-report-client">{titleParts.client}</span> : null}{isNewest ? <span className="bd-newest">newest</span> : null}</h3>
           <p>{titleParts.client ? "" : `Prepared for ${org?.name || content.preparedFor || "Unknown business"} · `}branch {org?.branch || content.branch || "Main"} · prepared {content.preparedAt || assessment.createdAt ? new Date(content.preparedAt || assessment.createdAt).toLocaleString() : "date unavailable"} · status {content.status || assessment.status} · type {content.type || assessment.type || "complimentary"}</p>
           <div className="bd-provenance">Evidence boundary: observed, owner-reported, calculated, hypothetical and unavailable items are labeled. Manual handoff/fixture status is explicit; no hosted integration is claimed.</div>
+          <div className="bd-actions"><button type="button" className="secondary" onClick={() => applyHistoryRecordAction("assessments", assessment.id, "archive")}>Archive assessment</button><button type="button" className="danger" onClick={() => applyHistoryRecordAction("assessments", assessment.id, "trash")}>Delete assessment</button></div>
           {content.integration ? <details><summary>Adapter execution and provenance</summary>
             <p><strong>MP:</strong> {content.integration.marketingPowerhouse?.status || "unavailable"} · package {content.integration.marketingPowerhouse?.packageVersion || "unknown"} / runtime {content.integration.marketingPowerhouse?.runtimeVersion || "unreported"} / expected {content.integration.marketingPowerhouse?.expectedVersion || "0.9.22"} · {mpExecutionSummary}</p>
             <p><strong>Loaded MP skills:</strong> {(content.integration.marketingPowerhouse?.loadedSkills || []).join(", ") || "none"}</p>
@@ -2289,7 +2399,8 @@ export default function BusinessDevelopment() {
             {(content.operatorNotes || []).map((item) => <p key={`op-${item}`}>Operator note: {item}</p>)}
           </details> : null}
         </article>;
-      }) : <p className="bd-empty">No reviews yet. Generate one from Today or Prospects.</p>}
+        })}
+      </> : <p className="bd-empty">No reviews yet. Generate one from Today or Prospects.</p>}
     </section> : null}
 
     {tab === "pipeline" ? <section><h2>Consultation scheduling and sales pipeline</h2>
