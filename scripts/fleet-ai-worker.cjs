@@ -3,6 +3,7 @@
 const { privateIp, cloudBackedModelName } = require("../server/zeroAiPolicy");
 const prospectCore = require("../src/prospectSourcesCore.mjs");
 const { pinnedDispatcher, resolvePublicAddresses } = require("../server/research");
+const geo = require("../server/usGeoScope");
 
 function compact(value) {
   return String(value || "").trim();
@@ -233,7 +234,30 @@ async function researchWebsite(startUrl, env, fetchImpl, options = {}) {
 
 
 function firstTargetIndustry(payload) {
-  return compact(Array.isArray(payload.targetIndustries) ? payload.targetIndustries[0] : payload.targetIndustry || "handyman") || "handyman";
+  return compact(geo.firstIndustryKeyword(Array.isArray(payload.targetIndustries) ? payload.targetIndustries : [payload.targetIndustry].filter(Boolean)) || payload.targetIndustry || "");
+}
+
+function targetIndustryLabel(payload, fallback = "") {
+  return firstTargetIndustry(payload) || fallback || "unknown category";
+}
+
+function sourceQueryLocationMatch(payload, source) {
+  const configured = compact(payload.serviceArea, 160).toLowerCase();
+  if (!configured) return false;
+  try {
+    const url = new URL(source.url || payload.url || "");
+    const queryLocation = compact(url.searchParams.get("location") || "", 160).toLowerCase();
+    if (queryLocation && queryLocation === configured) return true;
+  } catch { /* no query location */ }
+  return false;
+}
+
+function humanizeSlug(value) {
+  return compact(String(value || "").replace(/[-_+]+/g, " ").toLowerCase(), 120).replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function queryValue(urlText, key) {
+  try { return compact(new URL(urlText || "").searchParams.get(key) || "", 180); } catch { return ""; }
 }
 
 function listingIndustry(item, targetIndustry) {
@@ -256,17 +280,8 @@ function listingPublicUrl(item, sourceUrl) {
 }
 
 function listingMatchesServiceArea(item, payload) {
-  const area = compact(payload.serviceArea).toLowerCase();
-  if (!area) return true;
-  const [expectedCity = "", expectedState = ""] = area.split(",").map((part) => part.trim());
-  const city = compact(item.City).toLowerCase();
-  const state = compact(item.State).toLowerCase();
-  if (expectedCity && !new RegExp(`(?:^|\\b)${expectedCity.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\b|$)`).test(city)) return false;
-  if (expectedState) {
-    const stateMatches = expectedState === "pa" || expectedState === "pennsylvania" ? ["pa", "pennsylvania"].includes(state) : state === expectedState;
-    if (!stateMatches) return false;
-  }
-  return true;
+  const result = geo.locationMatchesScope([item.City, item.State, item.County, item.ZipCode, item.PostalCode].filter(Boolean).join(" "), payload.serviceArea);
+  return result.match;
 }
 
 function weblinkRowsFromListingResponse(data, payload, source, retrievedAt) {
@@ -299,7 +314,7 @@ function weblinkRowsFromListingResponse(data, payload, source, retrievedAt) {
       sourceUrl: listingPublicUrl(item, source.url || ""),
       evidence: [
         { kind: "directory", fact: description ? `Directory listing says: ${description}` : "Directory listing confirms the business name and category but supplies no useful service description.", implication: "Directory evidence supports category and locality only; buyer intent and contact permission are not established.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl: listingPublicUrl(item, source.url || ""), observedAt: retrievedAt, extractionStatus: "observed" },
-        { kind: "local-search-visibility", fact: `The Chamber directory includes ${name} in a public local Handyman/Repair category page; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: source.url || "", observedAt: retrievedAt, extractionStatus: "observed" },
+        { kind: "local-search-visibility", fact: `The Chamber directory includes ${name} in a public local ${targetIndustry || "business"} category page; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: source.url || "", observedAt: retrievedAt, extractionStatus: "observed" },
       ],
     });
     if (rows.length >= maxRows) break;
@@ -331,9 +346,41 @@ function retrieveAdapterRetrieved(page, adapter, extra = {}) {
   };
 }
 
+function retrievalCoverage(source, payload, retrieved, maxRows, candidates, errors, retrievalStatus) {
+  const inline = retrieved?.inline === true;
+  return {
+    adapter: retrieved?.adapter || source.type || payload.sourceType || "generic-directory",
+    sourceType: source.type || payload.sourceType || "directory-feed",
+    url: retrieved?.url || source.url || payload.url || "inline-manual-content",
+    status: retrieved?.status || 0,
+    bytes: retrieved?.bytes || 0,
+    retrievedAt: retrieved?.retrievedAt || new Date().toISOString(),
+    redirects: Array.isArray(retrieved?.redirects) ? retrieved.redirects.slice(0, 6) : [],
+    rowsRequested: maxRows,
+    rowsReturned: Array.isArray(candidates) ? candidates.length : 0,
+    totalCount: Number(retrieved?.totalCount) || null,
+    apiRequests: Number(retrieved?.apiRequests) || 0,
+    profileRequests: Number(retrieved?.profileRequests) || 0,
+    pagesFetched: retrieved?.pagesFetched ?? (retrieved ? 1 : 0),
+    pagination: retrieved?.pagination || "bounded first-page batch unless the adapter reports otherwise",
+    retrievalStatus,
+    freshness: inline ? "test/manual input" : "fresh retrieval",
+    cacheDisposition: "worker fetched this result once; server-side idempotent reuse is reported separately",
+    errors: (errors || []).slice(0, 8),
+    coverageNote: "Bounded on-demand batch from approved public source(s); this is not exhaustive coverage and does not establish buyer intent or contact permission.",
+  };
+}
+
 function originalypRowsFromHtml(html, payload, source, retrievedAt) {
   const rows = [];
   const seen = new Set();
+  const queryLocation = queryValue(source.url, "location");
+  const effectiveServiceArea = compact(payload.serviceArea, 160) || queryLocation;
+  const scope = geo.parseUsLocationScope(effectiveServiceArea);
+  const queryClassification = queryValue(source.url, "classification");
+  const categoryLabel = targetIndustryLabel(payload, humanizeSlug(queryClassification) || "business");
+  const locationLabel = scope.recognized ? scope.label : compact(effectiveServiceArea || queryLocation || "the requested location", 120);
+  const queryPrecisionAllowed = sourceQueryLocationMatch({ ...payload, serviceArea: effectiveServiceArea }, source) && ["zip", "county-state"].includes(scope.kind);
   const pattern = /<button\b[^>]*class=["'][^"']*\brecord\b[^"']*["'][\s\S]*?<\/button>/gi;
   let match;
   while ((match = pattern.exec(String(html || "")))) {
@@ -345,40 +392,132 @@ function originalypRowsFromHtml(html, payload, source, retrievedAt) {
     const name = pick(/itemprop=["']name["'][^>]*>([\s\S]*?)<\//i) || pick(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
     const locality = pick(/itemprop=["']addressLocality["'][^>]*>([\s\S]*?)<\//i).replace(/,\s*$/, "");
     const region = pick(/itemprop=["']addressRegion["'][^>]*>([\s\S]*?)<\//i);
+    const postalCode = pick(/itemprop=["']postalCode["'][^>]*>([\s\S]*?)<\//i);
     const href = (block.match(/href=["']([^"']+)["'][^>]*class=["'][^"']*record-website-link/i) || block.match(/class=["'][^"']*record-website-link[^"']*["'][^>]*href=["']([^"']+)["']/i) || [])[1] || "";
-    if (!name || !/^allentown$/i.test(locality) || !/^pa$/i.test(region)) continue;
+    const rowLocation = `${[locality, region].filter(Boolean).join(", ")}${postalCode ? ` ${postalCode}` : ""}`.trim();
+    const rowLocationMatch = geo.locationMatchesScope(rowLocation, effectiveServiceArea);
+    const sourceQueryPrecision = !rowLocationMatch.match && queryPrecisionAllowed;
+    if (!name || (!rowLocationMatch.match && !sourceQueryPrecision)) continue;
     const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     if (seen.has(key)) continue;
     seen.add(key);
     const sourceUrl = href ? new URL(href, source.url).toString() : source.url;
+    const precisionNote = sourceQueryPrecision ? ` Exact ${scope.kind === "zip" ? "ZIP" : "county"} membership is not shown in the row; relevance is limited to the approved source query.` : "";
     rows.push({
       name,
-      industry: "handyman",
+      industry: categoryLabel,
       branch: "Main",
-      serviceArea: `${locality}, ${region}`,
+      serviceArea: rowLocation || locationLabel,
+      locationPrecision: sourceQueryPrecision ? "source-query" : rowLocationMatch.precision,
+      sourceQueryLocation: queryLocation || effectiveServiceArea || "",
       website: "",
       email: "",
       phone: "",
-      fact: `OriginalYP public directory listing retrieved ${String(retrievedAt).slice(0, 10)} places ${name} in its Handyman Services results for Allentown, PA. The listing supplies locality evidence but no public business website, review evidence, social profile or buying-intent evidence.`,
-      implication: "The directory category supports handyman fit and Allentown presence; it does not establish ownership, deficiencies, marketing consent or buyer intent.",
+      fact: `OriginalYP public directory listing retrieved ${String(retrievedAt).slice(0, 10)} places ${name} in its ${categoryLabel} results for ${locationLabel}. The listing supplies source-reported locality evidence but no public business website, review evidence, social profile or buying-intent evidence.${precisionNote}`,
+      implication: `The directory category supports ${categoryLabel} fit and source-reported location presence; it does not establish ownership, deficiencies, marketing consent or buyer intent.`,
       ownerQuestion: "For later review only: which existing public website or customer action should be verified before any assessment is offered?",
       observedAt: retrievedAt,
-      sourceNote: "OriginalYP public server-rendered directory; street and phone details intentionally minimized",
+      sourceNote: `OriginalYP public server-rendered directory; street, phone and email details intentionally minimized; bounded batch for ${locationLabel}, not exhaustive coverage`,
       sourceUrl,
       evidence: [
-        { kind: "directory", fact: `OriginalYP lists ${name} under Handyman Services in Allentown, PA.`, implication: "Dated directory evidence supports category and locality only.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl, observedAt: retrievedAt, extractionStatus: "observed" },
-        { kind: "local-search-visibility", fact: `OriginalYP includes ${name} in a public local handyman directory page for Allentown; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: source.url, observedAt: retrievedAt, extractionStatus: "observed" },
+        { kind: "directory", fact: `OriginalYP lists ${name} under ${categoryLabel} in results queried for ${locationLabel}.${precisionNote}`, implication: "Dated directory evidence supports category and source-reported locality only.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl, observedAt: retrievedAt, extractionStatus: "observed" },
+        { kind: "local-search-visibility", fact: `OriginalYP includes ${name} in a public directory page queried for ${locationLabel}; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: source.url, observedAt: retrievedAt, extractionStatus: "observed" },
       ],
-      missingInfo: ["public business website not supplied by this permitted source", "review evidence unknown", "social profile evidence unknown", "buyer intent unknown"],
+      missingInfo: ["public business website not supplied by this permitted source", "review evidence unknown", "social profile evidence unknown", "buyer intent unknown", ...(sourceQueryPrecision ? ["exact ZIP/county membership not shown by the source row"] : [])],
     });
     if (rows.length >= Math.max(1, Number(payload.maxRows) || 3)) break;
   }
   return rows;
 }
 
+function decodeHtmlEntities(value) {
+  return String(value || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+}
+
+function originalypPaginationSummary(html, baseUrl = "", { pagesFetched = 1, maxResultPages = 1, stoppedReason = "first page satisfied the bounded row cap or no further page was needed" } = {}) {
+  const text = String(html || "");
+  const letterLinks = new Set([...decodeHtmlEntities(text).matchAll(/[?&]letter=([A-Z])\b/gi)].map((match) => match[1].toUpperCase()));
+  const nav = (text.match(/<div\b[^>]*class=["'][^"']*pagination-nav[^"']*["'][^>]*>([\s\S]*?)<\/div>/i) || [])[1] || "";
+  const linkFor = (label) => {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = nav.match(new RegExp(`<a\\b[^>]*href=["']([^"']+)["'][^>]*>\\s*(?:&gt;\\s*){0,2}${escaped}\\s*<`, "i"));
+    if (!match) return "";
+    try { return new URL(decodeHtmlEntities(match[1]), baseUrl).toString(); } catch { return ""; }
+  };
+  const nextPageUrl = linkFor("Next");
+  const lastPageUrl = linkFor("Last");
+  let lastPageNumber = null;
+  try {
+    const pageValue = lastPageUrl ? new URL(lastPageUrl).searchParams.get("page") : "";
+    lastPageNumber = Number(pageValue) || null;
+  } catch { lastPageNumber = null; }
+  const numericControlsDisabled = !nextPageUrl && !lastPageUrl && /disabled/i.test(nav);
+  return {
+    pagesFetched,
+    pagination: `bounded numeric pagination: fetched ${pagesFetched} of at most ${maxResultPages} result page(s); ${stoppedReason}; ${letterLinks.size} letter-search link(s) observed but not crawled because they are a separate alphabetical company-search facet${numericControlsDisabled ? "; numeric first/back/next/last controls were disabled for this result set" : ""}`,
+    letterPaginationLinks: letterLinks.size,
+    numericPaginationObserved: Boolean(nextPageUrl || lastPageUrl),
+    nextPageUrl,
+    lastPageNumber,
+  };
+}
+
 async function retrieveOriginalypRows(source, payload, env, fetchImpl, retrievalLimits) {
-  const page = await fetchPermitted(source.url || payload.url, env, fetchImpl, { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState });
-  return { rows: originalypRowsFromHtml(page.text, payload, source, page.retrievedAt), retrieved: retrieveAdapterRetrieved(page, "originalyp-directory") };
+  const queryLocation = queryValue(source.url || payload.url, "location");
+  const effectiveLocation = compact(payload.serviceArea, 160) || queryLocation;
+  if (geo.parseUsLocationScope(effectiveLocation).nationwide) {
+    const error = "OriginalYP does not expose a single nationwide results query; use bounded city/state, statewide, county or ZIP batches instead. No nationwide coverage is claimed.";
+    return {
+      rows: [],
+      errors: [error],
+      retrieved: {
+        url: source.url || payload.url,
+        status: 0,
+        bytes: 0,
+        redirects: [],
+        retrievedAt: new Date().toISOString(),
+        adapter: "originalyp-directory",
+        contactMinimized: true,
+        emptyReason: "nationwide source coverage unsupported",
+        pagesFetched: 0,
+        pagination: "nationwide batch not requested; bounded geographic pagination is required",
+      },
+    };
+  }
+  const maxRows = Math.max(1, Number(payload.maxRows) || 3);
+  const maxResultPages = boundedInteger(payload.maxResultPages || env.MP_ORIGINALYP_MAX_RESULT_PAGES, 2, 1, 3);
+  const firstPage = await fetchPermitted(source.url || payload.url, env, fetchImpl, { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState });
+  const pages = [firstPage];
+  const rows = [];
+  const rowKeys = new Set();
+  const mergeRows = (items) => {
+    for (const row of items) {
+      const key = `${row.name || ""}|${row.serviceArea || ""}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      if (!key || rowKeys.has(key)) continue;
+      rowKeys.add(key);
+      rows.push(row);
+    }
+  };
+  mergeRows(originalypRowsFromHtml(firstPage.text, payload, source, firstPage.retrievedAt));
+  let stoppedReason = rows.length >= maxRows ? "the bounded row cap was satisfied" : "no enabled numeric next page was available";
+  const fetchedUrls = new Set([firstPage.url]);
+  while (rows.length < maxRows && pages.length < maxResultPages) {
+    const currentSummary = originalypPaginationSummary(pages[pages.length - 1].text, pages[pages.length - 1].url, { pagesFetched: pages.length, maxResultPages, stoppedReason });
+    if (!currentSummary.nextPageUrl || fetchedUrls.has(currentSummary.nextPageUrl)) break;
+    const nextPage = await fetchPermitted(currentSummary.nextPageUrl, env, fetchImpl, { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState });
+    pages.push(nextPage);
+    fetchedUrls.add(nextPage.url);
+    mergeRows(originalypRowsFromHtml(nextPage.text, payload, source, nextPage.retrievedAt));
+    stoppedReason = rows.length >= maxRows ? "the bounded row cap was satisfied after numeric pagination" : pages.length >= maxResultPages ? "the bounded numeric-page cap was reached" : "no enabled numeric next page was available";
+    if (rows.length >= maxRows) break;
+  }
+  const finalRows = rows.slice(0, maxRows);
+  const finalSummary = originalypPaginationSummary(pages[pages.length - 1].text, pages[pages.length - 1].url, { pagesFetched: pages.length, maxResultPages, stoppedReason });
+  const retrieved = retrieveAdapterRetrieved(firstPage, "originalyp-directory", { ...finalSummary, resultRows: finalRows.length });
+  retrieved.bytes = pages.reduce((total, page) => total + (Number(page.bytes) || 0), 0);
+  retrieved.retrievedAt = pages[pages.length - 1].retrievedAt;
+  retrieved.resultPageUrls = pages.map((page) => page.url).slice(0, 5);
+  return { rows: finalRows, errors: [], retrieved };
 }
 
 function servicejanCardMap(html, sourceUrl) {
@@ -402,14 +541,17 @@ function servicejanCardMap(html, sourceUrl) {
   return cards;
 }
 
-function servicejanPreliminaryScore(item, card) {
+function servicejanPreliminaryScore(item, card, targetIndustry = "") {
+  const target = compact(targetIndustry, 120).toLowerCase();
   const text = `${item.name || ""} ${card.category || ""} ${card.excerpt || ""}`.toLowerCase();
+  if (!target) return 0;
+  const tokens = target.split(/[^a-z0-9]+/).filter((token) => token.length > 2 && !["services", "service", "and", "the"].includes(token));
   let score = 0;
-  if (/\bhandyman\b/.test(item.name || "")) score += 5;
-  if ((card.category || "").toLowerCase().startsWith("handyman")) score += 4;
-  if ((card.excerpt || "").toLowerCase().includes("handyman")) score += 3;
-  if (/home maintenance|home repair/.test(text)) score += 2;
-  if (/plumbing|electrical|hvac|generator|painting|landscaping|construction/.test(text)) score -= 2;
+  if (target && new RegExp(`\\b${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(String(item.name || "").toLowerCase())) score += 5;
+  if ((card.category || "").toLowerCase().startsWith(target)) score += 4;
+  if ((card.excerpt || "").toLowerCase().includes(target)) score += 3;
+  if (tokens.length && tokens.every((token) => text.includes(token))) score += 2;
+  if (/plumbing|electrical|hvac|generator|landscaping|construction/.test(text) && !tokens.some((token) => text.includes(token))) score -= 2;
   return score;
 }
 
@@ -419,18 +561,33 @@ function servicejanBusinessJson(html, profileUrl) {
     || null;
 }
 
+function servicejanUrlScope(urlText) {
+  try {
+    const parts = new URL(urlText || "").pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts[0] !== "services") return { categorySlug: "", stateSlug: "", citySlug: "" };
+    return { categorySlug: parts[1] || "", stateSlug: parts[2] || "", citySlug: parts[3] || "" };
+  } catch {
+    return { categorySlug: "", stateSlug: "", citySlug: "" };
+  }
+}
+
 async function retrieveServicejanRows(source, payload, env, fetchImpl, retrievalLimits) {
   const page = await fetchPermitted(source.url || payload.url, env, fetchImpl, { maxBytes: 192 * 1024, timeoutMs: 6000, throttleState: retrievalLimits.throttleState });
   const itemList = jsonLdBlocks(page.text).find((item) => item && item["@type"] === "ItemList" && Array.isArray(item.itemListElement));
-  if (!itemList) return { rows: [], retrieved: retrieveAdapterRetrieved(page, "servicejan-directory", { emptyReason: "no server-rendered item list" }) };
+  const urlScope = servicejanUrlScope(source.url || payload.url);
+  const categoryLabel = targetIndustryLabel(payload, humanizeSlug(urlScope.categorySlug) || "business");
+  const scope = geo.parseUsLocationScope(payload.serviceArea);
+  const locationLabel = scope.recognized ? scope.label : compact(payload.serviceArea || [urlScope.citySlug, urlScope.stateSlug].filter(Boolean).map(humanizeSlug).join(", ") || "the requested location", 120);
+  if (!itemList) return { rows: [], retrieved: retrieveAdapterRetrieved(page, "servicejan-directory", { emptyReason: "no server-rendered item list", category: categoryLabel, locationScope: locationLabel }) };
   const cards = servicejanCardMap(page.text, page.url);
   const targetRows = (itemList.itemListElement || []).map((item) => {
     const url = compact(item.url, 500);
     const card = cards.get(url) || {};
-    const place = compact(card.place || "", 120).replace(/\s+/g, " ");
-    return { item, url, card, place };
-  }).filter((entry) => entry.url && /^allentown\s*,?\s*pa$/i.test(entry.place));
-  targetRows.sort((a, b) => servicejanPreliminaryScore(b.item, b.card) - servicejanPreliminaryScore(a.item, a.card));
+    const place = compact(card.place || "", 120).replace(/\s+/g, " ").replace(/\s+,/g, ",");
+    const locationMatch = geo.locationMatchesScope(place, payload.serviceArea);
+    return { item, url, card, place, locationMatch };
+  }).filter((entry) => entry.url && entry.locationMatch.match);
+  targetRows.sort((a, b) => servicejanPreliminaryScore(b.item, b.card, categoryLabel) - servicejanPreliminaryScore(a.item, a.card, categoryLabel));
   const rows = [];
   const maxRows = Math.max(1, Number(payload.maxRows) || 3);
   for (const entry of targetRows.slice(0, maxRows)) {
@@ -440,34 +597,36 @@ async function retrieveServicejanRows(source, payload, env, fetchImpl, retrieval
     const description = prospectCore.sanitizeUntrusted(business.description || entry.card.excerpt || "", 520);
     const name = prospectCore.sanitizeUntrusted(business.name || entry.item.name || entry.card.name, 180);
     if (!name) continue;
+    const placeLabel = entry.place || locationLabel;
     const factParts = [
       `ServiceJan public directory profile retrieved ${String(profile.retrievedAt).slice(0, 10)} describes the business as: ${description || "service detail unavailable"}`,
-      areas.length ? `Published service area includes ${areas.slice(0, 5).join(", ")}.` : "Published service area detail unavailable.",
-      entry.card.category ? `Directory category summary: ${entry.card.category}.` : "Directory category summary unavailable.",
+      areas.length ? `Published service area includes ${areas.slice(0, 5).join(", ")}.` : `Published service area detail unavailable beyond ${placeLabel}.`,
+      entry.card.category ? `Directory category summary: ${entry.card.category}.` : `Directory category summary unavailable; queried category ${categoryLabel}.`,
     ];
     rows.push({
       name,
-      industry: "handyman",
+      industry: categoryLabel,
       branch: "Main",
-      serviceArea: "Allentown, PA",
+      serviceArea: placeLabel,
+      locationPrecision: entry.locationMatch.precision,
       website: "",
       email: "",
       phone: "",
       fact: factParts.join(" "),
-      implication: "The public profile supports service/category fit and demonstrated Allentown service area only; it does not establish ownership, deficiencies, marketing consent or buyer intent.",
+      implication: `The public profile supports service/category fit and demonstrated ${placeLabel} service area only; it does not establish ownership, deficiencies, marketing consent or buyer intent.`,
       ownerQuestion: "For later review only: which customer action or service mix should be verified before any assessment is offered?",
       observedAt: profile.retrievedAt,
-      sourceNote: "ServiceJan public server-rendered directory/profile; no contact details collected",
+      sourceNote: `ServiceJan public server-rendered directory/profile; no contact details collected; bounded batch for ${locationLabel}, not exhaustive coverage`,
       sourceUrl: entry.url,
       evidence: [
-        { kind: "directory", fact: `ServiceJan lists ${name} in its handyman results for Allentown, PA.`, implication: "Dated directory evidence supports category and locality only.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl: page.url, observedAt: page.retrievedAt, extractionStatus: "observed" },
+        { kind: "directory", fact: `ServiceJan lists ${name} in its ${categoryLabel} results for ${placeLabel}.`, implication: "Dated directory evidence supports category and locality only.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl: page.url, observedAt: page.retrievedAt, extractionStatus: "observed" },
         { kind: "directory-profile", fact: factParts.join(" "), implication: "Profile text is source evidence, not proof of a customer-path problem or buying intent.", ownerQuestion: "For later review only: which existing quote or service path should be verified?", sourceUrl: entry.url, observedAt: profile.retrievedAt, extractionStatus: "observed" },
-        { kind: "local-search-visibility", fact: `ServiceJan includes ${name} in a public local handyman directory page for Allentown; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: page.url, observedAt: page.retrievedAt, extractionStatus: "observed" },
+        { kind: "local-search-visibility", fact: `ServiceJan includes ${name} in a public ${categoryLabel} directory page for ${placeLabel}; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: page.url, observedAt: page.retrievedAt, extractionStatus: "observed" },
       ],
       missingInfo: ["public business website not supplied by this permitted source", "review evidence unknown", "social profile evidence unknown", "buyer intent unknown"],
     });
   }
-  return { rows, retrieved: retrieveAdapterRetrieved(page, "servicejan-directory", { profileRequests: rows.length, bytes: page.bytes, apiRequests: 0 }) };
+  return { rows, retrieved: retrieveAdapterRetrieved(page, "servicejan-directory", { profileRequests: rows.length, bytes: page.bytes, apiRequests: 0, category: categoryLabel, locationScope: locationLabel, matchedListings: targetRows.length, pagesFetched: 1, pagination: "first bounded directory page plus only the selected profile pages; additional directory pagination is reported by the source but not crawled in this batch" }) };
 }
 
 async function retrieveWeblinkAtlasRows(source, payload, env, fetchImpl, retrievalLimits) {
@@ -557,6 +716,7 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
           : await retrieveServicejanRows(source, payload, env, fetchImpl, retrievalLimits);
       rows = adapterResult.rows;
       retrieved = adapterResult.retrieved;
+      if (Array.isArray(adapterResult.errors)) errors.push(...adapterResult.errors);
     } catch (error) {
       return {
         deterministic: true,
@@ -565,6 +725,7 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
         retrievalStatus: "failed",
         errors: [error.message],
         candidates: [],
+        coverage: retrievalCoverage(source, payload, null, maxRows, [], [error.message], "failed"),
         fetchedAt: new Date().toISOString(),
       };
     }
@@ -580,6 +741,7 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
         retrievalStatus: "failed",
         errors: [error.message],
         candidates: [],
+        coverage: retrievalCoverage(source, payload, null, maxRows, [], [error.message], "failed"),
         fetchedAt: new Date().toISOString(),
       };
     }
@@ -652,13 +814,15 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
     }
     candidates.push(normalized);
   }
+  const finalStatus = errors.length && !candidates.length ? "failed" : candidates.length ? "retrieved" : "empty";
   return {
     deterministic: true,
     sourceId: source.id || payload.sourceId || "source",
     transport: "fleet-worker",
-    retrievalStatus: errors.length && !candidates.length ? "failed" : candidates.length ? "retrieved" : "empty",
+    retrievalStatus: finalStatus,
     errors,
     candidates,
+    coverage: retrievalCoverage(source, payload, retrieved, maxRows, candidates, errors, finalStatus),
     empty: rows.length === 0,
     fetchedAt: new Date().toISOString(),
   };
@@ -833,4 +997,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, executeProspectRetrieval, retrieveWeblinkAtlasRows, retrieveOriginalypRows, retrieveServicejanRows, originalypRowsFromHtml, servicejanCardMap, weblinkRowsFromListingResponse, researchWebsite, fetchPermitted, pollOnce, chatPrompt };
+module.exports = { config, loopbackOrPrivate, workerServerUrl, detectCapabilities, executeLocal, executeProspectRetrieval, retrieveWeblinkAtlasRows, retrieveOriginalypRows, retrieveServicejanRows, originalypRowsFromHtml, originalypPaginationSummary, servicejanCardMap, weblinkRowsFromListingResponse, researchWebsite, fetchPermitted, pollOnce, chatPrompt };

@@ -1033,6 +1033,30 @@ function persistentPreviewRow(row, result, inference, extra = {}) {
   };
 }
 
+function persistentCoverageReports(result) {
+  return (Array.isArray(result.coverageReports) ? result.coverageReports : []).slice(0, 10).map((item) => ({
+    sourceId: str(item.sourceId),
+    sourceLabel: str(item.sourceLabel),
+    sourceType: str(item.sourceType),
+    url: str(item.url),
+    status: Number(item.status) || 0,
+    retrievalStatus: str(item.retrievalStatus),
+    retrievedAt: str(item.retrievedAt),
+    rowsRequested: Number(item.rowsRequested) || 0,
+    rowsReturned: Number(item.rowsReturned) || 0,
+    totalCount: item.totalCount == null ? null : Number(item.totalCount) || 0,
+    pagesFetched: Number(item.pagesFetched) || 0,
+    apiRequests: Number(item.apiRequests) || 0,
+    profileRequests: Number(item.profileRequests) || 0,
+    pagination: str(item.pagination),
+    bytes: Number(item.bytes) || 0,
+    errors: arr(item.errors).slice(0, 8).map((error) => str(error)),
+    evidenceClass: str(item.evidenceClass),
+    accessMode: str(item.accessMode),
+    coverageNote: str(item.coverageNote),
+  }));
+}
+
 function persistentPreviewRun(result, input = {}, now = new Date().toISOString()) {
   const inference = result.aiInference || result.shortlist?.aiInference || {};
   const rows = (Array.isArray(result.rows) ? result.rows : []).slice(0, 10).map((row) => persistentPreviewRow(row, result, inference, { displayed: true }));
@@ -1055,6 +1079,7 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     filterSummary: result.filterSummary || null,
     comparison: result.comparison || null,
     progress: result.progress || null,
+    coverageReports: persistentCoverageReports(result),
     persistenceKey: result.persistenceKey || "",
     aiInference: {
       status: inference.status || "not-requested",

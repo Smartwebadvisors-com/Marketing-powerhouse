@@ -165,12 +165,21 @@ describe('M61 history management and new-only discovery', () => {
     expect(all.allRows.find((row) => row.name === 'Below Cutoff Handyman')).toMatchObject({ historyStatus: 'seen', previousBelowCutoff: true });
     expect(all.allRows.find((row) => row.name === 'Reviewed Handyman')).toMatchObject({ historyStatus: 'human-reviewed', humanReviewed: true });
     expect(all.comparison.sameRetrieval).toBe(true);
+    expect(all.coverageReports).toHaveLength(3);
+    expect(all.coverageReports[0]).toMatchObject({ evidenceClass: 'test/fixture/manual', accessMode: 'no network fetch' });
+    expect(all.coverageReports[0].coverageNote).toContain('not exhaustive');
 
     const newOnly = await prospect.previewProspectDiscovery(workspace, { config: scopedInlineConfig({ chamber: rows }, { displayFilters: { showNewOnly: true } }) }, NOW);
     expect(newOnly.rows.map((row) => row.name)).toEqual(['Lower New Handyman']);
     expect(newOnly.filterSummary).toMatchObject({ eligibleRows: 6, newRows: 1, repeatedRows: 4, reviewedRows: 1, hiddenByFilters: 5, displayedRows: 1 });
     expect(newOnly.comparison.allVisibleRows).toBe(3);
     expect(newOnly.comparison.filteredVisibleRows).toBe(1);
+    expect(newOnly.historyRows.find((row) => row.name === 'Repeat One Handyman Services')).toMatchObject({ displayed: null, filteredOut: 'new-only' });
+    expect(newOnly.historyRows.find((row) => row.name === 'Reviewed Handyman')).toMatchObject({ displayed: null, filteredOut: 'new-only' });
+    expect(newOnly.historyRows.find((row) => row.name === 'Lower New Handyman')).toMatchObject({ displayed: true });
+
+    const noReviewed = await prospect.previewProspectDiscovery(workspace, { config: scopedInlineConfig({ chamber: rows }, { displayFilters: { excludeReviewed: true } }) }, NOW);
+    expect(noReviewed.historyRows.find((row) => row.name === 'Reviewed Handyman')).toMatchObject({ displayed: null, filteredOut: 'exclude-reviewed' });
 
     const empty = await prospect.previewProspectDiscovery(workspace, { config: scopedInlineConfig({ chamber: rows.slice(0, 5) }, { displayFilters: { showNewOnly: true } }) }, NOW);
     expect(empty.rows).toEqual([]);
