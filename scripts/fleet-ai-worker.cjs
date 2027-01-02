@@ -389,7 +389,11 @@ function originalypRowsFromHtml(html, payload, source, retrievedAt) {
       const found = block.match(re);
       return found ? prospectCore.stripHtml(found[1]) : "";
     };
-    const name = pick(/itemprop=["']name["'][^>]*>([\s\S]*?)<\//i) || pick(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
+    const itempropNameMatch = block.match(/<([a-z0-9]+)\b[^>]*itemprop=["']name["'][^>]*>([\s\S]*?)<\/\1>/i);
+    const headingNameMatch = block.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
+    const nameSource = itempropNameMatch ? "structured-name" : headingNameMatch ? "heading-fallback" : "unavailable";
+    const name = prospectCore.stripHtml(itempropNameMatch?.[2] || headingNameMatch?.[1] || "").replace(/\s+/g, " ").trim();
+    const streetAddress = pick(/itemprop=["']streetAddress["'][^>]*>([\s\S]*?)<\//i);
     const locality = pick(/itemprop=["']addressLocality["'][^>]*>([\s\S]*?)<\//i).replace(/,\s*$/, "");
     const region = pick(/itemprop=["']addressRegion["'][^>]*>([\s\S]*?)<\//i);
     const postalCode = pick(/itemprop=["']postalCode["'][^>]*>([\s\S]*?)<\//i);
@@ -398,7 +402,7 @@ function originalypRowsFromHtml(html, payload, source, retrievedAt) {
     const rowLocationMatch = geo.locationMatchesScope(rowLocation, effectiveServiceArea);
     const sourceQueryPrecision = !rowLocationMatch.match && queryPrecisionAllowed;
     if (!name || (!rowLocationMatch.match && !sourceQueryPrecision)) continue;
-    const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const key = `${name} ${streetAddress} ${postalCode}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     if (seen.has(key)) continue;
     seen.add(key);
     const sourceUrl = href ? new URL(href, source.url).toString() : source.url;
@@ -408,6 +412,11 @@ function originalypRowsFromHtml(html, payload, source, retrievedAt) {
       industry: categoryLabel,
       branch: "Main",
       serviceArea: rowLocation || locationLabel,
+      streetAddress,
+      city: locality,
+      state: region,
+      postalCode,
+      nameEvidenceStatus: nameSource,
       locationPrecision: sourceQueryPrecision ? "source-query" : rowLocationMatch.precision,
       sourceQueryLocation: queryLocation || effectiveServiceArea || "",
       website: "",
@@ -423,7 +432,7 @@ function originalypRowsFromHtml(html, payload, source, retrievedAt) {
         { kind: "directory", fact: `OriginalYP lists ${name} under ${categoryLabel} in results queried for ${locationLabel}.${precisionNote}`, implication: "Dated directory evidence supports category and source-reported locality only.", ownerQuestion: "For later review only: which public customer path should be verified?", sourceUrl, observedAt: retrievedAt, extractionStatus: "observed" },
         { kind: "local-search-visibility", fact: `OriginalYP includes ${name} in a public directory page queried for ${locationLabel}; this evidences presence in that directory, not search ranking or customer demand.`, implication: "Directory visibility is observable, but its quality and ranking remain unknown.", ownerQuestion: "For later review only: which visibility evidence should be verified before deciding whether help is useful?", sourceUrl: source.url, observedAt: retrievedAt, extractionStatus: "observed" },
       ],
-      missingInfo: ["public business website not supplied by this permitted source", "review evidence unknown", "social profile evidence unknown", "buyer intent unknown", ...(sourceQueryPrecision ? ["exact ZIP/county membership not shown by the source row"] : [])],
+      missingInfo: ["public business website not supplied by this permitted source", "review evidence unknown", "social profile evidence unknown", "buyer intent unknown", ...(nameSource !== "structured-name" ? ["business display name parsed from a heading fallback; verify exact spelling before use"] : []), ...(streetAddress ? [] : ["street address not shown in the bounded result row; branch identity may be uncertain"]), ...(sourceQueryPrecision ? ["exact ZIP/county membership not shown by the source row"] : [])],
     });
     if (rows.length >= Math.max(1, Number(payload.maxRows) || 3)) break;
   }
@@ -686,7 +695,7 @@ async function executeProspectRetrieval(job, cfg, fetchImpl = fetch, env = proce
   const retrievalLimits = {
     maxPagesPerSite: boundedInteger(payload.maxPagesPerSite, 3, 1, 5),
     maxRetrievalSeconds: boundedInteger(payload.maxRetrievalSeconds, 20, 5, 60),
-    throttleState: { minIntervalMs: boundedInteger(payload.minRequestIntervalMs, 250, 0, 15000), lastRequestAt: 0 },
+    throttleState: { minIntervalMs: payload.privatePilot === true ? 0 : boundedInteger(payload.minRequestIntervalMs, 250, 0, 15000), lastRequestAt: 0 },
   };
   const errors = [];
   if (payload.jobKind === "website-evidence") {

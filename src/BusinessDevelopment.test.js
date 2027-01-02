@@ -109,6 +109,10 @@ test('live server storage starts empty without seeding or merging demo records',
   await waitFor(() => expect(screen.queryByText('Solid Rock Contracting')).not.toBeInTheDocument());
   expect(screen.queryByText(/Demo mode: every business uses fictional/i)).not.toBeInTheDocument();
   expect(global.fetch.mock.calls.some(([url, options]) => String(url).includes('/api/bizdev') && options?.method === 'PUT')).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Discovery' }));
+  expect(await screen.findByText(/Built-in fictional discovery is hidden in the live workspace/i)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Load fictional Allentown pilot/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Preview fictional sources/i })).not.toBeInTheDocument();
 });
 
 test('server-connected records sync to the API without exposure in the offline demo cache', async () => {

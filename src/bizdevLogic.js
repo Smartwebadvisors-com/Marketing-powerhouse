@@ -490,6 +490,7 @@ export function mergeWorkspaceStates(serverState, localState) {
     setup: { ...(settingsSource.setup || {}) },
     availability: settingsSource.availability || newer.availability || older.availability,
     fleetDiscoveryAutomation: chooseFleetAutomation(server, local, newer) || newer.fleetDiscoveryAutomation || older.fleetDiscoveryAutomation,
+    prospectDiscoveryConfig: server.prospectDiscoveryConfig || local.prospectDiscoveryConfig,
     setupComplete: Boolean(settingsSource.setupComplete),
     mode: settingsSource.mode || newer.mode,
     setupUpdatedAt: settingsSource.setupUpdatedAt || "",

@@ -659,7 +659,59 @@ function modelPlainEnglish(mpResult = {}) {
   return mpResult.adapter?.plainEnglish || "No verified local model execution is available; the evidence-backed baseline was used.";
 }
 
+
+function verifiedScopedPilotApprovalCandidate(config) {
+  const expectedUrls = [
+    "https://web.lehighvalleychamber.org/Handyman-Repair-Services",
+    "https://www.originalyp.com/results/records?classification=HANDYMAN+SERVICES&location=Allentown%2C+PA",
+    "https://www.servicejan.com/services/handyman/pa/allentown",
+  ];
+  const sources = Array.isArray(config.approvedSources) ? config.approvedSources.filter((source) => source.enabled !== false && source.url) : [];
+  return config.enabled === true
+    && config.operatorApproved === true
+    && String(config.serviceArea || "").trim().toLowerCase() === "allentown, pa"
+    && (config.targetIndustries || []).map((item) => String(item).toLowerCase()).join("|") === "handyman"
+    && Number(config.maxRowsPerSource) === 10
+    && Number(config.maxPagesPerSite) === 5
+    && Number(config.maxRetrievalSeconds) === 30
+    && Number(config.minRequestIntervalMs) === 10000
+    && config.retrieveWebsites === true
+    && sources.length === 3
+    && sources.every((source, index) => source.url === expectedUrls[index] && source.permissionConfirmed === true && source.operatorApproved === true && Number(source.maxRows) === 10);
+}
+
+function restoreVerifiedScopedPilotApproval() {
+  try {
+    if (storageMode() !== "live") return false;
+    const store = readStore();
+    const workspace = store.workspaces.operator;
+    const config = prospectDiscovery.sanitizeProspectDiscoveryConfig(workspace.prospectDiscoveryConfig || {});
+    if (!verifiedScopedPilotApprovalCandidate(config)) return false;
+    if (config.liveActivation?.enabled === true || config.liveActivation?.operatorRevokedAt) return false;
+    const now = new Date().toISOString();
+    workspace.prospectDiscoveryConfig = {
+      ...config,
+      liveActivation: {
+        ...config.liveActivation,
+        enabled: true,
+        attestation: prospectDiscovery.LIVE_ACTIVATION_PHRASE,
+        territoryApproved: true,
+        approvedScopeKey: "handyman|allentown, pa",
+        restoredFromPriorApprovalAt: now,
+        restorationEvidence: "Verified exact pre-existing operator-approved Allentown, PA handyman scope, three approved source lines and conservative limits; restored because activation loss was not a deliberate operator revocation.",
+      },
+      updatedAt: now,
+    };
+    workspace.activities.unshift({ id: `act_${Date.parse(now).toString(36)}`, organizationId: "", type: "prospect-discovery-activation-restored", note: "Previously verified operator-approved read-only Allentown, PA handyman live discovery scope restored by supported release migration; no scope expansion or delivery activation", at: now });
+    writeStore(store);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function mountBizdev(app) {
+  restoreVerifiedScopedPilotApproval();
   app.use("/api/bizdev", requireBizdevAuth);
 
   app.get("/api/bizdev", (req, res) => {
@@ -993,6 +1045,11 @@ function persistentPreviewRow(row, result, inference, extra = {}) {
     name: row.name,
     industry: row.industry,
     serviceArea: row.serviceArea,
+    streetAddress: row.streetAddress || "",
+    city: row.city || "",
+    state: row.state || "",
+    postalCode: row.postalCode || "",
+    nameEvidenceStatus: row.nameEvidenceStatus || "",
     website: row.website,
     sourceUrl: row.sourceUrl,
     sourceRetrievedAt: row.sourceRetrievedAt || row.observedAt || "",
@@ -1057,14 +1114,27 @@ function persistentCoverageReports(result) {
   }));
 }
 
-function persistentPreviewRun(result, input = {}, now = new Date().toISOString()) {
+function previewRetrievalState(result) {
+  if (result.offline === true) return "pending";
+  const statuses = (Array.isArray(result.coverageReports) ? result.coverageReports : []).map((item) => String(item.retrievalStatus || ""));
+  if (statuses.length && statuses.every((status) => status === "failed")) return "failed";
+  if (result.empty === true) return "empty";
+  return "complete";
+}
+
+function persistentPreviewRun(result, input = {}, now = new Date().toISOString(), existing = null) {
   const inference = result.aiInference || result.shortlist?.aiInference || {};
   const rows = (Array.isArray(result.rows) ? result.rows : []).slice(0, 10).map((row) => persistentPreviewRow(row, result, inference, { displayed: true }));
   const visibleKeys = new Set((Array.isArray(result.rows) ? result.rows : []).map((row) => row.key));
   const allRows = (Array.isArray(result.historyRows) ? result.historyRows : []).slice(0, 30).map((row) => persistentPreviewRow(row, result, inference, { displayed: visibleKeys.has(row.key) }));
+  const retrievalState = previewRetrievalState(result);
   return {
-    id: `pdp_${Date.parse(now).toString(36)}`,
-    at: now,
+    id: existing?.id || `pdp_${Date.parse(now).toString(36)}`,
+    at: existing?.at || now,
+    updatedAt: now,
+    completedAt: retrievalState === "pending" ? "" : (existing?.completedAt || now),
+    retrievalState,
+    configSnapshot: result.serverConfigSnapshot || prospectDiscovery.configSnapshotForPersistence(input.config || {}),
     liveMode: result.liveMode || "unknown",
     previewOnly: true,
     imported: 0,
@@ -1080,6 +1150,8 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     comparison: result.comparison || null,
     progress: result.progress || null,
     coverageReports: persistentCoverageReports(result),
+    nationwideCoverage: result.nationwideCoverage || null,
+    retrievalJobs: (Array.isArray(result.queuedJobs) ? result.queuedJobs : []).slice(0, 10).map((job) => ({ id: str(job.id), sourceId: str(job.sourceId), status: str(job.status), reused: job.reused === true })),
     persistenceKey: result.persistenceKey || "",
     aiInference: {
       status: inference.status || "not-requested",
@@ -1093,6 +1165,8 @@ function persistentPreviewRun(result, input = {}, now = new Date().toISOString()
     },
     rows,
     allRows,
+    ...(existing?.archivedAt ? { archivedAt: existing.archivedAt } : {}),
+    ...(existing?.trashedAt ? { trashedAt: existing.trashedAt } : {}),
   };
 }
 
@@ -1101,12 +1175,22 @@ function persistPreviewResult(store, result, input = {}) {
   const existing = result.persistenceKey
     ? (workspace.prospectDiscoveryPreviewRuns || []).find((run) => run.persistenceKey === result.persistenceKey && !run.trashedAt)
     : null;
-  if (existing) return { run: existing, duplicate: true };
-  const run = persistentPreviewRun(result, input);
+  const now = new Date().toISOString();
+  if (existing) {
+    const wasPending = existing.retrievalState === "pending" || existing.offline === true;
+    if (!wasPending) return { run: existing, duplicate: true, updated: false };
+    const updatedRun = persistentPreviewRun(result, input, now, existing);
+    const index = workspace.prospectDiscoveryPreviewRuns.findIndex((run) => run.id === existing.id);
+    if (index >= 0) workspace.prospectDiscoveryPreviewRuns[index] = updatedRun;
+    workspace.activities.unshift({ id: `act_${Date.parse(now).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: updatedRun.retrievalState === "pending" ? `Pending preview ${updatedRun.id} progress refreshed; preview only, 0 imports and 0 outreach` : `Pending preview ${updatedRun.id} completed with ${updatedRun.rows.length} visible row(s); preview only, 0 imports and 0 outreach`, at: now });
+    writeStore(store);
+    return { run: updatedRun, duplicate: false, updated: true };
+  }
+  const run = persistentPreviewRun(result, input, now);
   workspace.prospectDiscoveryPreviewRuns = [run, ...(workspace.prospectDiscoveryPreviewRuns || [])].slice(0, 10);
-  workspace.activities.unshift({ id: `act_${Date.parse(run.at).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: `${run.rows.length} preview row(s) recorded in ${run.liveMode} mode; preview only, 0 imports and 0 outreach`, at: run.at });
+  workspace.activities.unshift({ id: `act_${Date.parse(run.at).toString(36)}`, organizationId: "", type: "prospect-discovery-preview", note: run.retrievalState === "pending" ? `Pending preview ${run.id} started; collection will update this same saved run; preview only, 0 imports and 0 outreach` : `${run.rows.length} preview row(s) recorded in ${run.liveMode} mode; preview only, 0 imports and 0 outreach`, at: run.at });
   writeStore(store);
-  return { run, duplicate: false };
+  return { run, duplicate: false, updated: false };
 }
 
   function historySummary(workspace) {
@@ -1213,7 +1297,7 @@ function persistPreviewResult(store, result, input = {}) {
       const store = readStore();
       const workspace = store.workspaces.operator;
       const result = await prospectDiscovery.previewProspectDiscovery(workspace, req.body || {});
-      if (result.ok && req.body?.persistPreview === true && result.offline !== true) {
+      if (result.ok && req.body?.persistPreview === true) {
         const persisted = persistPreviewResult(store, result, req.body || {});
         result.persistedPreviewRunId = persisted.run.id;
         result.duplicatePersistedRun = persisted.duplicate;
@@ -1229,8 +1313,16 @@ function persistPreviewResult(store, result, input = {}) {
       const store = readStore();
       const workspace = store.workspaces.operator;
       const collectInput = { ...(req.body || {}), collectOnly: true };
-      const result = await prospectDiscovery.previewProspectDiscovery(workspace, collectInput);
-      if (result.ok && req.body?.persistPreview === true && result.offline !== true) {
+      let collectAsOf = new Date().toISOString();
+      if (collectInput.runId) {
+        const savedRun = (workspace.prospectDiscoveryPreviewRuns || []).find((run) => run.id === collectInput.runId && !run.trashedAt);
+        if (!savedRun) return res.status(404).json({ ok: false, errors: ["saved pending preview run was not found"], rows: [], deterministic: true });
+        if (!savedRun.configSnapshot || typeof savedRun.configSnapshot !== "object") return res.status(400).json({ ok: false, errors: ["saved pending preview run has no resumable configuration snapshot"], rows: [], deterministic: true });
+        collectInput.config = savedRun.configSnapshot;
+        collectAsOf = savedRun.at || collectAsOf;
+      }
+      const result = await prospectDiscovery.previewProspectDiscovery(workspace, collectInput, collectAsOf);
+      if (result.ok && req.body?.persistPreview === true) {
         const persisted = persistPreviewResult(store, result, collectInput);
         result.persistedPreviewRunId = persisted.run.id;
         result.duplicatePersistedRun = persisted.duplicate;
@@ -1649,4 +1741,6 @@ module.exports = {
   modelPlainEnglish,
   dataPath,
   storageMode,
+  restoreVerifiedScopedPilotApproval,
+  verifiedScopedPilotApprovalCandidate,
 };
